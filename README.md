@@ -33,6 +33,14 @@ cargo build --release
 
 构建产物位于 `target/release/logloom`。可将该目录加入 `PATH`，或直接运行该文件。
 
+首次试用可直接用 Cargo 构建并打开一份已有日志：
+
+```sh
+cargo run --release -- ./app.log
+```
+
+命令会启动本机网页工作台并打开浏览器；也可以安装后使用 `logloom ./app.log`。
+
 ## 使用
 
 分析一个日志文件，自动启动本地工作台并在浏览器中打开：
