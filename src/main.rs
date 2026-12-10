@@ -24,6 +24,7 @@ struct Options {
     paths: Vec<String>,
     no_open: bool,
     check: bool,
+    follow: bool,
 }
 
 fn main() {
@@ -99,7 +100,11 @@ fn run() -> Result<(), String> {
         .server_addr()
         .to_ip()
         .ok_or_else(|| "无法读取本地服务地址".to_string())?;
-    let url = format!("http://{address}/");
+    let url = if options.follow {
+        format!("http://{address}/?follow=1")
+    } else {
+        format!("http://{address}/")
+    };
 
     start_file_tailers(file_paths, Arc::clone(&state));
     if stdin_seen {
@@ -121,6 +126,7 @@ fn parse_options() -> Result<Options, String> {
         paths: Vec::new(),
         no_open: false,
         check: false,
+        follow: false,
     };
     for argument in env::args().skip(1) {
         match argument.as_str() {
@@ -130,6 +136,7 @@ fn parse_options() -> Result<Options, String> {
             }
             "--no-open" => options.no_open = true,
             "--check" => options.check = true,
+            "--follow" => options.follow = true,
             "-" => options.paths.push(argument),
             _ if argument.starts_with('-') => {
                 return Err(format!(
@@ -144,7 +151,7 @@ fn parse_options() -> Result<Options, String> {
 
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [--no-open]\n  命令 | logloom - [--no-open]\n\n选项：\n  --no-open  启动本地工作台但不自动打开浏览器\n  --check    加载日志并验证索引、搜索和筛选后退出\n  -h, --help 显示此帮助"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n\n选项：\n  --follow   启动后自动进入实时跟随模式\n  --no-open  启动本地工作台但不自动打开浏览器\n  --check    加载日志并验证索引、搜索和筛选后退出\n  -h, --help 显示此帮助\n\n示例：\n  logloom app.log\n  logloom --follow app.log worker.log"
     );
 }
 
@@ -468,6 +475,7 @@ fn search_filter(query: &HashMap<String, String>) -> SearchFilter {
     SearchFilter {
         query: query.get("q").cloned().unwrap_or_default(),
         level: optional("level"),
+        source: optional("source"),
         from: optional("from"),
         to: optional("to"),
         field: optional("field"),

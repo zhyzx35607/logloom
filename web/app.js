@@ -1,6 +1,7 @@
 (() => {
   const PAGE_SIZE = 50;
   const RECENT_KEY = 'logloom:recent';
+  const startFollowing = new URLSearchParams(window.location.search).get('follow') === '1';
   const state = {
     meta: null,
     results: [],
@@ -8,6 +9,9 @@
     offset: 0,
     expanded: new Set(),
     tailing: false,
+    tailPaused: false,
+    tailPending: [],
+    tailCount: 0,
     tailTimer: null,
     lastTailId: -1,
     requestVersion: 0,
@@ -31,6 +35,10 @@
     reset: document.querySelector('#reset-button'),
     export: document.querySelector('#export-button'),
     tail: document.querySelector('#tail-button'),
+    tailPause: document.querySelector('#tail-pause-button'),
+    followLatest: document.querySelector('#follow-latest'),
+    tailNewCount: document.querySelector('#tail-new-count'),
+    source: document.querySelector('#source-filter'),
     count: document.querySelector('#result-count'),
     resultCaption: document.querySelector('#result-caption'),
     range: document.querySelector('#result-range'),
@@ -105,6 +113,14 @@
     state.meta = meta;
     const sources = asArray(meta.sources);
     const total = number(meta.count);
+    const selectedSource = elements.source.value;
+    elements.source.innerHTML = '<option value="">全部来源</option>' + sources.map((source, index) => {
+      const name = typeof source === 'string' ? source : (source.name || `日志 ${index + 1}`);
+      return `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`;
+    }).join('');
+    if (sources.some((source, index) => (typeof source === 'string' ? source : (source.name || `日志 ${index + 1}`)) === selectedSource)) {
+      elements.source.value = selectedSource;
+    }
     elements.sourceTotal.textContent = formatCount(sources.length);
     elements.sources.innerHTML = sources.length
       ? sources.map((source, index) => {
@@ -156,6 +172,7 @@
       to: elements.to.value,
       field: elements.field.value.trim(),
       value: elements.value.value.trim(),
+      source: elements.source.value,
     };
     for (const [key, value] of Object.entries(values)) {
       if (value) params.set(key, value);
@@ -305,6 +322,7 @@
     const haystack = `${entry.raw || ''} ${entry.message || ''} ${JSON.stringify(entry.fields || {})}`.toLowerCase();
     if (query && !query.split(/\s+/).every((term) => haystack.includes(term.toLowerCase()))) return false;
     if (elements.level.value && String(entry.level || '').toLowerCase() !== elements.level.value.toLowerCase()) return false;
+    if (elements.source.value && String(entry.source || '') !== elements.source.value) return false;
     if (elements.field.value.trim()) {
       const key = elements.field.value.trim();
       const value = entry.fields?.[key];
@@ -312,9 +330,8 @@
       if (elements.value.value.trim() && !String(typeof value === 'object' ? JSON.stringify(value) : value).toLowerCase().includes(elements.value.value.trim().toLowerCase())) return false;
     }
     const timestamp = String(entry.timestamp || '');
-    const timestampDate = timestamp.slice(0, 10);
-    if (elements.from.value && timestampDate && timestampDate < elements.from.value) return false;
-    if (elements.to.value && timestampDate && timestampDate > elements.to.value) return false;
+    if (elements.from.value && (!timestamp || timestamp < elements.from.value)) return false;
+    if (elements.to.value && (!timestamp || timestamp > elements.to.value)) return false;
     return true;
   }
 
@@ -323,21 +340,26 @@
     try {
       const params = new URLSearchParams({ after: String(state.lastTailId) });
       const response = await api(`/api/tail?${params}`);
+      if (!state.tailing) return;
       const incoming = asArray(response.results);
       if (incoming.length) {
-        for (const entry of incoming) {
-          state.lastTailId = Math.max(state.lastTailId, number(entry.id));
-          if (!state.results.some((current) => number(current.id) === number(entry.id)) && currentFiltersMatch(entry)) {
-            state.results.push(entry);
-            state.total += 1;
-          }
+        for (const entry of incoming) state.lastTailId = Math.max(state.lastTailId, number(entry.id));
+        state.tailCount += incoming.length;
+        elements.tailNewCount.hidden = false;
+        elements.tailNewCount.querySelector('strong').textContent = formatCount(state.tailCount);
+        if (state.tailPaused) {
+          state.tailPending.push(...incoming);
+        } else {
+          const added = appendTailEntries(incoming);
+          if (added.length) renderResults();
+          if (added.length && elements.followLatest.checked) scrollToLatest();
         }
-        state.results.sort((left, right) => number(left.id) - number(right.id));
-        if (state.results.length > 200) state.results.splice(0, state.results.length - 200);
-        renderResults();
-        elements.indexStatus.textContent = `实时载入 ${formatCount(incoming.length)} 条新日志`;
+        elements.indexStatus.textContent = state.tailPaused
+          ? `已缓存 ${formatCount(state.tailPending.length)} 条新日志，等待继续`
+          : `实时载入 ${formatCount(incoming.length)} 条新日志`;
         elements.updatedAt.textContent = `刚刚更新 · ${new Date().toLocaleTimeString('zh-CN')}`;
       }
+      clearError();
     } catch (error) {
       elements.updatedAt.textContent = '跟随连接中断';
       showError(`实时跟随暂时无法读取新日志：${error.message}`);
@@ -346,15 +368,68 @@
     }
   }
 
+  function appendTailEntries(entries) {
+    const added = [];
+    for (const entry of entries) {
+      if (!state.results.some((current) => number(current.id) === number(entry.id)) && currentFiltersMatch(entry)) {
+        state.results.push(entry);
+        state.total += 1;
+        added.push(entry);
+      }
+    }
+    state.results.sort((left, right) => number(left.id) - number(right.id));
+    if (state.results.length > 200) state.results.splice(0, state.results.length - 200);
+    return added;
+  }
+
+  function scrollToLatest() {
+    elements.list.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }
+
+  function toggleTailPause() {
+    if (!state.tailing) return;
+    state.tailPaused = !state.tailPaused;
+    elements.tailPause.textContent = state.tailPaused ? '继续' : '暂停';
+    if (!state.tailPaused && state.tailPending.length) {
+      const pending = state.tailPending;
+      state.tailPending = [];
+      const added = appendTailEntries(pending);
+      if (added.length) {
+        renderResults();
+        if (elements.followLatest.checked) scrollToLatest();
+      }
+    }
+    elements.indexStatus.textContent = state.tailPaused ? '实时追踪已暂停，仍在收取并缓存新日志' : '正在跟随新增日志';
+  }
+
   function toggleTail() {
     state.tailing = !state.tailing;
     elements.tail.setAttribute('aria-pressed', String(state.tailing));
-    elements.tail.querySelector('span:last-child').textContent = state.tailing ? '停止跟随' : '实时跟随';
+    elements.tail.querySelector('span:last-child').textContent = state.tailing ? '停止追踪' : '开始实时追踪';
     if (state.tailTimer) window.clearTimeout(state.tailTimer);
     if (state.tailing) {
+      state.tailPaused = false;
+      state.tailPending = [];
+      state.tailCount = 0;
+      elements.tailPause.disabled = false;
+      elements.tailPause.textContent = '暂停';
+      elements.tailNewCount.hidden = false;
+      elements.tailNewCount.querySelector('strong').textContent = '0';
       elements.indexStatus.textContent = '正在跟随新增日志';
       pollTail();
     } else {
+      if (state.tailPaused && state.tailPending.length) {
+        const pending = state.tailPending;
+        state.tailPending = [];
+        const added = appendTailEntries(pending);
+        if (added.length) {
+          renderResults();
+          if (elements.followLatest.checked) scrollToLatest();
+        }
+      }
+      state.tailPaused = false;
+      elements.tailPause.disabled = true;
+      elements.tailPause.textContent = '暂停';
       elements.indexStatus.textContent = '实时跟随已暂停';
     }
   }
@@ -379,12 +454,17 @@
     input.addEventListener(input === elements.query ? 'input' : 'change', scheduleSearch);
     if (input === elements.field || input === elements.value) input.addEventListener('input', scheduleSearch);
   }
+  elements.source.addEventListener('change', scheduleSearch);
+  elements.followLatest.addEventListener('change', () => {
+    if (elements.followLatest.checked && state.tailing && !state.tailPaused) scrollToLatest();
+  });
   elements.reset.addEventListener('click', () => {
     elements.searchForm.reset();
     search();
   });
   elements.export.addEventListener('click', exportResults);
   elements.tail.addEventListener('click', toggleTail);
+  elements.tailPause.addEventListener('click', toggleTailPause);
   elements.more.addEventListener('click', () => search({ append: true }));
   elements.clearRecent.addEventListener('click', () => {
     try { localStorage.removeItem(RECENT_KEY); } catch { /* Storage can be unavailable. */ }
@@ -426,6 +506,10 @@
       const meta = await api('/api/meta');
       renderMeta(meta);
       await search();
+      if (startFollowing) {
+        elements.followLatest.checked = true;
+        toggleTail();
+      }
     } catch (error) {
       elements.list.setAttribute('aria-busy', 'false');
       elements.list.innerHTML = '<div class="empty-state"><strong>无法连接到日志服务</strong><span>请确认 Logloom 本地服务正在运行</span></div>';

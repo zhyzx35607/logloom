@@ -85,7 +85,7 @@ h1 { margin: 0; color: #17202d; font-size: 26px; font-weight: 600; letter-spacin
 .search-box input { width: 100%; min-width: 0; padding: 0; border: 0; outline: none; color: #202b3a; background: transparent; font-size: 12px; }
 .search-box input::placeholder { color: #9ba4b1; }
 kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #97a0ad; background: #fafbfc; font-family: var(--mono); font-size: 9px; line-height: 1.4; white-space: nowrap; }
-.filter-grid { display: grid; grid-template-columns: minmax(115px, .8fr) minmax(155px, 1fr) minmax(155px, 1fr) minmax(115px, .75fr) minmax(130px, .9fr) auto; align-items: end; gap: 9px; padding-top: 12px; }
+.filter-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 9px; padding-top: 12px; }
 .filter-control { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: #8791a0; font-size: 9px; }
 .filter-control input, .filter-control select { width: 100%; height: 32px; min-width: 0; padding: 0 8px; border: 1px solid #e2e7ed; border-radius: 5px; outline: none; color: #596476; background: #fff; font-size: 10px; }
 .filter-control input::placeholder { color: #adb5bf; }
@@ -98,6 +98,11 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .result-count { display: flex; align-items: baseline; gap: 6px; color: #8b95a4; font-size: 11px; }
 .result-count strong { color: #263142; font-family: var(--mono); font-size: 13px; font-weight: 600; }
 .result-meta { display: flex; align-items: center; gap: 12px; color: #99a1ad; font-size: 10px; }
+.tail-new-count { color: #5d718f; white-space: nowrap; }
+.tail-new-count strong { color: #3569dc; font-family: var(--mono); font-weight: 600; }
+.follow-latest { display: inline-flex; align-items: center; gap: 5px; color: #728096; white-space: nowrap; cursor: pointer; }
+.follow-latest input { width: 13px; height: 13px; margin: 0; accent-color: #3569dc; }
+.button:disabled { cursor: default; opacity: .5; box-shadow: none; }
 .keyboard-hint { display: flex; align-items: center; gap: 5px; }
 .results-list { display: flex; flex-direction: column; gap: 8px; min-height: 230px; }
 .log-card { overflow: hidden; border: 1px solid #e6eaf0; border-radius: 7px; background: #fff; box-shadow: 0 1px 2px rgb(20 33 51 / 2%); transition: border-color .15s, box-shadow .15s; }

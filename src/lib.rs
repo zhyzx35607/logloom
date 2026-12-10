@@ -22,6 +22,7 @@ pub struct LogEntry {
 pub struct SearchFilter {
     pub query: String,
     pub level: Option<String>,
+    pub source: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub field: Option<String>,
@@ -84,12 +85,16 @@ impl LogStore {
             .map(str::to_lowercase)
             .collect::<Vec<_>>();
         let level = filter.level.as_deref().map(str::to_lowercase);
+        let source = filter.source.as_deref();
         let field = filter.field.as_deref();
         let value = filter.value.as_deref().map(str::to_lowercase);
 
         self.entries
             .iter()
             .filter(|entry| {
+                if source.is_some_and(|source| entry.source != source) {
+                    return false;
+                }
                 if let Some(level) = &level {
                     if !entry
                         .level
@@ -348,4 +353,23 @@ fn epoch_seconds(value: &str) -> Option<f64> {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days_since_epoch = era * 146_097 + day_of_era - 719_468;
     Some(days_since_epoch as f64 * 86_400.0 + seconds_in_day - offset_seconds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LogStore, SearchFilter};
+
+    #[test]
+    fn search_filters_by_source() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 1, "INFO api ready");
+        store.append_line("worker.log", 1, "ERROR worker failed");
+
+        let results = store.search(&SearchFilter {
+            source: Some("worker.log".to_string()),
+            ..SearchFilter::default()
+        });
+
+        assert_eq!(results, vec![1]);
+    }
 }

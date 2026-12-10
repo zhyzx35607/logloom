@@ -55,8 +55,9 @@
                 导出结果
               </button>
               <button id="tail-button" class="button button-tail" type="button" aria-pressed="false">
-                <span class="tail-icon" aria-hidden="true"><i></i></span><span>实时跟随</span>
+                <span class="tail-icon" aria-hidden="true"><i></i></span><span>开始实时追踪</span>
               </button>
+              <button id="tail-pause-button" class="button button-secondary" type="button" disabled>暂停</button>
             </div>
           </div>
 
@@ -73,6 +74,7 @@
                 <label class="filter-control"><span>结束时间</span><input id="to-filter" name="to" type="datetime-local" /></label>
                 <label class="filter-control field-control"><span>JSON 字段</span><input id="field-filter" name="field" type="text" placeholder="如 service" /></label>
                 <label class="filter-control value-control"><span>字段值</span><input id="value-filter" name="value" type="text" placeholder="输入匹配值" /></label>
+                <label class="filter-control source-control"><span>来源</span><select id="source-filter" name="source"><option value="">全部来源</option></select></label>
                 <button id="reset-button" class="reset-button" type="button">重置筛选</button>
               </div>
             </form>
@@ -81,7 +83,7 @@
           <section class="results-section" aria-label="日志搜索结果">
             <div class="results-toolbar">
               <div class="result-count"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>
-              <div class="result-meta"><span id="result-range">正在建立索引</span><span class="meta-divider"></span><span class="keyboard-hint"><kbd>/</kbd> 聚焦搜索</span></div>
+              <div class="result-meta"><span id="result-range">正在建立索引</span><span id="tail-new-count" class="tail-new-count" aria-live="polite" hidden>新增 <strong>0</strong> 行</span><label class="follow-latest"><input id="follow-latest" type="checkbox" checked /><span>跟随最新</span></label><span class="meta-divider"></span><span class="keyboard-hint"><kbd>/</kbd> 聚焦搜索</span></div>
             </div>
             <div id="error-banner" class="error-banner" role="alert" hidden></div>
             <div id="results-list" class="results-list" aria-live="polite" aria-busy="true">
