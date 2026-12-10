@@ -196,13 +196,20 @@ for control in ('id="source-filter"', 'id="tail-pause-button"', 'id="follow-late
 for behavior in ('toggleTailPause', 'tailPending', 'appendTailEntries', 'scrollToLatest', 'startFollowing'):
     assert behavior in javascript, f'网页缺少实时追踪逻辑：{behavior}'
 assert re.search(
-    r"const initialParams = new URLSearchParams\(window\.location\.search\);\s*const startFollowing = initialParams\.get\('follow'\) === '1';",
+    r"const initialParams = new URLSearchParams\(window\.location\.search\);",
     javascript,
-), '网页没有从 ?follow=1 读取 CLI 自动跟随参数'
-assert re.search(
-    r"await search\(\);\s*if \(startFollowing\) \{\s*elements\.followLatest\.checked = true;\s*toggleTail\(\);",
-    javascript,
-), '网页初始化后没有自动勾选跟随最新并启动实时追踪'
+) and re.search(r"const startFollowing = initialParams\.get\('follow'\) === '1';", javascript), \
+    '网页没有从 ?follow=1 读取 CLI 自动跟随参数'
+startup = re.search(r"async function start\(\) \{([\s\S]*?)\n  \}\n\n  start\(\);", javascript)
+assert startup, '网页缺少初始化流程'
+startup_body = startup.group(1)
+search_position = startup_body.find('await search();')
+follow_start = re.search(
+    r"if \(startFollowing\) \{\s*elements\.followLatest\.checked = true;\s*toggleTail\(\);",
+    startup_body,
+)
+assert search_position >= 0 and follow_start and follow_start.start() > search_position, \
+    '网页初始化后没有自动勾选跟随最新并启动实时追踪'
 for behavior in ('data-action="bookmark"', 'data-action="note"', 'data-action="jump"', 'data-action="remove"', 'jumpToBookmark'):
     assert behavior in javascript, f'网页缺少书签线索入口或定位逻辑：{behavior}'
 assert 'id="bookmarks-view"' in html and '排查线索' in html, '网页缺少独立排查线索页'
