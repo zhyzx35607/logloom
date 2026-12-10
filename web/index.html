@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Logloom · 日志工作台</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="日志导航">
+        <a class="brand" href="/" aria-label="Logloom 首页">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span><strong>logloom</strong><small>本地日志工作台</small></span>
+        </a>
+
+        <div class="side-section source-section">
+          <div class="section-heading"><span>当前日志</span><span id="source-total" class="subtle-count">—</span></div>
+          <ul id="source-list" class="source-list" aria-live="polite">
+            <li class="side-empty">正在读取日志…</li>
+          </ul>
+        </div>
+
+        <div class="side-section">
+          <div class="section-heading"><span>异常关键词</span><span class="section-dot" aria-hidden="true"></span></div>
+          <div id="keyword-list" class="keyword-list">
+            <span class="side-empty">暂无聚合结果</span>
+          </div>
+        </div>
+
+        <div class="sidebar-bottom">
+          <div class="section-heading"><span>最近打开</span><button id="clear-recent" class="quiet-button" type="button">清除</button></div>
+          <ul id="recent-list" class="recent-list"><li class="side-empty">还没有最近记录</li></ul>
+          <div class="local-note"><span class="lock-icon" aria-hidden="true">◈</span>日志仅在本机处理</div>
+        </div>
+      </aside>
+
+      <main class="main-panel">
+        <header class="topbar">
+          <div class="breadcrumbs"><span>工作区</span><span class="crumb-separator">/</span><strong>日志分析</strong></div>
+          <div class="connection-state"><span class="live-indicator"></span><span>本地会话</span><span class="state-divider"></span><span id="updated-at">连接中</span></div>
+        </header>
+
+        <section class="workspace">
+          <div class="page-heading">
+            <div>
+              <div class="eyebrow">LOG INVESTIGATION</div>
+              <h1>日志分析</h1>
+              <p id="workspace-subtitle">搜索、筛选并追踪当前日志中的异常</p>
+            </div>
+            <div class="heading-actions">
+              <button id="export-button" class="button button-secondary" type="button" title="导出当前搜索结果">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.75v9.5m0 0 3.25-3.25M10 12.25 6.75 9M4 13.75v2.5c0 .55.45 1 1 1h10c.55 0 1-.45 1-1v-2.5" /></svg>
+                导出结果
+              </button>
+              <button id="tail-button" class="button button-tail" type="button" aria-pressed="false">
+                <span class="tail-icon" aria-hidden="true"><i></i></span><span>实时跟随</span>
+              </button>
+            </div>
+          </div>
+
+          <section class="search-panel" aria-label="搜索与筛选">
+            <form id="search-form" autocomplete="off">
+              <label class="search-box" for="query-input">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.75" /><path d="m13 13 4 4" /></svg>
+                <input id="query-input" name="q" type="search" placeholder="搜索日志内容…" aria-label="搜索日志内容" />
+                <kbd>Enter</kbd>
+              </label>
+              <div class="filter-grid">
+                <label class="filter-control level-control"><span>级别</span><select id="level-filter" name="level"><option value="">全部级别</option></select></label>
+                <label class="filter-control"><span>开始时间</span><input id="from-filter" name="from" type="datetime-local" /></label>
+                <label class="filter-control"><span>结束时间</span><input id="to-filter" name="to" type="datetime-local" /></label>
+                <label class="filter-control field-control"><span>JSON 字段</span><input id="field-filter" name="field" type="text" placeholder="如 service" /></label>
+                <label class="filter-control value-control"><span>字段值</span><input id="value-filter" name="value" type="text" placeholder="输入匹配值" /></label>
+                <button id="reset-button" class="reset-button" type="button">重置筛选</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="results-section" aria-label="日志搜索结果">
+            <div class="results-toolbar">
+              <div class="result-count"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>
+              <div class="result-meta"><span id="result-range">正在建立索引</span><span class="meta-divider"></span><span class="keyboard-hint"><kbd>/</kbd> 聚焦搜索</span></div>
+            </div>
+            <div id="error-banner" class="error-banner" role="alert" hidden></div>
+            <div id="results-list" class="results-list" aria-live="polite" aria-busy="true">
+              <div class="loading-state"><span class="spinner"></span><span>正在载入日志索引…</span></div>
+            </div>
+            <div class="pagination"><button id="load-more" class="load-more" type="button" hidden>加载更多结果</button></div>
+          </section>
+        </section>
+        <footer class="footer"><span>Logloom</span><span class="footer-separator">·</span><span>本地索引，无需上传</span><span class="footer-spacer"></span><span id="index-status">索引就绪后即可开始搜索</span></footer>
+      </main>
+    </div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

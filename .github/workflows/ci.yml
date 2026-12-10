@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: 格式检查
+        run: cargo fmt --check
+      - name: 测试
+        run: cargo test
+      - name: Clippy
+        run: cargo clippy -- -D warnings
+      - name: 发布构建
+        run: cargo build --release
+      - name: 端到端冒烟验证
+        run: bash tests/e2e.sh target/release/logloom
