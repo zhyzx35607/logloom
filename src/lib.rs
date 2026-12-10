@@ -6,6 +6,9 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
+pub mod log_bookmarks;
+pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
+
 #[derive(Clone, Debug, Serialize)]
 pub struct LogEntry {
     pub id: usize,

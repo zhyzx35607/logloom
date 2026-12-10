@@ -1,7 +1,9 @@
 (() => {
   const PAGE_SIZE = 50;
   const RECENT_KEY = 'logloom:recent';
-  const startFollowing = new URLSearchParams(window.location.search).get('follow') === '1';
+  const initialParams = new URLSearchParams(window.location.search);
+  const startFollowing = initialParams.get('follow') === '1';
+  const startOnBookmarks = initialParams.get('bookmarks') === '1';
   const state = {
     meta: null,
     results: [],
@@ -15,6 +17,9 @@
     tailTimer: null,
     lastTailId: -1,
     requestVersion: 0,
+    view: 'logs',
+    bookmarks: [],
+    bookmarksLoaded: false,
   };
 
   const elements = {
@@ -46,6 +51,19 @@
     more: document.querySelector('#load-more'),
     error: document.querySelector('#error-banner'),
     indexStatus: document.querySelector('#index-status'),
+    searchPanel: document.querySelector('#search-panel'),
+    resultsSection: document.querySelector('#results-section'),
+    bookmarksView: document.querySelector('#bookmarks-view'),
+    bookmarksButton: document.querySelector('#bookmarks-button'),
+    logsNav: document.querySelector('#logs-nav'),
+    bookmarksNav: document.querySelector('#bookmarks-nav'),
+    bookmarkTotal: document.querySelector('#bookmark-total'),
+    bookmarkQuery: document.querySelector('#bookmark-query'),
+    bookmarkSource: document.querySelector('#bookmark-source'),
+    bookmarkReset: document.querySelector('#bookmark-reset'),
+    bookmarkCount: document.querySelector('#bookmark-count'),
+    bookmarkUpdated: document.querySelector('#bookmark-updated'),
+    bookmarksList: document.querySelector('#bookmarks-list'),
   };
 
   function escapeHtml(value) {
@@ -67,8 +85,11 @@
     return number(value).toLocaleString('zh-CN');
   }
 
-  async function api(path) {
-    const response = await fetch(path, { headers: { Accept: 'application/json' } });
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: { Accept: 'application/json', ...(options.headers || {}) },
+    });
     if (!response.ok) {
       const body = await response.text();
       throw new Error(body || `请求失败（${response.status}）`);
@@ -205,13 +226,60 @@
     return `<div class="field-list">${entries.map(([key, value]) => `<span class="field-pill"><b>${escapeHtml(key)}</b> ${escapeHtml(typeof value === 'object' ? JSON.stringify(value) : value)}</span>`).join('')}</div>`;
   }
 
+  function bookmarkEntryId(bookmark) {
+    const id = bookmark?.entry_id ?? bookmark?.log_id;
+    return id === undefined || id === null ? null : number(id);
+  }
+
+  function bookmarkStableId(bookmark) {
+    return String(bookmark?.id ?? `${bookmark?.source || ''}::${bookmark?.line_number ?? ''}`);
+  }
+
+  function bookmarkFor(entry) {
+    return state.bookmarks.find((bookmark) => bookmark.source === entry.source
+      && number(bookmark.line_number) === number(entry.line_number));
+  }
+
+  function normalizeBookmark(value) {
+    if (!value || typeof value !== 'object') return null;
+    const nested = value.entry && typeof value.entry === 'object' ? value.entry : {};
+    return {
+      ...nested,
+      ...value,
+      entry_id: bookmarkEntryId(value) ?? (nested.id === undefined ? null : number(nested.id)),
+      source: value.source ?? nested.source ?? '',
+      line_number: value.line_number ?? nested.line_number,
+      timestamp: value.timestamp ?? nested.timestamp,
+      message: value.message ?? nested.message ?? value.raw ?? nested.raw ?? '',
+      raw: value.raw ?? nested.raw ?? value.message ?? nested.message ?? '',
+      note: value.note ?? '',
+      context: value.context ?? nested.context ?? [],
+    };
+  }
+
+  function renderBookmarkButton(entry) {
+    const bookmark = bookmarkFor(entry);
+    const marked = Boolean(bookmark);
+    return `<div class="log-actions">
+      <button type="button" class="bookmark-toggle${marked ? ' marked' : ''}" data-action="bookmark" data-id="${number(entry.id)}" aria-pressed="${marked}" title="${marked ? '取消收藏' : '收藏这行日志'}"><span aria-hidden="true">${marked ? '★' : '☆'}</span><span>${marked ? '已收藏' : '收藏'}</span></button>
+      <button type="button" class="bookmark-note" data-action="note" data-id="${number(entry.id)}" title="${marked ? '编辑备注' : '收藏并添加备注'}">${marked ? '编辑备注' : '备注'}</button>
+    </div>`;
+  }
+
+  function renderBookmarkNote(bookmark) {
+    if (!bookmark || !bookmark.note) return '';
+    return `<div class="bookmark-note-text"><span>备注</span><p>${escapeHtml(bookmark.note)}</p></div>`;
+  }
+
   function renderContext(context, entry) {
     const lines = asArray(context);
     if (!lines.length) {
       return `<div class="context-line current"><span class="context-number">${escapeHtml(entry.line_number ?? '')}</span><span class="context-raw">${escapeHtml(entry.raw || entry.message || '')}</span></div>`;
     }
     return lines.map((line) => {
-      const current = number(line.id) === number(entry.id) || line.current === true;
+      const current = (line.line_number !== undefined && number(line.line_number) === number(entry.line_number))
+        || number(line.id) === number(entry.id)
+        || line.current === true;
       return `<div class="context-line${current ? ' current' : ''}"><span class="context-number">${escapeHtml(line.line_number ?? '')}</span><span class="context-raw">${escapeHtml(line.raw || line.message || '')}</span></div>`;
     }).join('');
   }
@@ -220,15 +288,16 @@
     const expanded = state.expanded.has(number(entry.id));
     const level = entry.level || 'LOG';
     const rawMessage = entry.message || entry.raw || '';
+    const bookmark = bookmarkFor(entry);
     return `<article class="log-card${expanded ? ' expanded' : ''}" data-id="${number(entry.id)}">
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="展开 ${escapeHtml(level)} 日志上下文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
         <div class="log-content"><div class="log-message">${highlight(rawMessage, elements.query.value.trim())}</div>
           <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span></div>
         </div>
-        <button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button>
+        <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button></div>
       </div>
-      ${expanded ? `<div class="log-details"><div class="context-label">前后日志上下文</div><div class="context-content"><div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div></div>${renderFields(entry.fields)}</div>` : ''}
+      ${expanded ? `<div class="log-details"><div class="context-label">前后日志上下文</div><div class="context-content">${bookmark?.context?.length ? renderContext(bookmark.context, entry) : '<div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div>'}</div>${renderBookmarkNote(bookmark)}${renderFields(entry.fields)}</div>` : ''}
     </article>`;
   }
 
@@ -248,6 +317,125 @@
     const html = results.map(card).join('');
     if (append) elements.list.insertAdjacentHTML('beforeend', html);
     else elements.list.innerHTML = html;
+  }
+
+  function renderBookmarks() {
+    const query = elements.bookmarkQuery.value.trim().toLowerCase();
+    const source = elements.bookmarkSource.value;
+    const bookmarks = state.bookmarks.filter((bookmark) => {
+      const text = `${bookmark.note || ''} ${bookmark.message || ''} ${bookmark.raw || ''} ${bookmark.source || ''}`.toLowerCase();
+      return (!source || bookmark.source === source) && (!query || text.includes(query));
+    });
+    elements.bookmarkCount.textContent = formatCount(bookmarks.length);
+    elements.bookmarkTotal.textContent = formatCount(state.bookmarks.length);
+    elements.bookmarkUpdated.textContent = state.bookmarksLoaded ? `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : '';
+    elements.bookmarksList.innerHTML = bookmarks.length
+      ? bookmarks.map((bookmark) => `<article class="bookmark-card" data-id="${escapeHtml(bookmarkStableId(bookmark))}" data-source="${escapeHtml(bookmark.source || '')}" data-line="${number(bookmark.line_number)}">
+          <div class="bookmark-card-top"><span class="bookmark-location">${escapeHtml(bookmark.source || '日志')} <span>·</span> 第 ${escapeHtml(bookmark.line_number ?? '—')} 行</span><span class="bookmark-time">${escapeHtml(formatTimestamp(bookmark.timestamp))}</span></div>
+          <div class="bookmark-message">${highlight(bookmark.message || bookmark.raw || '', query)}</div>
+          ${bookmark.note ? `<div class="bookmark-note-text"><span>备注</span><p>${escapeHtml(bookmark.note)}</p></div>` : ''}
+          <div class="bookmark-card-actions"><button type="button" data-action="jump" class="button button-secondary">回到原日志</button><button type="button" data-action="note" class="quiet-action">编辑备注</button><button type="button" data-action="remove" class="quiet-action danger-action">取消收藏</button></div>
+        </article>`).join('')
+      : `<div class="empty-state"><strong>${state.bookmarks.length ? '没有符合条件的线索' : '还没有排查线索'}</strong><span>${state.bookmarks.length ? '调整关键词或文件筛选条件' : '在日志行上点击“收藏”，保存排查线索'}</span></div>`;
+  }
+
+  async function loadBookmarks() {
+    const response = await api('/api/bookmarks');
+    state.bookmarks = asArray(response.results ?? response.bookmarks ?? response).map(normalizeBookmark).filter(Boolean);
+    state.bookmarksLoaded = true;
+    const selectedSource = elements.bookmarkSource.value;
+    const sources = [...new Set(state.bookmarks.map((bookmark) => bookmark.source).filter(Boolean))].sort();
+    elements.bookmarkSource.innerHTML = '<option value="">全部文件</option>' + sources.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+    if (sources.includes(selectedSource)) elements.bookmarkSource.value = selectedSource;
+    renderBookmarks();
+    if (state.view === 'logs') renderResults();
+  }
+
+  function setView(view) {
+    state.view = view;
+    const showBookmarks = view === 'bookmarks';
+    elements.searchPanel.hidden = showBookmarks;
+    elements.resultsSection.hidden = showBookmarks;
+    elements.bookmarksView.hidden = !showBookmarks;
+    elements.logsNav.classList.toggle('active', !showBookmarks);
+    elements.bookmarksNav.classList.toggle('active', showBookmarks);
+    elements.bookmarksButton.setAttribute('aria-pressed', String(showBookmarks));
+    document.querySelector('.breadcrumbs strong').textContent = showBookmarks ? '排查线索' : '日志分析';
+    document.querySelector('.page-heading h1').textContent = showBookmarks ? '排查线索' : '日志分析';
+    elements.subtitle.textContent = showBookmarks ? '集中回看收藏的日志行、备注和上下文' : (state.meta?.sources?.length ? `已载入 ${formatCount(state.meta.count)} 条日志，覆盖 ${state.meta.sources.length} 个文件` : '搜索、筛选并追踪当前日志中的异常');
+    const params = new URLSearchParams(window.location.search);
+    if (showBookmarks) params.set('bookmarks', '1');
+    else params.delete('bookmarks');
+    const query = params.toString();
+    window.history.replaceState(null, '', `/${query ? `?${query}` : ''}`);
+    if (showBookmarks) {
+      if (state.bookmarksLoaded) renderBookmarks();
+      else loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
+    }
+  }
+
+  async function changeBookmark(entry, note) {
+    const body = JSON.stringify({ id: number(entry.id), note });
+    const result = await api('/api/bookmarks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    const saved = normalizeBookmark(result.bookmark ?? result);
+    const existing = bookmarkFor(entry);
+    state.bookmarks = state.bookmarks.filter((bookmark) => bookmark !== existing);
+    state.bookmarks.unshift(saved || normalizeBookmark({ ...entry, note }));
+    state.bookmarksLoaded = true;
+    renderBookmarks();
+    renderResults();
+  }
+
+  async function removeBookmark(bookmark) {
+    const params = new URLSearchParams({ id: bookmarkStableId(bookmark) });
+    await api(`/api/bookmarks?${params}`, { method: 'DELETE' });
+    state.bookmarks = state.bookmarks.filter((item) => bookmark !== item);
+    renderBookmarks();
+    renderResults();
+  }
+
+  async function editBookmark(entry, existing) {
+    const note = window.prompt('添加一句排查备注', existing?.note || '');
+    if (note === null) return;
+    await changeBookmark(entry, note.trim());
+  }
+
+  async function toggleBookmark(entry) {
+    const existing = bookmarkFor(entry);
+    if (existing) {
+      await removeBookmark(existing);
+      return;
+    }
+    await changeBookmark(entry, '');
+  }
+
+  async function jumpToBookmark(bookmark) {
+    window.clearTimeout(searchTimer);
+    const version = ++state.requestVersion;
+    elements.followLatest.checked = false;
+    const entry = await locateBookmark(bookmark);
+    if (version !== state.requestVersion) return;
+    setView('logs');
+    state.expanded.add(number(entry.id));
+    state.results = [entry];
+    state.total = 1;
+    state.offset = 1;
+    renderResults();
+    const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
+    if (cardElement) {
+      cardElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  async function locateBookmark(bookmark) {
+    const params = new URLSearchParams({ source: bookmark.source || '', line_number: String(bookmark.line_number ?? '') });
+    const response = await api(`/api/locate?${params}`);
+    if (!response.entry) throw new Error('原日志行已不可用');
+    return response.entry;
   }
 
   async function search({ append = false } = {}) {
@@ -477,10 +665,57 @@
     search();
   });
   elements.list.addEventListener('click', (event) => {
+    const actionButton = event.target.closest('[data-action]');
+    if (actionButton) {
+      event.preventDefault();
+      event.stopPropagation();
+      const entry = state.results.find((item) => number(item.id) === number(actionButton.dataset.id));
+      if (!entry) return;
+      clearError();
+      const action = actionButton.dataset.action === 'bookmark'
+        ? toggleBookmark(entry)
+        : actionButton.dataset.action === 'note'
+          ? editBookmark(entry, bookmarkFor(entry))
+          : Promise.resolve();
+      action.catch((error) => showError(`保存排查线索失败：${error.message}`));
+      return;
+    }
     const cardElement = event.target.closest('.log-card');
-    if (!cardElement) return;
+    if (!cardElement || !event.target.closest('.log-row')) return;
     const entry = state.results.find((item) => number(item.id) === number(cardElement.dataset.id));
     if (entry) toggleContext(entry, cardElement);
+  });
+  elements.bookmarksButton.addEventListener('click', () => setView('bookmarks'));
+  elements.bookmarksNav.addEventListener('click', () => setView('bookmarks'));
+  elements.logsNav.addEventListener('click', () => setView('logs'));
+  elements.bookmarkQuery.addEventListener('input', renderBookmarks);
+  elements.bookmarkSource.addEventListener('change', renderBookmarks);
+  elements.bookmarkReset.addEventListener('click', () => {
+    elements.bookmarkQuery.value = '';
+    elements.bookmarkSource.value = '';
+    renderBookmarks();
+  });
+  elements.bookmarksList.addEventListener('click', async (event) => {
+    const actionButton = event.target.closest('[data-action]');
+    const cardElement = actionButton?.closest('.bookmark-card');
+    if (!actionButton || !cardElement) return;
+    event.preventDefault();
+    const bookmark = state.bookmarks.find((item) => item.source === cardElement.dataset.source
+      && number(item.line_number) === number(cardElement.dataset.line));
+    if (!bookmark) return;
+    clearError();
+    try {
+      if (actionButton.dataset.action === 'jump') {
+        await jumpToBookmark(bookmark);
+      } else if (actionButton.dataset.action === 'note') {
+        const entry = await locateBookmark(bookmark);
+        await editBookmark(entry, bookmark);
+      } else if (actionButton.dataset.action === 'remove') {
+        await removeBookmark(bookmark);
+      }
+    } catch (error) {
+      showError(`处理排查线索失败：${error.message}`);
+    }
   });
   elements.list.addEventListener('keydown', (event) => {
     if (!['Enter', ' '].includes(event.key) || !event.target.classList.contains('log-row')) return;
@@ -506,6 +741,11 @@
       const meta = await api('/api/meta');
       renderMeta(meta);
       await search();
+      if (startOnBookmarks) {
+        setView('bookmarks');
+      } else {
+        await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
+      }
       if (startFollowing) {
         elements.followLatest.checked = true;
         toggleTail();

@@ -15,6 +15,11 @@
           <span><strong>logloom</strong><small>本地日志工作台</small></span>
         </a>
 
+        <nav class="side-nav" aria-label="工作区页面">
+          <button id="logs-nav" class="side-nav-item active" type="button"><span aria-hidden="true">▤</span><span>日志分析</span></button>
+          <button id="bookmarks-nav" class="side-nav-item" type="button"><span aria-hidden="true">★</span><span>排查线索</span><span id="bookmark-total" class="side-nav-count">0</span></button>
+        </nav>
+
         <div class="side-section source-section">
           <div class="section-heading"><span>当前日志</span><span id="source-total" class="subtle-count">—</span></div>
           <ul id="source-list" class="source-list" aria-live="polite">
@@ -50,6 +55,9 @@
               <p id="workspace-subtitle">搜索、筛选并追踪当前日志中的异常</p>
             </div>
             <div class="heading-actions">
+              <button id="bookmarks-button" class="button button-secondary" type="button" title="查看已收藏的排查线索">
+                <span aria-hidden="true">★</span> 排查线索
+              </button>
               <button id="export-button" class="button button-secondary" type="button" title="导出当前搜索结果">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.75v9.5m0 0 3.25-3.25M10 12.25 6.75 9M4 13.75v2.5c0 .55.45 1 1 1h10c.55 0 1-.45 1-1v-2.5" /></svg>
                 导出结果
@@ -61,7 +69,7 @@
             </div>
           </div>
 
-          <section class="search-panel" aria-label="搜索与筛选">
+          <section id="search-panel" class="search-panel" aria-label="搜索与筛选">
             <form id="search-form" autocomplete="off">
               <label class="search-box" for="query-input">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.75" /><path d="m13 13 4 4" /></svg>
@@ -80,7 +88,7 @@
             </form>
           </section>
 
-          <section class="results-section" aria-label="日志搜索结果">
+          <section id="results-section" class="results-section" aria-label="日志搜索结果">
             <div class="results-toolbar">
               <div class="result-count"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>
               <div class="result-meta"><span id="result-range">正在建立索引</span><span id="tail-new-count" class="tail-new-count" aria-live="polite" hidden>新增 <strong>0</strong> 行</span><label class="follow-latest"><input id="follow-latest" type="checkbox" checked /><span>跟随最新</span></label><span class="meta-divider"></span><span class="keyboard-hint"><kbd>/</kbd> 聚焦搜索</span></div>
@@ -90,6 +98,16 @@
               <div class="loading-state"><span class="spinner"></span><span>正在载入日志索引…</span></div>
             </div>
             <div class="pagination"><button id="load-more" class="load-more" type="button" hidden>加载更多结果</button></div>
+          </section>
+
+          <section id="bookmarks-view" class="bookmarks-view" aria-label="排查线索" hidden>
+            <div class="bookmarks-toolbar">
+              <label class="bookmark-search"><span aria-hidden="true">⌕</span><input id="bookmark-query" type="search" placeholder="按备注或日志内容筛选" aria-label="按备注或日志内容筛选" /></label>
+              <label class="bookmark-source"><span>来源</span><select id="bookmark-source" aria-label="按日志来源筛选"><option value="">全部文件</option></select></label>
+              <button id="bookmark-reset" class="reset-button" type="button">重置筛选</button>
+            </div>
+            <div class="bookmarks-summary"><strong id="bookmark-count">0</strong><span>条排查线索</span><span id="bookmark-updated"></span></div>
+            <div id="bookmarks-list" class="bookmarks-list" aria-live="polite"><div class="loading-state"><span class="spinner"></span><span>正在读取排查线索…</span></div></div>
           </section>
         </section>
         <footer class="footer"><span>Logloom</span><span class="footer-separator">·</span><span>本地索引，无需上传</span><span class="footer-spacer"></span><span id="index-status">索引就绪后即可开始搜索</span></footer>

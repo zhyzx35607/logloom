@@ -1,0 +1,159 @@
+//! 书签与排查线索的命令行入口。
+//!
+//! 该模块只负责解析线索命令和呈现结果，书签的读写由
+//! [`crate::BookmarkStore`] 完成。这样 CLI 与内嵌网页使用同一份数据文件。
+
+use logloom::{Bookmark, BookmarkFilter, BookmarkStore};
+use std::path::PathBuf;
+
+/// 运行书签查看命令。
+///
+/// 返回 `Ok(true)` 表示参数已经被识别为线索命令，调用方应结束正常启动流程。
+/// 返回 `Ok(false)` 表示这是普通日志工作台参数。
+pub fn try_run(args: &[String]) -> Result<bool, String> {
+    let Some(command) = args.first().map(String::as_str) else {
+        return Ok(false);
+    };
+    if !matches!(
+        command,
+        "bookmarks" | "bookmark" | "clues" | "clue" | "线索"
+    ) {
+        return Ok(false);
+    }
+
+    let options = parse_options(&args[1..])?;
+    if options.help {
+        print_help();
+        return Ok(true);
+    }
+
+    let path = options.store_path.unwrap_or_else(|| {
+        std::env::var_os("LOGLOOM_BOOKMARKS")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(logloom::log_bookmarks::DEFAULT_BOOKMARKS_FILE))
+    });
+    let store = BookmarkStore::open(&path)
+        .map_err(|error| format!("读取书签文件 {} 失败：{error}", path.display()))?;
+
+    let filter = BookmarkFilter {
+        source: options.source,
+        query: options.query.unwrap_or_default(),
+    };
+    let mut bookmarks = store.query(&filter);
+    if let Some(id) = options.id.as_deref() {
+        bookmarks.retain(|bookmark| bookmark.id == id);
+    }
+
+    if options.json {
+        let output = bookmarks.into_iter().collect::<Vec<_>>();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&output)
+                .map_err(|error| format!("序列化书签失败：{error}"))?
+        );
+        return Ok(true);
+    }
+
+    print_text(&bookmarks, path.as_path());
+    Ok(true)
+}
+
+#[derive(Default)]
+struct Options {
+    source: Option<String>,
+    query: Option<String>,
+    id: Option<String>,
+    store_path: Option<PathBuf>,
+    json: bool,
+    help: bool,
+}
+
+fn parse_options(args: &[String]) -> Result<Options, String> {
+    let mut options = Options::default();
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--json" => options.json = true,
+            "-q" | "--query" => {
+                options.query = Some(next_value(args, &mut index, argument)?);
+            }
+            "--source" | "--file" => {
+                options.source = Some(next_value(args, &mut index, argument)?);
+            }
+            "--id" | "--show" => {
+                options.id = Some(next_value(args, &mut index, argument)?);
+            }
+            "--store" => {
+                options.store_path = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            _ if argument.starts_with('-') => {
+                return Err(format!(
+                    "未知书签选项：{argument}\n运行 `logloom bookmarks --help` 查看用法"
+                ));
+            }
+            value if options.query.is_none() => options.query = Some(value.to_string()),
+            value => {
+                return Err(format!(
+                    "多余参数：{value}\n运行 `logloom bookmarks --help` 查看用法"
+                ));
+            }
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+fn next_value(args: &[String], index: &mut usize, option: &str) -> Result<String, String> {
+    *index += 1;
+    args.get(*index)
+        .cloned()
+        .ok_or_else(|| format!("选项 {option} 需要一个值"))
+}
+
+fn print_text(bookmarks: &[&Bookmark], path: &std::path::Path) {
+    if bookmarks.is_empty() {
+        println!("没有找到排查线索（书签文件：{}）", path.display());
+        return;
+    }
+    println!("排查线索（{} 条）", bookmarks.len());
+    for bookmark in bookmarks {
+        let level = bookmark
+            .level
+            .as_deref()
+            .map(|value| format!(" [{value}]"))
+            .unwrap_or_default();
+        let timestamp = bookmark
+            .timestamp
+            .as_deref()
+            .map(|value| format!(" {value}"))
+            .unwrap_or_default();
+        println!(
+            "- {}:{}{}{}",
+            bookmark.source, bookmark.line_number, level, timestamp
+        );
+        println!("  回看位置：{}:{}", bookmark.source, bookmark.line_number);
+        println!("  日志：{}", bookmark.message);
+        if !bookmark.note.is_empty() {
+            println!("  备注：{}", bookmark.note);
+        }
+        if !bookmark.context.is_empty() {
+            println!("  上下文：");
+            for line in &bookmark.context {
+                let marker = if line.line_number == bookmark.line_number {
+                    " *"
+                } else {
+                    "  "
+                };
+                println!("   {marker} {}: {}", line.line_number, line.raw);
+            }
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "logloom bookmarks — 查看排查线索\n\n用法：\n  logloom bookmarks [选项]\n  logloom clues [选项]\n\n选项：\n  --file <文件>       仅显示指定日志文件的书签\n  --source <文件>     --file 的同义写法\n  -q, --query <词>    按文件、日志内容或备注关键词筛选\n  --id <ID>            只显示指定书签（ID 为 文件::行号）\n  --json              以 JSON 输出，便于脚本处理\n  --store <文件>      指定书签存储文件，默认使用 LOGLOOM_BOOKMARKS\n  -h, --help          显示此帮助\n\n示例：\n  logloom bookmarks\n  logloom bookmarks --file ./app.log --query 数据库\n  logloom bookmarks --id './app.log::42'"
+    );
+}

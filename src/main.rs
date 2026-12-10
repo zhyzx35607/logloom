@@ -1,5 +1,5 @@
-use logloom::{LogStore, SearchFilter};
-use serde::Serialize;
+use logloom::{Bookmark, BookmarkFilter, BookmarkStore, LogStore, SearchFilter};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -13,11 +13,14 @@ use std::thread;
 use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
+mod cli;
+
 type SharedState = Arc<RwLock<AppState>>;
 
 struct AppState {
     store: LogStore,
     sources: Vec<String>,
+    bookmarks: BookmarkStore,
 }
 
 struct Options {
@@ -35,6 +38,10 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
+    let arguments = env::args().skip(1).collect::<Vec<_>>();
+    if cli::try_run(&arguments)? {
+        return Ok(());
+    }
     let options = parse_options()?;
     if options.paths.is_empty() {
         print_help();
@@ -93,7 +100,13 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let state = Arc::new(RwLock::new(AppState { store, sources }));
+    let bookmarks =
+        BookmarkStore::open_default().map_err(|error| format!("读取书签存储失败：{error}"))?;
+    let state = Arc::new(RwLock::new(AppState {
+        store,
+        sources,
+        bookmarks,
+    }));
     let server =
         Server::http("127.0.0.1:0").map_err(|error| format!("启动本地服务失败：{error}"))?;
     let address: SocketAddr = server
@@ -319,40 +332,42 @@ fn start_stdin_reader(state: SharedState) {
     });
 }
 
-fn serve_request(request: Request, state: &SharedState) {
-    if request.method() != &Method::Get {
-        respond(
-            request,
-            Response::from_string("").with_status_code(StatusCode(405)),
-        );
-        return;
-    }
+fn serve_request(mut request: Request, state: &SharedState) {
+    let method = request.method().clone();
     let request_url = request.url().to_string();
     let (path, query_string) = request_url
         .split_once('?')
         .map_or((request_url.as_str(), ""), |(path, query)| (path, query));
     let query = parse_query(query_string);
 
-    match path {
-        "/" | "/index.html" => respond(
+    if method != Method::Get && method != Method::Post && method != Method::Delete {
+        respond(
+            request,
+            Response::from_string("").with_status_code(StatusCode(405)),
+        );
+        return;
+    }
+
+    match (method, path) {
+        (Method::Get, "/" | "/index.html") => respond(
             request,
             text_response(
                 include_str!("../web/index.html"),
                 "text/html; charset=utf-8",
             ),
         ),
-        "/app.js" => respond(
+        (Method::Get, "/app.js") => respond(
             request,
             text_response(
                 include_str!("../web/app.js"),
                 "text/javascript; charset=utf-8",
             ),
         ),
-        "/style.css" => respond(
+        (Method::Get, "/style.css") => respond(
             request,
             text_response(include_str!("../web/style.css"), "text/css; charset=utf-8"),
         ),
-        "/api/meta" => {
+        (Method::Get, "/api/meta") => {
             let state = state.read().unwrap();
             let mut source_counts = HashMap::new();
             for entry in &state.store.entries {
@@ -369,7 +384,7 @@ fn serve_request(request: Request, state: &SharedState) {
             });
             respond(request, json_response(&body));
         }
-        "/api/search" => {
+        (Method::Get, "/api/search") => {
             let state = state.read().unwrap();
             let filter = search_filter(&query);
             let ids = state.store.search(&filter);
@@ -394,7 +409,7 @@ fn serve_request(request: Request, state: &SharedState) {
                 json_response(&json!({"total": total, "results": results})),
             );
         }
-        "/api/context" => {
+        (Method::Get, "/api/context") => {
             let state = state.read().unwrap();
             let id = query
                 .get("id")
@@ -413,7 +428,7 @@ fn serve_request(request: Request, state: &SharedState) {
             let results = state.store.context(id, before, after);
             respond(request, json_response(&json!({"results": results})));
         }
-        "/api/tail" => {
+        (Method::Get, "/api/tail") => {
             let after = query
                 .get("after")
                 .and_then(|value| value.parse::<isize>().ok())
@@ -427,7 +442,7 @@ fn serve_request(request: Request, state: &SharedState) {
                 .collect::<Vec<_>>();
             respond(request, json_response(&json!({"results": results})));
         }
-        "/api/export" => {
+        (Method::Get, "/api/export") => {
             let state = state.read().unwrap();
             let ids = state.store.search(&search_filter(&query));
             let mut csv =
@@ -462,6 +477,123 @@ fn serve_request(request: Request, state: &SharedState) {
                 .unwrap(),
             );
             respond(request, response);
+        }
+        (Method::Get, "/api/bookmarks") => {
+            let state = state.read().unwrap();
+            let filter = BookmarkFilter {
+                source: query
+                    .get("source")
+                    .filter(|value| !value.is_empty())
+                    .cloned(),
+                query: query.get("q").cloned().unwrap_or_default(),
+            };
+            let results = state.bookmarks.query(&filter);
+            respond(
+                request,
+                json_response(&json!({"total": results.len(), "results": results})),
+            );
+        }
+        (Method::Post, "/api/bookmarks") => {
+            #[derive(Deserialize)]
+            struct BookmarkRequest {
+                id: usize,
+                #[serde(default)]
+                note: String,
+            }
+
+            let mut body = String::new();
+            if let Err(error) = request.as_reader().read_to_string(&mut body) {
+                respond(
+                    request,
+                    Response::from_string(format!("读取请求失败：{error}"))
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let input = match serde_json::from_str::<BookmarkRequest>(&body) {
+                Ok(input) => input,
+                Err(error) => {
+                    respond(
+                        request,
+                        Response::from_string(format!("书签请求格式错误：{error}"))
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+            let mut state = state.write().unwrap();
+            let Some(entry) = state.store.entries.get(input.id).cloned() else {
+                respond(
+                    request,
+                    Response::from_string("找不到对应日志行").with_status_code(StatusCode(404)),
+                );
+                return;
+            };
+            let context = state.store.context(input.id, 3, 3);
+            let bookmark = Bookmark::from_entry(&entry, input.note, &context);
+            if let Err(error) = state.bookmarks.upsert(bookmark.clone()) {
+                respond(
+                    request,
+                    Response::from_string(format!("保存书签失败：{error}"))
+                        .with_status_code(StatusCode(500)),
+                );
+                return;
+            }
+            respond(request, json_response(&json!({"bookmark": bookmark})));
+        }
+        (Method::Delete, "/api/bookmarks") => {
+            let Some(id) = query.get("id") else {
+                respond(
+                    request,
+                    Response::from_string("缺少书签 ID").with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let mut state = state.write().unwrap();
+            let result = if let Ok(entry_id) = id.parse::<usize>() {
+                state
+                    .store
+                    .entries
+                    .get(entry_id)
+                    .map(|entry| (entry.source.clone(), entry.line_number))
+                    .map_or(Ok(false), |(source, line_number)| {
+                        state.bookmarks.remove_at(&source, line_number)
+                    })
+            } else {
+                state.bookmarks.remove(id)
+            };
+            match result {
+                Ok(removed) => {
+                    respond(request, json_response(&json!({"removed": removed})));
+                }
+                Err(error) => respond(
+                    request,
+                    Response::from_string(format!("取消书签失败：{error}"))
+                        .with_status_code(StatusCode(500)),
+                ),
+            }
+        }
+        (Method::Get, "/api/locate") => {
+            let source = query.get("source").map(String::as_str).unwrap_or_default();
+            let line_number = query
+                .get("line_number")
+                .and_then(|value| value.parse::<usize>().ok());
+            let state = state.read().unwrap();
+            let entry = line_number.and_then(|line_number| {
+                state
+                    .store
+                    .entries
+                    .iter()
+                    .find(|entry| entry.source == source && entry.line_number == line_number)
+            });
+            if let Some(entry) = entry {
+                respond(request, json_response(&json!({"entry": entry})));
+            } else {
+                respond(
+                    request,
+                    Response::from_string("找不到对应日志行").with_status_code(StatusCode(404)),
+                );
+            }
         }
         _ => respond(
             request,
