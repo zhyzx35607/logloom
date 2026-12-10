@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-10T09:00:00Z","level":"info","msg":"服务启动完成","service":"api"}
+{"timestamp":"2026-12-10T09:01:00Z","level":"info","msg":"请求处理完成 状态码 200 耗时 34ms","service":"api"}
+{"timestamp":"2026-12-10T09:02:00Z","level":"info","msg":"请求处理完成 状态码 200 耗时 52ms","service":"api"}
+{"timestamp":"2026-12-10T09:03:00Z","level":"warn","msg":"缓存刷新延迟，重试任务已排队","service":"worker"}

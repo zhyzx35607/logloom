@@ -4,6 +4,7 @@
   const initialParams = new URLSearchParams(window.location.search);
   const startFollowing = initialParams.get('follow') === '1';
   const startOnBookmarks = initialParams.get('bookmarks') === '1';
+  const startOnCompare = initialParams.get('compare') === '1';
   const state = {
     meta: null,
     results: [],
@@ -20,6 +21,8 @@
     view: 'logs',
     bookmarks: [],
     bookmarksLoaded: false,
+    compareResults: [],
+    compareExpanded: new Set(),
   };
 
   const elements = {
@@ -54,9 +57,12 @@
     searchPanel: document.querySelector('#search-panel'),
     resultsSection: document.querySelector('#results-section'),
     bookmarksView: document.querySelector('#bookmarks-view'),
+    compareView: document.querySelector('#compare-view'),
     bookmarksButton: document.querySelector('#bookmarks-button'),
+    compareButton: document.querySelector('#compare-button'),
     logsNav: document.querySelector('#logs-nav'),
     bookmarksNav: document.querySelector('#bookmarks-nav'),
+    compareNav: document.querySelector('#compare-nav'),
     bookmarkTotal: document.querySelector('#bookmark-total'),
     bookmarkQuery: document.querySelector('#bookmark-query'),
     bookmarkSource: document.querySelector('#bookmark-source'),
@@ -64,6 +70,13 @@
     bookmarkCount: document.querySelector('#bookmark-count'),
     bookmarkUpdated: document.querySelector('#bookmark-updated'),
     bookmarksList: document.querySelector('#bookmarks-list'),
+    compareBaseline: document.querySelector('#compare-baseline'),
+    compareCandidate: document.querySelector('#compare-candidate'),
+    compareBaselineFile: document.querySelector('#compare-baseline-file'),
+    compareCandidateFile: document.querySelector('#compare-candidate-file'),
+    compareRun: document.querySelector('#compare-run'),
+    compareStatus: document.querySelector('#compare-status'),
+    compareResults: document.querySelector('#compare-results'),
   };
 
   function escapeHtml(value) {
@@ -134,6 +147,7 @@
     state.meta = meta;
     const sources = asArray(meta.sources);
     const total = number(meta.count);
+    refreshCompareSources(sources);
     const selectedSource = elements.source.value;
     elements.source.innerHTML = '<option value="">全部来源</option>' + sources.map((source, index) => {
       const name = typeof source === 'string' ? source : (source.name || `日志 ${index + 1}`);
@@ -182,6 +196,20 @@
       writeRecent(typeof source === 'string' ? source : source.name);
     }
     if (total > 0) state.lastTailId = Math.max(state.lastTailId, total - 1);
+  }
+
+  function refreshCompareSources(sources = asArray(state.meta?.sources)) {
+    for (const select of [elements.compareBaseline, elements.compareCandidate]) {
+      if (!select) continue;
+      const selected = select.value;
+      select.innerHTML = '<option value="">选择已载入日志</option>' + asArray(sources).map((source, index) => {
+        const name = typeof source === 'string' ? source : (source.name || `日志 ${index + 1}`);
+        return `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`;
+      }).join('');
+      if (asArray(sources).some((source, index) => (typeof source === 'string' ? source : (source.name || `日志 ${index + 1}`)) === selected)) {
+        select.value = selected;
+      }
+    }
   }
 
   function queryParams() {
@@ -339,6 +367,146 @@
       : `<div class="empty-state"><strong>${state.bookmarks.length ? '没有符合条件的线索' : '还没有排查线索'}</strong><span>${state.bookmarks.length ? '调整关键词或文件筛选条件' : '在日志行上点击“收藏”，保存排查线索'}</span></div>`;
   }
 
+  function compareEntry(item, side) {
+    return item[`${side}_entry`] || null;
+  }
+
+  function renderDiffContext(item, side, sourceName) {
+    const primary = compareEntry(item, side);
+    let context = asArray(item[`${side}_context`]);
+    if (!context.length && primary) {
+      context = [{ line_number: primary.line_number, message: item.message, raw: item.message }];
+    }
+    const label = side === 'baseline' ? '基准日志' : '对比日志';
+    const lines = context.length
+      ? `<div class="diff-context-lines">${context.map((entry) => {
+        const current = primary && number(entry.line_number) === number(primary.line_number);
+        return `<div class="context-line${current ? ' current' : ''}"><span class="context-number">${escapeHtml(entry.line_number ?? '')}</span><span class="context-raw">${escapeHtml(entry.raw || entry.message || '')}</span></div>`;
+      }).join('')}</div>`
+      : '<div class="diff-context-empty">此侧没有匹配行</div>';
+    const action = primary
+      ? `<div class="diff-card-actions"><button type="button" class="diff-filter-button" data-action="diff-search" data-side="${side}">在此日志中搜索</button></div>`
+      : '';
+    return `<div class="diff-context-side"><div class="diff-context-heading">${label}<span title="${escapeHtml(sourceName)}">${escapeHtml(sourceName || '未选择')}</span></div>${lines}${action}</div>`;
+  }
+
+  function renderCompare() {
+    const results = state.compareResults;
+    const groups = [
+      { status: 'added', label: '新增模式' },
+      { status: 'removed', label: '消失模式' },
+      { status: 'changed', label: '数量显著变化' },
+    ];
+    const counts = Object.fromEntries(groups.map(({ status }) => [status, results.filter((item) => item.status === status).length]));
+    if (!results.length) {
+      elements.compareResults.innerHTML = '<div class="compare-empty"><strong>没有发现显著差异</strong><span>两份日志中没有新增、消失或数量显著变化的消息模式。</span></div>';
+      return;
+    }
+    const baselineName = elements.compareBaseline.value;
+    const candidateName = elements.compareCandidate.value;
+    const summary = `<div class="compare-summary"><span>新增模式</span><strong>${formatCount(counts.added)}</strong><span>消失模式</span><strong>${formatCount(counts.removed)}</strong><span>数量变化</span><strong>${formatCount(counts.changed)}</strong></div>`;
+    const renderedGroups = groups.map(({ status, label }) => {
+      const items = results.map((item, itemIndex) => ({ item, itemIndex })).filter(({ item }) => item.status === status);
+      if (!items.length) return '';
+      const cards = items.map(({ item, itemIndex }) => {
+        const expanded = state.compareExpanded.has(itemIndex);
+        const baselineCount = number(item.baseline_count);
+        const candidateCount = number(item.candidate_count);
+        const statusLabel = status === 'added' ? '新增' : status === 'removed' ? '消失' : '数量变化';
+        const context = expanded
+          ? `<div class="diff-context">${renderDiffContext(item, 'baseline', baselineName)}${renderDiffContext(item, 'candidate', candidateName)}</div>`
+          : '';
+        return `<article class="diff-card ${status}${expanded ? ' expanded' : ''}" data-index="${itemIndex}">
+          <button type="button" class="diff-trigger" data-action="toggle-diff" data-index="${itemIndex}" aria-expanded="${expanded}">
+            <span class="diff-status">${statusLabel}</span><span class="diff-message"><span class="diff-level">级别 ${escapeHtml(item.normalized_level || '未知')}</span> · ${escapeHtml(item.message || item.normalized || '（空消息）')}</span>
+            <span class="diff-counts"><span>基准 <strong>${formatCount(baselineCount)}</strong></span><span>对比 <strong>${formatCount(candidateCount)}</strong></span></span>
+          </button>${context}
+        </article>`;
+      }).join('');
+      return `<section class="diff-group ${status}"><h2 class="diff-group-heading">${label}<strong>${formatCount(items.length)}</strong></h2><div class="diff-group-list">${cards}</div></section>`;
+    }).join('');
+    elements.compareResults.innerHTML = summary + renderedGroups;
+  }
+
+  async function runCompare() {
+    const baseline = elements.compareBaseline.value;
+    const candidate = elements.compareCandidate.value;
+    if (!baseline || !candidate) {
+      elements.compareStatus.classList.add('error');
+      elements.compareStatus.textContent = '请选择基准日志和对比日志。';
+      return;
+    }
+    if (baseline === candidate) {
+      elements.compareStatus.classList.add('error');
+      elements.compareStatus.textContent = '请选择两份不同的日志。';
+      return;
+    }
+    elements.compareStatus.classList.remove('error');
+    elements.compareStatus.textContent = '正在比较消息模式…';
+    elements.compareResults.setAttribute('aria-busy', 'true');
+    elements.compareRun.disabled = true;
+    try {
+      const params = new URLSearchParams({ baseline, candidate });
+      const response = await api(`/api/compare?${params}`);
+      state.compareResults = asArray(response.results);
+      state.compareExpanded.clear();
+      renderCompare();
+      const counts = Object.fromEntries(['added', 'removed', 'changed'].map((status) => [
+        status, state.compareResults.filter((item) => item.status === status).length,
+      ]));
+      elements.compareStatus.textContent = `对比完成：新增 ${formatCount(counts.added)} 种、消失 ${formatCount(counts.removed)} 种、数量显著变化 ${formatCount(counts.changed)} 种。`;
+    } catch (error) {
+      state.compareResults = [];
+      elements.compareResults.innerHTML = '';
+      elements.compareStatus.classList.add('error');
+      elements.compareStatus.textContent = `对比失败：${error.message}`;
+    } finally {
+      elements.compareResults.setAttribute('aria-busy', 'false');
+      elements.compareRun.disabled = false;
+    }
+  }
+
+  async function importCompareFile(event, target) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    elements.compareStatus.classList.remove('error');
+    elements.compareStatus.textContent = `正在导入 ${file.name}…`;
+    try {
+      const response = await api('/api/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: file.name, content: await file.text() }),
+      });
+      const meta = await api('/api/meta');
+      renderMeta(meta);
+      target.value = response.source;
+      state.compareResults = [];
+      state.compareExpanded.clear();
+      elements.compareResults.innerHTML = '';
+      elements.compareStatus.textContent = `已导入 ${response.source}（${formatCount(response.count)} 条日志），选择另一份日志后开始对比。`;
+      if (state.view === 'compare') setView('compare');
+      else await search();
+    } catch (error) {
+      elements.compareStatus.classList.add('error');
+      elements.compareStatus.textContent = `导入失败：${error.message}`;
+    } finally {
+      event.target.value = '';
+    }
+  }
+
+  async function searchDiffSide(item, side) {
+    const source = side === 'baseline' ? elements.compareBaseline.value : elements.compareCandidate.value;
+    const entry = compareEntry(item, side);
+    if (!entry) return;
+    const query = String(entry.message || item.message || '').trim();
+    elements.searchForm.reset();
+    elements.query.value = query;
+    elements.source.value = source;
+    state.expanded.clear();
+    setView('logs');
+    await search();
+  }
+
   async function loadBookmarks() {
     const response = await api('/api/bookmarks');
     state.bookmarks = asArray(response.results ?? response.bookmarks ?? response).map(normalizeBookmark).filter(Boolean);
@@ -354,18 +522,29 @@
   function setView(view) {
     state.view = view;
     const showBookmarks = view === 'bookmarks';
-    elements.searchPanel.hidden = showBookmarks;
-    elements.resultsSection.hidden = showBookmarks;
+    const showCompare = view === 'compare';
+    elements.searchPanel.hidden = showBookmarks || showCompare;
+    elements.resultsSection.hidden = showBookmarks || showCompare;
     elements.bookmarksView.hidden = !showBookmarks;
-    elements.logsNav.classList.toggle('active', !showBookmarks);
+    elements.compareView.hidden = !showCompare;
+    elements.logsNav.classList.toggle('active', view === 'logs');
     elements.bookmarksNav.classList.toggle('active', showBookmarks);
+    elements.compareNav.classList.toggle('active', showCompare);
     elements.bookmarksButton.setAttribute('aria-pressed', String(showBookmarks));
-    document.querySelector('.breadcrumbs strong').textContent = showBookmarks ? '排查线索' : '日志分析';
-    document.querySelector('.page-heading h1').textContent = showBookmarks ? '排查线索' : '日志分析';
-    elements.subtitle.textContent = showBookmarks ? '集中回看收藏的日志行、备注和上下文' : (state.meta?.sources?.length ? `已载入 ${formatCount(state.meta.count)} 条日志，覆盖 ${state.meta.sources.length} 个文件` : '搜索、筛选并追踪当前日志中的异常');
+    elements.compareButton.setAttribute('aria-pressed', String(showCompare));
+    const title = showBookmarks ? '排查线索' : showCompare ? '日志对比' : '日志分析';
+    document.querySelector('.breadcrumbs strong').textContent = title;
+    document.querySelector('.page-heading h1').textContent = title;
+    elements.subtitle.textContent = showBookmarks
+      ? '集中回看收藏的日志行、备注和上下文'
+      : showCompare
+        ? '按规范化消息比较两份日志中的新增、消失和数量变化'
+        : (state.meta?.sources?.length ? `已载入 ${formatCount(state.meta.count)} 条日志，覆盖 ${state.meta.sources.length} 个文件` : '搜索、筛选并追踪当前日志中的异常');
     const params = new URLSearchParams(window.location.search);
+    params.delete('bookmarks');
+    params.delete('compare');
     if (showBookmarks) params.set('bookmarks', '1');
-    else params.delete('bookmarks');
+    if (showCompare) params.set('compare', '1');
     const query = params.toString();
     window.history.replaceState(null, '', `/${query ? `?${query}` : ''}`);
     if (showBookmarks) {
@@ -686,8 +865,36 @@
     if (entry) toggleContext(entry, cardElement);
   });
   elements.bookmarksButton.addEventListener('click', () => setView('bookmarks'));
+  elements.compareButton.addEventListener('click', () => setView('compare'));
+  elements.compareNav.addEventListener('click', () => setView('compare'));
   elements.bookmarksNav.addEventListener('click', () => setView('bookmarks'));
   elements.logsNav.addEventListener('click', () => setView('logs'));
+  elements.compareRun.addEventListener('click', runCompare);
+  elements.compareBaselineFile.addEventListener('change', (event) => importCompareFile(event, elements.compareBaseline));
+  elements.compareCandidateFile.addEventListener('change', (event) => importCompareFile(event, elements.compareCandidate));
+  for (const select of [elements.compareBaseline, elements.compareCandidate]) {
+    select.addEventListener('change', () => {
+      state.compareResults = [];
+      state.compareExpanded.clear();
+      elements.compareResults.innerHTML = '';
+      elements.compareStatus.classList.remove('error');
+      elements.compareStatus.textContent = '来源已更新，开始对比后查看差异摘要。';
+    });
+  }
+  elements.compareResults.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-action]');
+    if (!button) return;
+    const item = state.compareResults[number(button.dataset.index)];
+    if (!item) return;
+    if (button.dataset.action === 'toggle-diff') {
+      const index = number(button.dataset.index);
+      if (state.compareExpanded.has(index)) state.compareExpanded.delete(index);
+      else state.compareExpanded.add(index);
+      renderCompare();
+    } else if (button.dataset.action === 'diff-search') {
+      searchDiffSide(item, button.dataset.side).catch((error) => showError(`打开日志搜索失败：${error.message}`));
+    }
+  });
   elements.bookmarkQuery.addEventListener('input', renderBookmarks);
   elements.bookmarkSource.addEventListener('change', renderBookmarks);
   elements.bookmarkReset.addEventListener('click', () => {
@@ -743,6 +950,9 @@
       await search();
       if (startOnBookmarks) {
         setView('bookmarks');
+      } else if (startOnCompare) {
+        setView('compare');
+        await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
       } else {
         await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
       }

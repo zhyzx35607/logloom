@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-10T10:00:00Z","level":"info","msg":"服务启动完成","service":"api"}
+{"timestamp":"2026-12-10T10:01:00Z","level":"info","msg":"请求处理完成 状态码 200 耗时 12ms","service":"api"}
+{"timestamp":"2026-12-10T10:02:00Z","level":"info","msg":"请求处理完成 状态码 200 耗时 24ms","service":"api"}
+{"timestamp":"2026-12-10T10:03:00Z","level":"info","msg":"请求处理完成 状态码 200 耗时 35ms","service":"api"}
+{"timestamp":"2026-12-10T10:04:00Z","level":"info","msg":"请求处理完成 状态码 200 耗时 49ms","service":"api"}
+{"timestamp":"2026-12-10T10:05:00Z","level":"error","msg":"数据库连接池耗尽，等待连接超时 30 秒","service":"api"}
+{"timestamp":"2026-12-10T10:06:00Z","level":"info","msg":"熔断保护已触发","service":"api"}

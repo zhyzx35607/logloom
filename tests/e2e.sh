@@ -75,7 +75,7 @@ for path, row in rows:
 PY
 appender_pid=$!
 
-python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$append_trigger" "$bookmark_store" "$binary" <<'PY'
+python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$append_trigger" "$bookmark_store" "$binary" "$PWD/tests/fixtures" <<'PY'
 import json
 import re
 import subprocess
@@ -84,7 +84,7 @@ import time
 import urllib.parse
 import urllib.request
 
-base_url, api_log, worker_log, plain_log, append_trigger, bookmark_store, binary = sys.argv[1:]
+base_url, api_log, worker_log, plain_log, append_trigger, bookmark_store, binary, fixture_dir = sys.argv[1:]
 root = base_url.split('?', 1)[0].rstrip('/')
 
 def request(path, method='GET', body=None):
@@ -189,6 +189,53 @@ request('/api/bookmarks?id=1', 'DELETE')
 remaining = api('/api/bookmarks')['results']
 assert len(remaining) == 1 and remaining[0]['line_number'] == 4, remaining
 
+# 上传两份真实格式的 JSONL 样例日志，验证差异摘要、数量变化和原始上下文定位。
+def import_log(name):
+    with open(f'{fixture_dir}/{name}', encoding='utf-8') as fixture:
+        content = fixture.read()
+    result = request('/api/import', 'POST', {'name': name, 'content': content})
+    imported = json.loads(result)
+    assert imported.get('source') == name and imported.get('count') > 0, imported
+    return imported['source']
+
+baseline = import_log('release-normal.jsonl')
+candidate = import_log('release-failure.jsonl')
+imported_meta = api('/api/meta')
+assert {source['name'] for source in imported_meta['sources']} >= {baseline, candidate}, imported_meta
+comparison = api('/api/compare?' + urllib.parse.urlencode({
+    'baseline': baseline, 'candidate': candidate,
+}))['results']
+added = next((item for item in comparison if item['message'].startswith('数据库连接池耗尽')), None)
+assert added and added['status'] == 'added', comparison
+assert added['baseline_count'] == 0 and added['candidate_count'] == 1, added
+assert added['baseline_entry'] is None, added
+assert added['candidate_entry']['line_number'] == 6, added
+assert added['normalized_level'] == 'error', added
+assert 'baseline_entries' not in added and 'candidate_entries' not in added, added
+assert any(row['line_number'] == 6 and '数据库连接池耗尽' in row['raw'] for row in added['candidate_context']), added
+changed = next((item for item in comparison if item['message'].startswith('请求处理完成')), None)
+assert changed and changed['status'] == 'changed', comparison
+assert changed['baseline_count'] == 2 and changed['candidate_count'] == 4, changed
+removed = next((item for item in comparison if item['message'].startswith('缓存刷新延迟')), None)
+assert removed and removed['status'] == 'removed', comparison
+assert removed['baseline_count'] == 1 and removed['candidate_count'] == 0, removed
+
+# 同一消息从 INFO 升为 ERROR 时，摘要应明确返回两侧级别变化。
+level_baseline = json.loads(request('/api/import', 'POST', {
+    'name': 'level-before.jsonl',
+    'content': '{"level":"info","msg":"依赖调用失败"}\n',
+}))['source']
+level_candidate = json.loads(request('/api/import', 'POST', {
+    'name': 'level-after.jsonl',
+    'content': '{"level":"error","msg":"依赖调用失败"}\n',
+}))['source']
+level_results = api('/api/compare?' + urllib.parse.urlencode({
+    'baseline': level_baseline, 'candidate': level_candidate,
+}))['results']
+assert {(item['status'], item['normalized_level']) for item in level_results} == {
+    ('removed', 'info'), ('added', 'error'),
+}, level_results
+
 html = get('/')
 javascript = get('/app.js')
 for control in ('id="source-filter"', 'id="tail-pause-button"', 'id="follow-latest"', 'id="tail-new-count"'):
@@ -213,6 +260,7 @@ assert search_position >= 0 and follow_start and follow_start.start() > search_p
 for behavior in ('data-action="bookmark"', 'data-action="note"', 'data-action="jump"', 'data-action="remove"', 'jumpToBookmark'):
     assert behavior in javascript, f'网页缺少书签线索入口或定位逻辑：{behavior}'
 assert 'id="bookmarks-view"' in html and '排查线索' in html, '网页缺少独立排查线索页'
+assert '日志对比' in html and '/api/compare' in javascript and '/api/import' in javascript, '网页缺少两份日志对比入口或本地文件导入功能'
 
-print('真实程序端到端检查通过：普通与实时日志书签均持久化了时间、行号、备注和上下文；线索可按来源/关键词筛选，经 locate API 回到原日志，CLI 能读取筛选后的线索，取消收藏生效。')
+print('真实程序端到端检查通过：书签与实时日志流程正常；上传两份日志后可识别新增数据库错误、请求数量变化和消失的缓存警告，并定位新增错误原始上下文。')
 PY

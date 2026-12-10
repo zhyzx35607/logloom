@@ -17,6 +17,7 @@
 
         <nav class="side-nav" aria-label="工作区页面">
           <button id="logs-nav" class="side-nav-item active" type="button"><span aria-hidden="true">▤</span><span>日志分析</span></button>
+          <button id="compare-nav" class="side-nav-item" type="button"><span aria-hidden="true">⇄</span><span>日志对比</span></button>
           <button id="bookmarks-nav" class="side-nav-item" type="button"><span aria-hidden="true">★</span><span>排查线索</span><span id="bookmark-total" class="side-nav-count">0</span></button>
         </nav>
 
@@ -57,6 +58,9 @@
             <div class="heading-actions">
               <button id="bookmarks-button" class="button button-secondary" type="button" title="查看已收藏的排查线索">
                 <span aria-hidden="true">★</span> 排查线索
+              </button>
+              <button id="compare-button" class="button button-secondary" type="button" title="并排比较两份日志">
+                <span aria-hidden="true">⇄</span> 日志对比
               </button>
               <button id="export-button" class="button button-secondary" type="button" title="导出当前搜索结果">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.75v9.5m0 0 3.25-3.25M10 12.25 6.75 9M4 13.75v2.5c0 .55.45 1 1 1h10c.55 0 1-.45 1-1v-2.5" /></svg>
@@ -108,6 +112,24 @@
             </div>
             <div class="bookmarks-summary"><strong id="bookmark-count">0</strong><span>条排查线索</span><span id="bookmark-updated"></span></div>
             <div id="bookmarks-list" class="bookmarks-list" aria-live="polite"><div class="loading-state"><span class="spinner"></span><span>正在读取排查线索…</span></div></div>
+          </section>
+
+          <section id="compare-view" class="compare-view" aria-label="日志对比" hidden>
+            <div class="compare-controls">
+              <div class="compare-source-control">
+                <label class="compare-source-select" for="compare-baseline"><span>基准日志</span><select id="compare-baseline"><option value="">选择已载入日志</option></select></label>
+                <label class="compare-import button button-secondary">导入本地文件<input id="compare-baseline-file" type="file" accept=".log,.txt,.json,.jsonl,text/plain,application/json" /></label>
+              </div>
+              <span class="compare-arrow" aria-hidden="true">→</span>
+              <div class="compare-source-control">
+                <label class="compare-source-select" for="compare-candidate"><span>对比日志</span><select id="compare-candidate"><option value="">选择已载入日志</option></select></label>
+                <label class="compare-import button button-secondary">导入本地文件<input id="compare-candidate-file" type="file" accept=".log,.txt,.json,.jsonl,text/plain,application/json" /></label>
+              </div>
+              <button id="compare-run" class="button button-tail" type="button">开始对比</button>
+            </div>
+            <p class="compare-hint">选择两份已载入日志，或分别导入本地文件。日志仅在本机处理。</p>
+            <div id="compare-status" class="compare-status" role="status" aria-live="polite">选择两份不同的日志后开始对比。</div>
+            <div id="compare-results" class="compare-results" aria-live="polite"></div>
           </section>
         </section>
         <footer class="footer"><span>Logloom</span><span class="footer-separator">·</span><span>本地索引，无需上传</span><span class="footer-spacer"></span><span id="index-status">索引就绪后即可开始搜索</span></footer>

@@ -1,10 +1,12 @@
-use logloom::{Bookmark, BookmarkFilter, BookmarkStore, LogStore, SearchFilter};
+use logloom::{
+    compare_sources, Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SearchFilter,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
@@ -384,6 +386,124 @@ fn serve_request(mut request: Request, state: &SharedState) {
             });
             respond(request, json_response(&body));
         }
+        (Method::Post, "/api/import") => {
+            #[derive(Deserialize)]
+            struct ImportRequest {
+                name: String,
+                content: String,
+            }
+
+            let mut body = String::new();
+            if let Err(error) = request.as_reader().read_to_string(&mut body) {
+                respond(
+                    request,
+                    Response::from_string(format!("读取日志内容失败：{error}"))
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let input = match serde_json::from_str::<ImportRequest>(&body) {
+                Ok(input) => input,
+                Err(error) => {
+                    respond(
+                        request,
+                        Response::from_string(format!("导入请求格式错误：{error}"))
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+            let name = if input.name.trim().is_empty() {
+                "本地日志".to_string()
+            } else {
+                input.name.trim().to_string()
+            };
+            let mut state = state.write().unwrap();
+            let mut source = name.clone();
+            let mut suffix = 2;
+            while state.sources.contains(&source) {
+                source = format!("{name} ({suffix})");
+                suffix += 1;
+            }
+            let first_entry = state.store.entries.len();
+            if let Err(error) = state
+                .store
+                .load_reader(BufReader::new(Cursor::new(input.content)), source.clone())
+            {
+                respond(
+                    request,
+                    Response::from_string(format!("解析日志失败：{error}"))
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let count = state.store.entries.len() - first_entry;
+            state.sources.push(source.clone());
+            respond(
+                request,
+                json_response(&json!({"source": source, "count": count})),
+            );
+        }
+        (Method::Get, "/api/compare") => {
+            let baseline = query
+                .get("baseline")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let candidate = query
+                .get("candidate")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let state = state.read().unwrap();
+            if baseline == candidate
+                || !state.sources.iter().any(|source| source == baseline)
+                || !state.sources.iter().any(|source| source == candidate)
+            {
+                respond(
+                    request,
+                    Response::from_string("请选择两个不同的已载入日志来源")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+
+            let baseline_lines = SourceLineIndex::new(&state.store, baseline);
+            let candidate_lines = SourceLineIndex::new(&state.store, candidate);
+            let summary = compare_sources(&state.store, baseline, candidate);
+            let mut results = Vec::new();
+            for (status, items) in [
+                ("added", summary.added),
+                ("removed", summary.removed),
+                ("changed", summary.changed),
+            ] {
+                for item in items {
+                    let baseline_entry = item
+                        .left_entries
+                        .first()
+                        .and_then(|entry| baseline_lines.get(entry.id));
+                    let candidate_entry = item
+                        .right_entries
+                        .first()
+                        .and_then(|entry| candidate_lines.get(entry.id));
+                    let baseline_context = baseline_entry
+                        .map_or_else(Vec::new, |entry| baseline_lines.context(entry.id, 3, 3));
+                    let candidate_context = candidate_entry
+                        .map_or_else(Vec::new, |entry| candidate_lines.context(entry.id, 3, 3));
+                    results.push(json!({
+                        "status": status,
+                        "normalized": item.normalized_message,
+                        "normalized_level": item.normalized_level,
+                        "message": item.message,
+                        "baseline_count": item.left_count,
+                        "candidate_count": item.right_count,
+                        "baseline_entry": baseline_entry,
+                        "candidate_entry": candidate_entry,
+                        "baseline_context": baseline_context,
+                        "candidate_context": candidate_context,
+                    }));
+                }
+            }
+            respond(request, json_response(&json!({"results": results})));
+        }
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();
             let filter = search_filter(&query);
@@ -612,6 +732,45 @@ fn search_filter(query: &HashMap<String, String>) -> SearchFilter {
         to: optional("to"),
         field: optional("field"),
         value: optional("value"),
+    }
+}
+
+struct SourceLineIndex<'a> {
+    entries: Vec<&'a LogEntry>,
+    positions: HashMap<usize, usize>,
+}
+
+impl<'a> SourceLineIndex<'a> {
+    fn new(store: &'a LogStore, source: &str) -> Self {
+        let entries = store
+            .entries
+            .iter()
+            .filter(|entry| entry.source == source)
+            .collect::<Vec<_>>();
+        let positions = entries
+            .iter()
+            .enumerate()
+            .map(|(position, entry)| (entry.id, position))
+            .collect();
+        Self { entries, positions }
+    }
+
+    fn get(&self, id: usize) -> Option<&'a LogEntry> {
+        self.positions
+            .get(&id)
+            .map(|position| self.entries[*position])
+    }
+
+    fn context(&self, id: usize, before: usize, after: usize) -> Vec<&'a LogEntry> {
+        let Some(position) = self.positions.get(&id).copied() else {
+            return Vec::new();
+        };
+        let start = position.saturating_sub(before);
+        let end = position
+            .saturating_add(after)
+            .saturating_add(1)
+            .min(self.entries.len());
+        self.entries[start..end].to_vec()
     }
 }
 

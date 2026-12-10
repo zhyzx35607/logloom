@@ -7,7 +7,9 @@ use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 pub mod log_bookmarks;
+pub mod log_diff;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
+pub use log_diff::{compare_sources, DiffEntry, DiffItem, DiffSummary};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LogEntry {
