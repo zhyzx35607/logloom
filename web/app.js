@@ -23,6 +23,8 @@
     bookmarksLoaded: false,
     compareResults: [],
     compareExpanded: new Set(),
+    timelineBuckets: [],
+    timelineSelection: null,
   };
 
   const elements = {
@@ -55,6 +57,12 @@
     error: document.querySelector('#error-banner'),
     indexStatus: document.querySelector('#index-status'),
     searchPanel: document.querySelector('#search-panel'),
+    timelinePanel: document.querySelector('#timeline-panel'),
+    timelineChart: document.querySelector('#timeline-chart'),
+    timelineStatus: document.querySelector('#timeline-status'),
+    timelineStart: document.querySelector('#timeline-start'),
+    timelineEnd: document.querySelector('#timeline-end'),
+    timelineReset: document.querySelector('#timeline-reset'),
     resultsSection: document.querySelector('#results-section'),
     bookmarksView: document.querySelector('#bookmarks-view'),
     compareView: document.querySelector('#compare-view'),
@@ -96,6 +104,43 @@
 
   function formatCount(value) {
     return number(value).toLocaleString('zh-CN');
+  }
+
+  function localTimeToUtc(value, isEnd = false) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    if (value.length <= 16 && isEnd) date.setSeconds(59, 999);
+    return date.toISOString();
+  }
+
+  function localDateTime(value) {
+    const date = new Date(value * 1000);
+    const two = (part) => String(part).padStart(2, '0');
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, '0')}`;
+  }
+
+  function displayTimelineTime(value) {
+    if (!Number.isFinite(Number(value))) return '';
+    return new Date(Number(value) * 1000).toLocaleString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit',
+    });
+  }
+
+  function previousFloat(value) {
+    if (value === 0) return -Number.MIN_VALUE;
+    const buffer = new ArrayBuffer(8);
+    const view = new DataView(buffer);
+    view.setFloat64(0, value);
+    let high = view.getUint32(0);
+    let low = view.getUint32(4);
+    if (value > 0) {
+      if (low === 0) { high -= 1; low = 0xffffffff; } else low -= 1;
+    } else if (low === 0xffffffff) { high += 1; low = 0; } else low += 1;
+    view.setUint32(0, high);
+    view.setUint32(4, low);
+    return view.getFloat64(0);
   }
 
   async function api(path, options = {}) {
@@ -217,8 +262,8 @@
     const values = {
       q: elements.query.value.trim(),
       level: elements.level.value,
-      from: elements.from.value,
-      to: elements.to.value,
+      from: state.timelineSelection ? String(state.timelineSelection.from) : localTimeToUtc(elements.from.value),
+      to: state.timelineSelection ? String(state.timelineSelection.to) : localTimeToUtc(elements.to.value, true),
       field: elements.field.value.trim(),
       value: elements.value.value.trim(),
       source: elements.source.value,
@@ -227,6 +272,94 @@
       if (value) params.set(key, value);
     }
     return params;
+  }
+
+  function clearTimelineSelection({ clearRange = false } = {}) {
+    if (!state.timelineSelection && !clearRange) return;
+    state.timelineSelection = null;
+    if (clearRange) {
+      elements.from.value = '';
+      elements.to.value = '';
+    }
+    renderTimeline();
+  }
+
+  function renderTimeline() {
+    const buckets = state.timelineBuckets;
+    elements.timelineReset.hidden = !state.timelineSelection;
+    if (!buckets.length) {
+      elements.timelineChart.innerHTML = '<div class="timeline-empty">没有可识别的时间戳</div>';
+      elements.timelineStart.textContent = '';
+      elements.timelineEnd.textContent = '';
+      return;
+    }
+    const maxCount = Math.max(1, ...buckets.map((bucket) => number(bucket.count)));
+    elements.timelineStart.textContent = displayTimelineTime(buckets[0].start);
+    elements.timelineEnd.textContent = displayTimelineTime(buckets[buckets.length - 1].end);
+    elements.timelineChart.innerHTML = buckets.map((bucket) => {
+      const count = number(bucket.count);
+      const errors = number(bucket.errors);
+      const height = count ? Math.max(3, count / maxCount * 100) : 0;
+      const errorHeight = count ? errors / count * 100 : 0;
+      const selected = state.timelineSelection?.index === bucket.index;
+      const label = `${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)}：${formatCount(count)} 条日志，异常 ${formatCount(errors)} 条`;
+      return `<button class="timeline-bucket${selected ? ' selected' : ''}" type="button" data-index="${number(bucket.index)}" aria-pressed="${selected}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${count ? '' : ' disabled'}>
+        <span class="timeline-bar-track"><span class="timeline-bar" style="height:${height}%"><span class="timeline-errors" style="height:${errorHeight}%"></span></span></span>
+        <span class="timeline-bucket-label">${number(bucket.index) + 1}</span>
+      </button>`;
+    }).join('');
+  }
+
+  async function loadTimeline() {
+    try {
+      const response = await api('/api/timeline');
+      state.timelineBuckets = asArray(response.buckets);
+      renderTimeline();
+      elements.timelineStatus.textContent = state.timelineBuckets.length
+        ? '点击任一有日志的柱状区间，可查看该时段日志并跳转到异常上下文。'
+        : '当前日志没有可用于时间轴的时间戳。';
+    } catch (error) {
+      elements.timelineChart.innerHTML = '<div class="timeline-empty">时间轴暂不可用</div>';
+      elements.timelineStatus.textContent = `读取时间分布失败：${error.message}`;
+    }
+  }
+
+  async function selectTimelineBucket(bucket) {
+    if (!bucket || !number(bucket.count)) return;
+    const isLastBucket = bucket.index === state.timelineBuckets.at(-1)?.index;
+    const end = bucket.end > bucket.start && !isLastBucket ? previousFloat(bucket.end) : bucket.end;
+    const focusId = bucket.first_error_id ?? bucket.first_id;
+    state.timelineSelection = { index: bucket.index, from: bucket.start, to: end, focusId };
+    state.expanded.clear();
+    elements.query.value = '';
+    elements.level.value = '';
+    elements.field.value = '';
+    elements.value.value = '';
+    elements.source.value = '';
+    elements.from.value = localDateTime(bucket.start);
+    elements.to.value = localDateTime(bucket.end);
+    elements.timelineStatus.textContent = `正在筛选 ${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)} 的日志…`;
+    renderTimeline();
+    setView('logs');
+    await search();
+    if (focusId == null) return;
+    let entry = state.results.find((item) => number(item.id) === number(focusId));
+    if (!entry) {
+      try {
+        const response = await api(`/api/context?id=${encodeURIComponent(focusId)}&before=0&after=0`);
+        entry = asArray(response.results).find((item) => number(item.id) === number(focusId));
+        if (entry) {
+          state.results.unshift(entry);
+          renderResults();
+        }
+      } catch (error) {
+        showError(`无法定位异常日志：${error.message}`);
+      }
+    }
+    if (!entry) return;
+    const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
+    if (cardElement && !state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
+    elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   function levelClass(level) {
@@ -502,6 +635,7 @@
     elements.searchForm.reset();
     elements.query.value = query;
     elements.source.value = source;
+    clearTimelineSelection({ clearRange: true });
     state.expanded.clear();
     setView('logs');
     await search();
@@ -524,6 +658,7 @@
     const showBookmarks = view === 'bookmarks';
     const showCompare = view === 'compare';
     elements.searchPanel.hidden = showBookmarks || showCompare;
+    elements.timelinePanel.hidden = showBookmarks || showCompare;
     elements.resultsSection.hidden = showBookmarks || showCompare;
     elements.bookmarksView.hidden = !showBookmarks;
     elements.compareView.hidden = !showCompare;
@@ -813,20 +948,39 @@
     searchTimer = window.setTimeout(() => search(), 180);
   }
 
+  function handleFilterChange() {
+    clearTimelineSelection();
+    scheduleSearch();
+  }
+
   elements.searchForm.addEventListener('submit', (event) => {
     event.preventDefault();
+    clearTimelineSelection();
     search();
   });
   for (const input of [elements.query, elements.level, elements.from, elements.to, elements.field, elements.value]) {
-    input.addEventListener(input === elements.query ? 'input' : 'change', scheduleSearch);
-    if (input === elements.field || input === elements.value) input.addEventListener('input', scheduleSearch);
+    input.addEventListener(input === elements.query || input === elements.field || input === elements.value ? 'input' : 'change', handleFilterChange);
+    if (input === elements.field || input === elements.value) input.addEventListener('change', handleFilterChange);
   }
-  elements.source.addEventListener('change', scheduleSearch);
+  elements.source.addEventListener('change', handleFilterChange);
   elements.followLatest.addEventListener('change', () => {
     if (elements.followLatest.checked && state.tailing && !state.tailPaused) scrollToLatest();
   });
   elements.reset.addEventListener('click', () => {
     elements.searchForm.reset();
+    clearTimelineSelection({ clearRange: true });
+    elements.timelineStatus.textContent = '已清除时间范围。';
+    search();
+  });
+  elements.timelineChart.addEventListener('click', (event) => {
+    const button = event.target.closest('.timeline-bucket');
+    if (!button) return;
+    const bucket = state.timelineBuckets.find((item) => number(item.index) === number(button.dataset.index));
+    selectTimelineBucket(bucket).catch((error) => showError(`筛选时间段失败：${error.message}`));
+  });
+  elements.timelineReset.addEventListener('click', () => {
+    clearTimelineSelection({ clearRange: true });
+    elements.timelineStatus.textContent = '已清除时间范围。';
     search();
   });
   elements.export.addEventListener('click', exportResults);
@@ -841,6 +995,7 @@
     const button = event.target.closest('[data-keyword]');
     if (!button) return;
     elements.query.value = button.dataset.keyword;
+    clearTimelineSelection();
     search();
   });
   elements.list.addEventListener('click', (event) => {
@@ -938,6 +1093,7 @@
     }
     if (event.key === 'Escape' && document.activeElement === elements.query) {
       elements.query.value = '';
+      clearTimelineSelection();
       search();
     }
   });
@@ -948,6 +1104,7 @@
       const meta = await api('/api/meta');
       renderMeta(meta);
       await search();
+      await loadTimeline();
       if (startOnBookmarks) {
         setView('bookmarks');
       } else if (startOnCompare) {

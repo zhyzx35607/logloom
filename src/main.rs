@@ -1,5 +1,6 @@
 use logloom::{
-    compare_sources, Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SearchFilter,
+    compare_sources, time_navigation::timeline_buckets, Bookmark, BookmarkFilter, BookmarkStore,
+    LogEntry, LogStore, SearchFilter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -30,6 +31,8 @@ struct Options {
     no_open: bool,
     check: bool,
     follow: bool,
+    from: Option<String>,
+    to: Option<String>,
 }
 
 fn main() {
@@ -62,7 +65,7 @@ fn run() -> Result<(), String> {
             }
             stdin_seen = true;
             sources.push("stdin".to_string());
-            if options.check {
+            if options.check || options.has_time_range() {
                 store
                     .load_reader(BufReader::new(io::stdin().lock()), "stdin")
                     .map_err(|error| format!("读取标准输入失败：{error}"))?;
@@ -95,6 +98,11 @@ fn run() -> Result<(), String> {
                 pending: Vec::new(),
             });
         }
+    }
+
+    if options.has_time_range() {
+        print_time_range_results(&store, options.from.as_deref(), options.to.as_deref());
+        return Ok(());
     }
 
     if options.check {
@@ -142,9 +150,14 @@ fn parse_options() -> Result<Options, String> {
         no_open: false,
         check: false,
         follow: false,
+        from: None,
+        to: None,
     };
-    for argument in env::args().skip(1) {
-        match argument.as_str() {
+    let arguments = env::args().skip(1).collect::<Vec<_>>();
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = arguments[index].as_str();
+        match argument {
             "--help" | "-h" => {
                 print_help();
                 std::process::exit(0);
@@ -152,22 +165,66 @@ fn parse_options() -> Result<Options, String> {
             "--no-open" => options.no_open = true,
             "--check" => options.check = true,
             "--follow" => options.follow = true,
-            "-" => options.paths.push(argument),
+            "--起始时间" | "--from" => {
+                options.from = Some(next_option_value(&arguments, &mut index, argument)?);
+            }
+            "--结束时间" | "--to" => {
+                options.to = Some(next_option_value(&arguments, &mut index, argument)?);
+            }
+            "-" => options.paths.push(argument.to_string()),
             _ if argument.starts_with('-') => {
                 return Err(format!(
                     "未知选项：{argument}\n运行 `logloom --help` 查看用法"
                 ));
             }
-            _ => options.paths.push(argument),
+            _ => options.paths.push(argument.to_string()),
+        }
+        index += 1;
+    }
+    for (option, value) in [
+        ("--起始时间", options.from.as_deref()),
+        ("--结束时间", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
         }
     }
     Ok(options)
 }
 
+fn next_option_value(args: &[String], index: &mut usize, option: &str) -> Result<String, String> {
+    *index += 1;
+    args.get(*index)
+        .cloned()
+        .ok_or_else(|| format!("选项 {option} 需要一个值"))
+}
+
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n\n选项：\n  --follow   启动后自动进入实时跟随模式\n  --no-open  启动本地工作台但不自动打开浏览器\n  --check    加载日志并验证索引、搜索和筛选后退出\n  -h, --help 显示此帮助\n\n示例：\n  logloom app.log\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n\n选项：\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；设置后打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索和筛选后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
+}
+
+impl Options {
+    fn has_time_range(&self) -> bool {
+        self.from.is_some() || self.to.is_some()
+    }
+}
+
+fn print_time_range_results(store: &LogStore, from: Option<&str>, to: Option<&str>) {
+    let ids = store.search(&SearchFilter {
+        from: from.map(str::to_string),
+        to: to.map(str::to_string),
+        ..SearchFilter::default()
+    });
+    println!("时间范围筛选结果（{} 条）：", ids.len());
+    for id in ids {
+        if let Some(entry) = store.entries.get(id) {
+            println!("{}:{}: {}", entry.source, entry.line_number, entry.raw);
+        }
+    }
 }
 
 fn check_store(store: &LogStore) -> Result<(), String> {
@@ -369,6 +426,11 @@ fn serve_request(mut request: Request, state: &SharedState) {
             request,
             text_response(include_str!("../web/style.css"), "text/css; charset=utf-8"),
         ),
+        (Method::Get, "/api/timeline") => {
+            let state = state.read().unwrap();
+            let buckets = timeline_buckets(&state.store.entries, 24);
+            respond(request, json_response(&json!({"buckets": buckets})));
+        }
         (Method::Get, "/api/meta") => {
             let state = state.read().unwrap();
             let mut source_counts = HashMap::new();

@@ -1,6 +1,5 @@
 use serde::Serialize;
 use serde_json::Value;
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
@@ -8,8 +7,10 @@ use std::path::Path;
 
 pub mod log_bookmarks;
 pub mod log_diff;
+pub mod time_navigation;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
 pub use log_diff::{compare_sources, DiffEntry, DiffItem, DiffSummary};
+pub use time_navigation::TimeBucket;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LogEntry {
@@ -113,17 +114,16 @@ impl LogStore {
                     if entry
                         .timestamp
                         .as_deref()
-                        .is_none_or(|time| compare_timestamps(time, from).is_lt())
+                        .is_none_or(|time| !time_navigation::at_or_after(time, from))
                     {
                         return false;
                     }
                 }
                 if let Some(to) = &filter.to {
-                    let upper_bound = date_upper_bound(to);
                     if entry
                         .timestamp
                         .as_deref()
-                        .is_none_or(|time| compare_timestamps(time, &upper_bound).is_gt())
+                        .is_none_or(|time| !time_navigation::at_or_before(time, to))
                     {
                         return false;
                     }
@@ -206,19 +206,30 @@ fn parse_line(
     }
 
     let level = detect_level(raw);
-    let timestamp = raw.split_whitespace().find_map(|token| {
-        let timestamp =
-            token.trim_matches(|character: char| matches!(character, '[' | ']' | ',' | ';'));
-        (timestamp.len() >= 10
-            && timestamp.as_bytes().get(4) == Some(&b'-')
-            && timestamp.as_bytes().get(7) == Some(&b'-'))
-        .then(|| timestamp.to_string())
-    });
+    let tokens = raw.split_whitespace().collect::<Vec<_>>();
+    let timestamp = tokens
+        .windows(2)
+        .find_map(|pair| {
+            let date = trim_timestamp_token(pair[0]);
+            let time = trim_timestamp_token(pair[1]);
+            let combined = format!("{date} {time}");
+            time_navigation::parse_timestamp(&combined).map(|_| combined)
+        })
+        .or_else(|| {
+            tokens.iter().find_map(|token| {
+                let timestamp = trim_timestamp_token(token);
+                time_navigation::parse_timestamp(timestamp).map(|_| timestamp.to_string())
+            })
+        });
     let mut fields = BTreeMap::new();
     if let Some(level) = &level {
         fields.insert("level".to_string(), level.clone());
     }
     (timestamp, level, raw.to_string(), fields)
+}
+
+fn trim_timestamp_token(token: &str) -> &str {
+    token.trim_matches(|character: char| matches!(character, '[' | ']' | ',' | ';'))
 }
 
 fn flatten_value(prefix: &str, value: &Value, fields: &mut BTreeMap<String, String>) {
@@ -265,99 +276,6 @@ fn detect_level(raw: &str) -> Option<String> {
         })
     })
     .map(|level| level.to_string())
-}
-
-fn compare_timestamps(left: &str, right: &str) -> Ordering {
-    match (epoch_seconds(left), epoch_seconds(right)) {
-        (Some(left), Some(right)) => left.partial_cmp(&right).unwrap_or(Ordering::Equal),
-        _ => left.cmp(right),
-    }
-}
-
-fn date_upper_bound(value: &str) -> String {
-    let bytes = value.as_bytes();
-    if bytes.len() == 10 && bytes.get(4) == Some(&b'-') && bytes.get(7) == Some(&b'-') {
-        format!("{value}T23:59:59.999999999")
-    } else {
-        value.to_string()
-    }
-}
-
-fn epoch_seconds(value: &str) -> Option<f64> {
-    if let Ok(mut timestamp) = value.parse::<f64>() {
-        if !timestamp.is_finite() {
-            return None;
-        }
-        let magnitude = timestamp.abs();
-        if magnitude >= 100_000_000_000_000.0 {
-            timestamp /= 1_000_000.0;
-        } else if magnitude >= 100_000_000_000.0 {
-            timestamp /= 1_000.0;
-        }
-        return Some(timestamp);
-    }
-
-    let bytes = value.as_bytes();
-    if bytes.len() < 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
-        return None;
-    }
-    let year = value.get(0..4)?.parse::<i64>().ok()?;
-    let month = value.get(5..7)?.parse::<i64>().ok()?;
-    let day = value.get(8..10)?.parse::<i64>().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-
-    let mut seconds_in_day = 0.0;
-    let mut offset_seconds = 0.0;
-    if bytes.len() > 10 {
-        let separator = *bytes.get(10)?;
-        if !matches!(separator, b'T' | b't' | b' ') {
-            return None;
-        }
-        let time = &value[11..];
-        let hour = time.get(0..2)?.parse::<f64>().ok()?;
-        let minute = time.get(3..5)?.parse::<f64>().ok()?;
-        let mut second_end = 8;
-        let second = time.get(6..8)?.parse::<f64>().ok()?;
-        if time.as_bytes().get(8) == Some(&b'.') {
-            second_end = time[9..]
-                .find(|ch: char| !ch.is_ascii_digit())
-                .map_or(time.len(), |index| index + 9);
-        }
-        let fraction = time
-            .get(8..second_end)
-            .filter(|fraction| fraction.starts_with('.'))
-            .and_then(|fraction| format!("0{fraction}").parse::<f64>().ok())
-            .unwrap_or(0.0);
-        seconds_in_day = hour * 3600.0 + minute * 60.0 + second + fraction;
-
-        if let Some(zone) = time.get(second_end..) {
-            if zone.eq_ignore_ascii_case("z") {
-                offset_seconds = 0.0;
-            } else if zone.len() >= 6 && (zone.starts_with('+') || zone.starts_with('-')) {
-                let sign = if zone.starts_with('+') { 1.0 } else { -1.0 };
-                let hours = zone.get(1..3)?.parse::<f64>().ok()?;
-                let minutes = zone.get(4..6)?.parse::<f64>().ok()?;
-                offset_seconds = sign * (hours * 3600.0 + minutes * 60.0);
-            } else if !zone.is_empty() {
-                return None;
-            }
-        }
-    }
-
-    let adjusted_year = year - i64::from(month <= 2);
-    let era = if adjusted_year >= 0 {
-        adjusted_year
-    } else {
-        adjusted_year - 399
-    } / 400;
-    let year_of_era = adjusted_year - era * 400;
-    let adjusted_month = month + if month > 2 { -3 } else { 9 };
-    let day_of_year = (153 * adjusted_month + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days_since_epoch = era * 146_097 + day_of_era - 719_468;
-    Some(days_since_epoch as f64 * 86_400.0 + seconds_in_day - offset_seconds)
 }
 
 #[cfg(test)]

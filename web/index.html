@@ -82,14 +82,24 @@
               </label>
               <div class="filter-grid">
                 <label class="filter-control level-control"><span>级别</span><select id="level-filter" name="level"><option value="">全部级别</option></select></label>
-                <label class="filter-control"><span>开始时间</span><input id="from-filter" name="from" type="datetime-local" /></label>
-                <label class="filter-control"><span>结束时间</span><input id="to-filter" name="to" type="datetime-local" /></label>
+                <label class="filter-control"><span>开始时间</span><input id="from-filter" name="from" type="datetime-local" step="any" /></label>
+                <label class="filter-control"><span>结束时间</span><input id="to-filter" name="to" type="datetime-local" step="any" /></label>
                 <label class="filter-control field-control"><span>JSON 字段</span><input id="field-filter" name="field" type="text" placeholder="如 service" /></label>
                 <label class="filter-control value-control"><span>字段值</span><input id="value-filter" name="value" type="text" placeholder="输入匹配值" /></label>
                 <label class="filter-control source-control"><span>来源</span><select id="source-filter" name="source"><option value="">全部来源</option></select></label>
                 <button id="reset-button" class="reset-button" type="button">重置筛选</button>
               </div>
             </form>
+          </section>
+
+          <section id="timeline-panel" class="timeline-panel" aria-label="日志时间分布">
+            <div class="timeline-heading">
+              <div><strong>日志时间轴</strong><span>点击柱状区间筛选日志；红色部分表示异常</span></div>
+              <button id="timeline-reset" class="quiet-button" type="button" hidden>清除时间范围</button>
+            </div>
+            <div id="timeline-chart" class="timeline-chart" role="group" aria-label="按时间段分布的日志条数"></div>
+            <div class="timeline-axis"><span id="timeline-start"></span><span id="timeline-end"></span></div>
+            <p id="timeline-status" class="timeline-status" aria-live="polite">正在读取时间分布…</p>
           </section>
 
           <section id="results-section" class="results-section" aria-label="日志搜索结果">

@@ -37,6 +37,28 @@ grep -Fq '读取 2 条日志' <<< "$check"
 grep -Fq '数据库连接失败' <<< "$check"
 grep -Fq '筛选' <<< "$check"
 
+# 中文起止时间选项应保留范围内日志，并排除开始时间之前的记录。
+time_filtered="$("$binary" "$api_log" --起始时间 2026-12-10T09:30:00Z --结束时间 2026-12-10T10:00:00Z 2>&1)"
+grep -Fq '时间范围筛选结果（1 条）' <<< "$time_filtered"
+grep -Fq '数据库连接失败' <<< "$time_filtered"
+if grep -Fq 'api 启动' <<< "$time_filtered"; then
+  printf '时间范围筛选错误地保留了边界之前的日志\n' >&2
+  exit 1
+fi
+stdin_filtered="$(cat "$api_log" | "$binary" - --起始时间 2026-12-10T09:30:00Z --结束时间 2026-12-10T10:00:00Z 2>&1)"
+grep -Fq '时间范围筛选结果（1 条）' <<< "$stdin_filtered"
+grep -Fq 'stdin:2: ' <<< "$stdin_filtered"
+
+# 英文别名应能跨多个文件统一筛选，并保留各文件来源位置。
+multi_file_filtered="$("$binary" "$api_log" "$worker_log" --from 2026-12-10T09:30:00Z --to 2026-12-11T10:00:00Z 2>&1)"
+grep -Fq '时间范围筛选结果（2 条）' <<< "$multi_file_filtered"
+grep -Fq "$api_log:2: " <<< "$multi_file_filtered"
+grep -Fq "$worker_log:1: " <<< "$multi_file_filtered"
+if grep -Fq "$api_log:1: " <<< "$multi_file_filtered"; then
+  printf '多文件时间范围筛选错误地保留了边界之前的日志\n' >&2
+  exit 1
+fi
+
 LOGLOOM_BOOKMARKS="$bookmark_store" "$binary" --follow "$api_log" "$worker_log" "$plain_log" --no-open > "$server_log" 2>&1 &
 server_pid=$!
 base_url=''
@@ -81,6 +103,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 
@@ -116,6 +139,22 @@ context = api('/api/context?id=1&before=1&after=1')['results']
 assert [entry['id'] for entry in context] == [0, 1, 2], context
 plain = api('/api/search?q=' + urllib.parse.quote('普通日志时间戳识别'))
 assert plain['total'] == 1 and plain['results'][0]['timestamp'] == '2026-12-10T11:00:00Z', plain
+
+# 时间轴异常桶能够跳到错误行，并用现有上下文接口取回邻近日志。
+timeline = api('/api/timeline')['buckets']
+error_bucket = next((bucket for bucket in timeline if bucket['errors'] > 0), None)
+assert error_bucket and error_bucket['first_error_id'] is not None, timeline
+to_input = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+bucket_results = api('/api/search?' + urllib.parse.urlencode({
+    'from': to_input(error_bucket['start']), 'to': to_input(error_bucket['end']),
+}))
+assert any(entry['id'] == error_bucket['first_error_id'] for entry in bucket_results['results']), bucket_results
+time_context = api('/api/context?' + urllib.parse.urlencode({
+    'id': error_bucket['first_error_id'], 'before': 1, 'after': 1,
+}))['results']
+assert any(entry['id'] == error_bucket['first_error_id'] and entry['level'].lower() == 'error'
+           for entry in time_context), time_context
+assert any(entry['id'] < error_bucket['first_error_id'] for entry in time_context), time_context
 
 # 普通日志可收藏，服务立即将备注、原位置和上下文写入持久化文件。
 request('/api/bookmarks', 'POST', {'id': 1, 'note': '排查数据库连接池'})
@@ -238,6 +277,23 @@ assert {(item['status'], item['normalized_level']) for item in level_results} ==
 
 html = get('/')
 javascript = get('/app.js')
+assert 'id="timeline-chart"' in html, '网页缺少时间轴概览'
+assert "api('/api/timeline')" in javascript and 'timeline-bucket' in javascript, '时间轴未加载异常桶或可点击区间'
+timeline_click = re.search(r"elements\.timelineChart\.addEventListener\(['\"]click['\"]", javascript)
+assert timeline_click and 'selectTimelineBucket(bucket)' in javascript[timeline_click.start():timeline_click.start() + 900], \
+    '点击时间轴区间没有调用筛选处理'
+timeline_handler = re.search(
+    r"async function selectTimelineBucket\(bucket\) \{([\s\S]*?)\n  \}\n\n",
+    javascript,
+)
+assert timeline_handler, '网页缺少时间轴区间筛选处理'
+timeline_body = timeline_handler.group(1)
+for behavior in (
+    'bucket.start', 'bucket.end', 'bucket.first_error_id',
+    'state.timelineSelection =', 'await search();', 'toggleContext(entry, cardElement)',
+):
+    assert behavior in timeline_body, f'时间轴点击处理缺少行为：{behavior}'
+assert '/api/context?id=' in javascript, '时间轴异常区间没有读取日志上下文'
 for control in ('id="source-filter"', 'id="tail-pause-button"', 'id="follow-latest"', 'id="tail-new-count"'):
     assert control in html, f'网页缺少控件：{control}'
 for behavior in ('toggleTailPause', 'tailPending', 'appendTailEntries', 'scrollToLatest', 'startFollowing'):
