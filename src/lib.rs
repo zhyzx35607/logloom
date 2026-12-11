@@ -7,12 +7,17 @@ use std::path::Path;
 
 pub mod context_window;
 pub mod log_bookmarks;
+pub mod log_comparison;
 pub mod log_diff;
 pub mod log_level_insights;
 pub mod request_trail;
 pub mod saved_searches;
 pub mod time_navigation;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
+pub use log_comparison::{
+    compare_entries as compare_log_entries, compare_files, compare_sources as compare_log_sources,
+    CompareResult, CompareRow, CompareStatus, ComparisonKind, ComparisonResult, ComparisonRow,
+};
 pub use log_diff::{compare_sources, DiffEntry, DiffItem, DiffSummary};
 pub use saved_searches::{SavedSearch, SavedSearchStore};
 pub use time_navigation::TimeBucket;

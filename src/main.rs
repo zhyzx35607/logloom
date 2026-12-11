@@ -1,5 +1,5 @@
 use logloom::{
-    compare_sources, context_window::context_for_line, log_level_insights::level_insights,
+    compare_log_sources, context_window::context_for_line, log_level_insights::level_insights,
     time_navigation::timeline_buckets, Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore,
     SavedSearchStore, SearchFilter,
 };
@@ -651,41 +651,42 @@ fn serve_request(mut request: Request, state: &SharedState) {
 
             let baseline_lines = SourceLineIndex::new(&state.store, baseline);
             let candidate_lines = SourceLineIndex::new(&state.store, candidate);
-            let summary = compare_sources(&state.store, baseline, candidate);
-            let mut results = Vec::new();
-            for (status, items) in [
-                ("added", summary.added),
-                ("removed", summary.removed),
-                ("changed", summary.changed),
-            ] {
-                for item in items {
-                    let baseline_entry = item
-                        .left_entries
-                        .first()
-                        .and_then(|entry| baseline_lines.get(entry.id));
-                    let candidate_entry = item
-                        .right_entries
-                        .first()
-                        .and_then(|entry| candidate_lines.get(entry.id));
-                    let baseline_context = baseline_entry
+            let comparison = compare_log_sources(&state.store, baseline, candidate);
+            let rows = comparison
+                .rows
+                .into_iter()
+                .map(|row| {
+                    let left_context = row
+                        .left
+                        .as_ref()
                         .map_or_else(Vec::new, |entry| baseline_lines.context(entry.id, 3, 3));
-                    let candidate_context = candidate_entry
+                    let right_context = row
+                        .right
+                        .as_ref()
                         .map_or_else(Vec::new, |entry| candidate_lines.context(entry.id, 3, 3));
-                    results.push(json!({
-                        "status": status,
-                        "normalized": item.normalized_message,
-                        "normalized_level": item.normalized_level,
-                        "message": item.message,
-                        "baseline_count": item.left_count,
-                        "candidate_count": item.right_count,
-                        "baseline_entry": baseline_entry,
-                        "candidate_entry": candidate_entry,
-                        "baseline_context": baseline_context,
-                        "candidate_context": candidate_context,
-                    }));
-                }
-            }
-            respond(request, json_response(&json!({"results": results})));
+                    json!({
+                        "kind": row.kind,
+                        "normalized_key": row.normalized_key,
+                        "timestamp": row.timestamp,
+                        "left": row.left,
+                        "right": row.right,
+                        "left_context": left_context,
+                        "right_context": right_context,
+                    })
+                })
+                .collect::<Vec<_>>();
+            respond(
+                request,
+                json_response(&json!({
+                    "left_source": comparison.left_source,
+                    "right_source": comparison.right_source,
+                    "added": comparison.added,
+                    "removed": comparison.removed,
+                    "matching": comparison.matching,
+                    "changed": comparison.changed,
+                    "rows": rows,
+                })),
+            );
         }
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();

@@ -4,8 +4,10 @@
 //! [`crate::BookmarkStore`] 完成。这样 CLI 与内嵌网页使用同一份数据文件。
 
 use logloom::{
-    context_window::context_for_line, request_trail::build_request_trail, Bookmark, BookmarkFilter,
-    BookmarkStore, LogStore, SavedSearch, SavedSearchStore,
+    context_window::context_for_line,
+    log_comparison::{compare_files, ComparisonKind, ComparisonResult, ComparisonRow},
+    request_trail::build_request_trail,
+    Bookmark, BookmarkFilter, BookmarkStore, LogStore, SavedSearch, SavedSearchStore,
 };
 use std::path::PathBuf;
 
@@ -17,6 +19,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     let Some(command) = args.first().map(String::as_str) else {
         return Ok(false);
     };
+    if matches!(command, "compare" | "diff" | "日志对比" | "比较") {
+        run_compare(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "request-trail" | "trail" | "请求轨迹") {
         run_request_trail(&args[1..])?;
         return Ok(true);
@@ -71,6 +77,104 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
 
     print_text(&bookmarks, path.as_path());
     Ok(true)
+}
+
+fn run_compare(args: &[String]) -> Result<(), String> {
+    let mut paths = Vec::new();
+    let mut json = false;
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => help = true,
+            "--json" => json = true,
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知日志对比选项：{value}\n运行 `logloom compare --help` 查看用法"
+                ));
+            }
+            value => paths.push(value.to_string()),
+        }
+        index += 1;
+    }
+    if help {
+        print_compare_help();
+        return Ok(());
+    }
+    if paths.len() != 2 {
+        return Err(
+            "日志对比需要恰好两个日志文件（部署前、部署后）；运行 `logloom compare --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let result = compare_files(&paths[0], &paths[1])
+        .map_err(|error| format!("读取日志文件失败：{error}"))?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&result)
+                .map_err(|error| format!("序列化日志对比结果失败：{error}"))?
+        );
+    } else {
+        print_compare_result(&result);
+    }
+    Ok(())
+}
+
+fn print_compare_result(result: &ComparisonResult) {
+    println!(
+        "日志对比：{}（部署前） ↔ {}（部署后）",
+        result.left_source, result.right_source
+    );
+    println!(
+        "统计：新增 {} 条，消失 {} 条，变化 {} 条，相同 {} 条",
+        result.added, result.removed, result.changed, result.matching
+    );
+    print_compare_section("新增（仅部署后）", &result.rows, ComparisonKind::Added);
+    print_compare_section("消失（仅部署前）", &result.rows, ComparisonKind::Removed);
+    print_compare_section("变化", &result.rows, ComparisonKind::Changed);
+    print_compare_section("相同", &result.rows, ComparisonKind::Matching);
+}
+
+fn print_compare_section(title: &str, rows: &[ComparisonRow], kind: ComparisonKind) {
+    let matching_rows = rows
+        .iter()
+        .filter(|row| row.kind == kind)
+        .collect::<Vec<_>>();
+    println!("\n{title}（{} 条）", matching_rows.len());
+    if matching_rows.is_empty() {
+        println!("  无");
+        return;
+    }
+    for row in matching_rows {
+        let left = row
+            .left
+            .as_ref()
+            .map(|entry| format!("{}:{} | {}", entry.source, entry.line_number, entry.raw));
+        let right = row
+            .right
+            .as_ref()
+            .map(|entry| format!("{}:{} | {}", entry.source, entry.line_number, entry.raw));
+        match (left, right) {
+            (Some(left), Some(right)) => {
+                println!("  部署前：{left}");
+                println!("  部署后：{right}");
+            }
+            (Some(left), None) => println!("  部署前：{left}"),
+            (None, Some(right)) => println!("  部署后：{right}"),
+            (None, None) => {}
+        }
+        if let Some(timestamp) = &row.timestamp {
+            println!("  时间：{timestamp}");
+        }
+    }
+}
+
+fn print_compare_help() {
+    println!(
+        "logloom compare — 并排比较部署前后的两份日志\n\n用法：\n  logloom compare <部署前日志> <部署后日志> [--json]\n  logloom diff <部署前日志> <部署后日志> [--json]\n\n说明：\n  同一时间戳内优先按规范化内容配对，剩余记录按原顺序标为变化；其他相同行按规范化内容配对，未配对行标为新增或消失。每条结果都包含两侧文件及原始行号，可直接回看对应上下文。\n  --json              输出机器可读的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom 日志对比 before.log after.log --json"
+    );
 }
 
 fn run_request_trail(args: &[String]) -> Result<(), String> {

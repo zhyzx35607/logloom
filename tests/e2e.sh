@@ -30,11 +30,21 @@ server_log="$temporary_dir/server.log"
 append_trigger="$temporary_dir/append.trigger"
 bookmark_store="$temporary_dir/bookmarks.json"
 saved_search_store="$temporary_dir/saved-searches.json"
+comparison_before="$temporary_dir/comparison-before.jsonl"
+comparison_after="$temporary_dir/comparison-after.jsonl"
 printf '%s\n' \
   '{"timestamp":"2026-12-10T09:00:00Z","level":"info","msg":"api 启动","service":"api"}' \
   '{"timestamp":"2026-12-10T10:00:00Z","level":"error","msg":"数据库连接失败","service":"api"}' > "$api_log"
 printf '%s\n' '{"timestamp":"2026-12-11T10:00:00Z","level":"warn","msg":"缓存刷新","service":"worker"}' > "$worker_log"
 printf '%s\n' '[2026-12-10T11:00:00Z] INFO 普通日志时间戳识别' > "$plain_log"
+printf '%s\n' \
+  '{"timestamp":"2026-12-10T08:00:00Z","level":"info","msg":"相同请求完成 1 次"}' \
+  '{"timestamp":"2026-12-10T08:01:00Z","level":"warn","msg":"旧版缓存刷新失败"}' \
+  '{"timestamp":"2026-12-10T08:02:00Z","level":"error","msg":"部署前数据库连接失败"}' > "$comparison_before"
+printf '%s\n' \
+  '{"timestamp":"2026-12-11T09:00:00Z","level":"INFO","msg":"相同请求完成 2 次"}' \
+  '{"timestamp":"2026-12-11T09:01:00Z","level":"error","msg":"新增队列消费异常"}' \
+  '{"timestamp":"2026-12-10T08:02:00Z","level":"error","msg":"部署后数据库连接失败"}' > "$comparison_after"
 printf '%s\n' \
   '{"timestamp":"2026-12-10T11:00:00Z","level":"debug","msg":"级别统计调试记录"}' \
   '{"timestamp":"2026-12-10T12:10:00Z","level":"info","msg":"级别统计信息记录一"}' \
@@ -59,6 +69,20 @@ check="$("$binary" "$api_log" --check 2>&1)"
 grep -Fq '读取 2 条日志' <<< "$check"
 grep -Fq '数据库连接失败' <<< "$check"
 grep -Fq '筛选' <<< "$check"
+
+# 用真实临时日志运行 CLI 对比，逐项核对新增、消失、变化、匹配及文件行号。
+comparison_output="$($binary compare "$comparison_before" "$comparison_after" 2>&1)"
+grep -Fq '统计：新增 1 条，消失 1 条，变化 1 条，相同 1 条' <<< "$comparison_output"
+grep -Fq '新增（仅部署后）（1 条）' <<< "$comparison_output"
+grep -Fq '消失（仅部署前）（1 条）' <<< "$comparison_output"
+grep -Fq '变化（1 条）' <<< "$comparison_output"
+grep -Fq '相同（1 条）' <<< "$comparison_output"
+grep -Fq "$comparison_after:2 | $(sed -n '2p' "$comparison_after")" <<< "$comparison_output"
+grep -Fq "$comparison_before:2 | $(sed -n '2p' "$comparison_before")" <<< "$comparison_output"
+grep -Fq "$comparison_before:3 | $(sed -n '3p' "$comparison_before")" <<< "$comparison_output"
+grep -Fq "$comparison_after:3 | $(sed -n '3p' "$comparison_after")" <<< "$comparison_output"
+grep -Fq "$comparison_before:1 | $(sed -n '1p' "$comparison_before")" <<< "$comparison_output"
+grep -Fq "$comparison_after:1 | $(sed -n '1p' "$comparison_after")" <<< "$comparison_output"
 
 # 中文起止时间选项应保留范围内日志，并排除开始时间之前的记录。
 time_filtered="$("$binary" "$api_log" --起始时间 2026-12-10T09:30:00Z --结束时间 2026-12-10T10:00:00Z 2>&1)"
@@ -162,7 +186,7 @@ for path, row in rows:
 PY
 appender_pid=$!
 
-python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" "$trail_api_log" "$trail_worker_log" "$trail_gateway_log" <<'PY'
+python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" "$trail_api_log" "$trail_worker_log" "$trail_gateway_log" "$comparison_before" "$comparison_after" <<'PY'
 import json
 import os
 import re
@@ -174,7 +198,7 @@ from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 
-base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, saved_search_store, binary, fixture_dir, server_pid, restarted_server_log, trail_api_log, trail_worker_log, trail_gateway_log = sys.argv[1:]
+base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, saved_search_store, binary, fixture_dir, server_pid, restarted_server_log, trail_api_log, trail_worker_log, trail_gateway_log, comparison_before, comparison_after = sys.argv[1:]
 root = base_url.split('?', 1)[0].rstrip('/')
 
 def request_at(server_root, path, method='GET', body=None):
@@ -454,7 +478,7 @@ request('/api/bookmarks?id=1', 'DELETE')
 remaining = api('/api/bookmarks')['results']
 assert len(remaining) == 1 and remaining[0]['line_number'] == 4, remaining
 
-# 上传两份真实格式的 JSONL 样例日志，验证差异摘要、数量变化和原始上下文定位。
+# 上传两份 JSONL 样例日志，供后续的保存搜索和重启检查使用。
 def import_log(name):
     with open(f'{fixture_dir}/{name}', encoding='utf-8') as fixture:
         content = fixture.read()
@@ -467,23 +491,46 @@ baseline = import_log('release-normal.jsonl')
 candidate = import_log('release-failure.jsonl')
 imported_meta = api('/api/meta')
 assert {source['name'] for source in imported_meta['sources']} >= {baseline, candidate}, imported_meta
+
+# 使用与 CLI 相同的两份临时日志走网页导入和比较入口，核对逐行差异与可回看的上下文。
+def import_comparison_file(path, source_name):
+    with open(path, encoding='utf-8') as log_file:
+        content = log_file.read()
+    result = json.loads(request('/api/import', 'POST', {
+        'name': source_name,
+        'content': content,
+    }))
+    assert result['count'] == 3, result
+    return result['source']
+
+web_baseline = import_comparison_file(comparison_before, 'comparison-before-from-cli.jsonl')
+web_candidate = import_comparison_file(comparison_after, 'comparison-after-from-cli.jsonl')
 comparison = api('/api/compare?' + urllib.parse.urlencode({
-    'baseline': baseline, 'candidate': candidate,
-}))['results']
-added = next((item for item in comparison if item['message'].startswith('数据库连接池耗尽')), None)
-assert added and added['status'] == 'added', comparison
-assert added['baseline_count'] == 0 and added['candidate_count'] == 1, added
-assert added['baseline_entry'] is None, added
-assert added['candidate_entry']['line_number'] == 6, added
-assert added['normalized_level'] == 'error', added
-assert 'baseline_entries' not in added and 'candidate_entries' not in added, added
-assert any(row['line_number'] == 6 and '数据库连接池耗尽' in row['raw'] for row in added['candidate_context']), added
-changed = next((item for item in comparison if item['message'].startswith('请求处理完成')), None)
-assert changed and changed['status'] == 'changed', comparison
-assert changed['baseline_count'] == 2 and changed['candidate_count'] == 4, changed
-removed = next((item for item in comparison if item['message'].startswith('缓存刷新延迟')), None)
-assert removed and removed['status'] == 'removed', comparison
-assert removed['baseline_count'] == 1 and removed['candidate_count'] == 0, removed
+    'baseline': web_baseline, 'candidate': web_candidate,
+}))
+assert (comparison['added'], comparison['removed'], comparison['matching'], comparison['changed']) == (1, 1, 1, 1), comparison
+rows_by_kind = {row['kind']: row for row in comparison['rows']}
+assert set(rows_by_kind) == {'added', 'removed', 'matching', 'changed'}, comparison
+assert rows_by_kind['added']['left'] is None, rows_by_kind['added']
+assert rows_by_kind['added']['right']['source'] == web_candidate, rows_by_kind['added']
+assert rows_by_kind['added']['right']['line_number'] == 2, rows_by_kind['added']
+assert '新增队列消费异常' in rows_by_kind['added']['right']['raw'], rows_by_kind['added']
+assert {entry['line_number'] for entry in rows_by_kind['added']['right_context']} == {1, 2, 3}, rows_by_kind['added']
+assert rows_by_kind['removed']['right'] is None, rows_by_kind['removed']
+assert rows_by_kind['removed']['left']['source'] == web_baseline, rows_by_kind['removed']
+assert rows_by_kind['removed']['left']['line_number'] == 2, rows_by_kind['removed']
+assert '旧版缓存刷新失败' in rows_by_kind['removed']['left']['raw'], rows_by_kind['removed']
+assert {entry['line_number'] for entry in rows_by_kind['removed']['left_context']} == {1, 2, 3}, rows_by_kind['removed']
+assert rows_by_kind['changed']['left']['line_number'] == 3, rows_by_kind['changed']
+assert rows_by_kind['changed']['right']['line_number'] == 3, rows_by_kind['changed']
+assert '部署前数据库连接失败' in rows_by_kind['changed']['left']['raw'], rows_by_kind['changed']
+assert '部署后数据库连接失败' in rows_by_kind['changed']['right']['raw'], rows_by_kind['changed']
+assert {entry['line_number'] for entry in rows_by_kind['changed']['left_context']} == {1, 2, 3}, rows_by_kind['changed']
+assert {entry['line_number'] for entry in rows_by_kind['changed']['right_context']} == {1, 2, 3}, rows_by_kind['changed']
+assert rows_by_kind['matching']['left']['line_number'] == 1, rows_by_kind['matching']
+assert rows_by_kind['matching']['right']['line_number'] == 1, rows_by_kind['matching']
+assert '相同请求完成 1 次' in rows_by_kind['matching']['left']['raw'], rows_by_kind['matching']
+assert '相同请求完成 2 次' in rows_by_kind['matching']['right']['raw'], rows_by_kind['matching']
 
 # 同一消息从 INFO 升为 ERROR 时，摘要应明确返回两侧级别变化。
 level_baseline = json.loads(request('/api/import', 'POST', {
@@ -496,10 +543,9 @@ level_candidate = json.loads(request('/api/import', 'POST', {
 }))['source']
 level_results = api('/api/compare?' + urllib.parse.urlencode({
     'baseline': level_baseline, 'candidate': level_candidate,
-}))['results']
-assert {(item['status'], item['normalized_level']) for item in level_results} == {
-    ('removed', 'info'), ('added', 'error'),
-}, level_results
+}))
+assert (level_results['added'], level_results['removed'], level_results['changed']) == (1, 1, 0), level_results
+assert {row['kind'] for row in level_results['rows']} == {'added', 'removed'}, level_results
 
 html = get('/')
 javascript = get('/app.js')

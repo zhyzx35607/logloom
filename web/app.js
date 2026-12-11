@@ -29,6 +29,7 @@
     bookmarkContextVersions: new Map(),
     bookmarkContexts: new Map(),
     compareResults: [],
+    compareCounts: { added: 0, removed: 0, matching: 0, changed: 0 },
     compareExpanded: new Set(),
     timelineBuckets: [],
     timelineSelection: null,
@@ -926,25 +927,18 @@
       : `<div class="empty-state"><strong>${state.bookmarks.length ? '没有符合条件的线索' : '还没有排查线索'}</strong><span>${state.bookmarks.length ? '调整关键词或文件筛选条件' : '在日志行上点击“收藏”，保存排查线索'}</span></div>`;
   }
 
-  function compareEntry(item, side) {
-    return item[`${side}_entry`] || null;
-  }
-
-  function renderDiffContext(item, side, sourceName) {
-    const primary = compareEntry(item, side);
-    let context = asArray(item[`${side}_context`]);
-    if (!context.length && primary) {
-      context = [{ line_number: primary.line_number, message: item.message, raw: item.message }];
-    }
-    const label = side === 'baseline' ? '基准日志' : '对比日志';
+  function renderDiffContext(item, side, sourceName, itemIndex) {
+    const entry = item[side];
+    const context = asArray(item[`${side}_context`]);
+    const label = side === 'left' ? '基准日志' : '对比日志';
     const lines = context.length
-      ? `<div class="diff-context-lines">${context.map((entry) => {
-        const current = primary && number(entry.line_number) === number(primary.line_number);
-        return `<div class="context-line${current ? ' current' : ''}"><span class="context-number">${escapeHtml(entry.line_number ?? '')}</span><span class="context-raw">${escapeHtml(entry.raw || entry.message || '')}</span></div>`;
+      ? `<div class="diff-context-lines">${context.map((line) => {
+        const current = entry && number(line.line_number) === number(entry.line_number);
+        return `<div class="context-line${current ? ' current' : ''}"><span class="context-number">${escapeHtml(line.line_number ?? '')}</span><span class="context-raw">${escapeHtml(line.raw || line.message || '')}</span></div>`;
       }).join('')}</div>`
-      : '<div class="diff-context-empty">此侧没有匹配行</div>';
-    const action = primary
-      ? `<div class="diff-card-actions"><button type="button" class="diff-filter-button" data-action="diff-search" data-side="${side}">在此日志中搜索</button></div>`
+      : '<div class="diff-context-empty">此侧没有对应行</div>';
+    const action = entry
+      ? `<div class="diff-card-actions"><button type="button" class="diff-filter-button" data-action="diff-jump" data-index="${itemIndex}" data-side="${side}">定位到第 ${escapeHtml(entry.line_number)} 行</button><button type="button" class="diff-filter-button" data-action="diff-search" data-index="${itemIndex}" data-side="${side}">搜索此日志</button></div>`
       : '';
     return `<div class="diff-context-side"><div class="diff-context-heading">${label}<span title="${escapeHtml(sourceName)}">${escapeHtml(sourceName || '未选择')}</span></div>${lines}${action}</div>`;
   }
@@ -952,37 +946,39 @@
   function renderCompare() {
     const results = state.compareResults;
     const groups = [
-      { status: 'added', label: '新增模式' },
-      { status: 'removed', label: '消失模式' },
-      { status: 'changed', label: '数量显著变化' },
+      { kind: 'added', label: '新增行', statusLabel: '新增' },
+      { kind: 'removed', label: '消失行', statusLabel: '消失' },
+      { kind: 'changed', label: '变化行', statusLabel: '变化' },
+      { kind: 'matching', label: '相同行', statusLabel: '相同' },
     ];
-    const counts = Object.fromEntries(groups.map(({ status }) => [status, results.filter((item) => item.status === status).length]));
+    const counts = state.compareCounts;
     if (!results.length) {
-      elements.compareResults.innerHTML = '<div class="compare-empty"><strong>没有发现显著差异</strong><span>两份日志中没有新增、消失或数量显著变化的消息模式。</span></div>';
+      elements.compareResults.innerHTML = '<div class="compare-empty"><strong>两份日志没有可比较的行</strong><span>请检查所选文件是否包含日志内容。</span></div>';
       return;
     }
     const baselineName = elements.compareBaseline.value;
     const candidateName = elements.compareCandidate.value;
-    const summary = `<div class="compare-summary"><span>新增模式</span><strong>${formatCount(counts.added)}</strong><span>消失模式</span><strong>${formatCount(counts.removed)}</strong><span>数量变化</span><strong>${formatCount(counts.changed)}</strong></div>`;
-    const renderedGroups = groups.map(({ status, label }) => {
-      const items = results.map((item, itemIndex) => ({ item, itemIndex })).filter(({ item }) => item.status === status);
+    const summary = `<div class="compare-summary"><span>新增</span><strong>${formatCount(counts.added)}</strong><span>消失</span><strong>${formatCount(counts.removed)}</strong><span>变化</span><strong>${formatCount(counts.changed)}</strong><span>相同</span><strong>${formatCount(counts.matching)}</strong></div>`;
+    const renderedGroups = groups.map(({ kind, label, statusLabel }) => {
+      const items = results.map((item, itemIndex) => ({ item, itemIndex })).filter(({ item }) => item.kind === kind);
       if (!items.length) return '';
       const cards = items.map(({ item, itemIndex }) => {
         const expanded = state.compareExpanded.has(itemIndex);
-        const baselineCount = number(item.baseline_count);
-        const candidateCount = number(item.candidate_count);
-        const statusLabel = status === 'added' ? '新增' : status === 'removed' ? '消失' : '数量变化';
+        const renderLine = (entry, side, sourceName) => entry
+          ? `<div class="diff-row-line"><span>${side === 'left' ? '基准' : '对比'} · 第 ${escapeHtml(entry.line_number)} 行 · ${escapeHtml(sourceName)}</span><code>${escapeHtml(entry.raw || entry.message || '')}</code></div>`
+          : `<div class="diff-row-line absent"><span>${side === 'left' ? '基准日志' : '对比日志'}</span><code>此侧没有对应行</code></div>`;
+        const lines = `${renderLine(item.left, 'left', baselineName)}${renderLine(item.right, 'right', candidateName)}`;
         const context = expanded
-          ? `<div class="diff-context">${renderDiffContext(item, 'baseline', baselineName)}${renderDiffContext(item, 'candidate', candidateName)}</div>`
+          ? `<div class="diff-context">${renderDiffContext(item, 'left', baselineName, itemIndex)}${renderDiffContext(item, 'right', candidateName, itemIndex)}</div>`
           : '';
-        return `<article class="diff-card ${status}${expanded ? ' expanded' : ''}" data-index="${itemIndex}">
+        return `<article class="diff-card ${kind}${expanded ? ' expanded' : ''}" data-index="${itemIndex}">
           <button type="button" class="diff-trigger" data-action="toggle-diff" data-index="${itemIndex}" aria-expanded="${expanded}">
-            <span class="diff-status">${statusLabel}</span><span class="diff-message"><span class="diff-level">级别 ${escapeHtml(item.normalized_level || '未知')}</span> · ${escapeHtml(item.message || item.normalized || '（空消息）')}</span>
-            <span class="diff-counts"><span>基准 <strong>${formatCount(baselineCount)}</strong></span><span>对比 <strong>${formatCount(candidateCount)}</strong></span></span>
+            <span class="diff-status">${statusLabel}</span><span class="diff-message"><span class="diff-lines">${lines}</span>${item.timestamp ? `<span class="diff-level">时间 ${escapeHtml(item.timestamp)}</span>` : ''}</span>
+            <span class="diff-counts">${escapeHtml(item.normalized_key || '')}</span>
           </button>${context}
         </article>`;
       }).join('');
-      return `<section class="diff-group ${status}"><h2 class="diff-group-heading">${label}<strong>${formatCount(items.length)}</strong></h2><div class="diff-group-list">${cards}</div></section>`;
+      return `<section class="diff-group ${kind}"><h2 class="diff-group-heading">${label}<strong>${formatCount(items.length)}</strong></h2><div class="diff-group-list">${cards}</div></section>`;
     }).join('');
     elements.compareResults.innerHTML = summary + renderedGroups;
   }
