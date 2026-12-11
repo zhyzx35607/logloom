@@ -102,6 +102,20 @@
             <p id="timeline-status" class="timeline-status" aria-live="polite">正在读取时间分布…</p>
           </section>
 
+          <section id="level-insights-panel" class="level-insights-panel" aria-label="日志级别统计与异常峰值">
+            <div class="insights-heading">
+              <div><strong>级别统计与异常峰值</strong><span id="insights-summary">按当前来源和时间范围统计</span></div>
+              <span id="insights-live" class="insights-live" hidden>实时更新</span>
+            </div>
+            <div id="level-counts" class="level-counts" aria-label="各日志级别数量" aria-live="polite">
+              <div class="insights-empty">正在统计日志级别…</div>
+            </div>
+            <div class="peaks-heading"><strong>时间段峰值</strong><span>点击峰值可筛选时段并定位原始日志</span></div>
+            <div id="level-peaks" class="level-peaks" aria-live="polite">
+              <div class="insights-empty">正在分析时间段…</div>
+            </div>
+          </section>
+
           <section id="results-section" class="results-section" aria-label="日志搜索结果">
             <div class="results-toolbar">
               <div class="result-count"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>

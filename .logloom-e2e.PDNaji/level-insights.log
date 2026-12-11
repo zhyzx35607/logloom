@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-10T11:00:00Z","level":"debug","msg":"级别统计调试记录"}
+{"timestamp":"2026-12-10T12:10:00Z","level":"info","msg":"级别统计信息记录一"}
+{"timestamp":"2026-12-10T12:10:05Z","level":"warn","msg":"级别统计警告记录"}
+{"timestamp":"2026-12-10T12:10:10Z","level":"error","msg":"峰值错误记录一"}
+{"timestamp":"2026-12-10T12:10:15Z","level":"error","msg":"峰值错误记录二"}
+{"timestamp":"2026-12-10T12:50:00Z","level":"info","msg":"级别统计信息记录二"}
+{"timestamp":"2026-12-10T13:00:00Z","level":"error","msg":"级别统计末尾错误"}

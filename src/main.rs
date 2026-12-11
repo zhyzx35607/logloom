@@ -1,6 +1,6 @@
 use logloom::{
-    compare_sources, time_navigation::timeline_buckets, Bookmark, BookmarkFilter, BookmarkStore,
-    LogEntry, LogStore, SearchFilter,
+    compare_sources, log_level_insights::level_insights, time_navigation::timeline_buckets,
+    Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SearchFilter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -33,6 +33,8 @@ struct Options {
     follow: bool,
     from: Option<String>,
     to: Option<String>,
+    level: Option<String>,
+    level_stats: bool,
 }
 
 fn main() {
@@ -65,7 +67,11 @@ fn run() -> Result<(), String> {
             }
             stdin_seen = true;
             sources.push("stdin".to_string());
-            if options.check || options.has_time_range() {
+            if options.check
+                || options.has_time_range()
+                || options.level.is_some()
+                || options.level_stats
+            {
                 store
                     .load_reader(BufReader::new(io::stdin().lock()), "stdin")
                     .map_err(|error| format!("读取标准输入失败：{error}"))?;
@@ -100,8 +106,18 @@ fn run() -> Result<(), String> {
         }
     }
 
-    if options.has_time_range() {
-        print_time_range_results(&store, options.from.as_deref(), options.to.as_deref());
+    if options.level_stats {
+        print_level_insights(&store, options.from.as_deref(), options.to.as_deref());
+    }
+    if options.has_time_range() || options.level.is_some() || options.level_stats {
+        if options.has_time_range() || options.level.is_some() {
+            print_filtered_results(
+                &store,
+                options.level.as_deref(),
+                options.from.as_deref(),
+                options.to.as_deref(),
+            );
+        }
         return Ok(());
     }
 
@@ -152,6 +168,8 @@ fn parse_options() -> Result<Options, String> {
         follow: false,
         from: None,
         to: None,
+        level: None,
+        level_stats: false,
     };
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
@@ -165,6 +183,14 @@ fn parse_options() -> Result<Options, String> {
             "--no-open" => options.no_open = true,
             "--check" => options.check = true,
             "--follow" => options.follow = true,
+            "--level-stats" | "--级别统计" => options.level_stats = true,
+            "--level" | "--级别" => {
+                let level = next_option_value(&arguments, &mut index, argument)?;
+                if level.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(level);
+            }
             "--起始时间" | "--from" => {
                 options.from = Some(next_option_value(&arguments, &mut index, argument)?);
             }
@@ -203,7 +229,7 @@ fn next_option_value(args: &[String], index: &mut usize, option: &str) -> Result
 
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n\n选项：\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；设置后打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索和筛选后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索和筛选后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
 }
 
@@ -213,17 +239,54 @@ impl Options {
     }
 }
 
-fn print_time_range_results(store: &LogStore, from: Option<&str>, to: Option<&str>) {
+fn print_filtered_results(
+    store: &LogStore,
+    level: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+) {
     let ids = store.search(&SearchFilter {
+        level: level.map(str::to_string),
         from: from.map(str::to_string),
         to: to.map(str::to_string),
         ..SearchFilter::default()
     });
-    println!("时间范围筛选结果（{} 条）：", ids.len());
+    if level.is_none() && (from.is_some() || to.is_some()) {
+        println!("时间范围筛选结果（{} 条）：", ids.len());
+    } else {
+        println!("日志筛选结果（{} 条）：", ids.len());
+    }
     for id in ids {
         if let Some(entry) = store.entries.get(id) {
             println!("{}:{}: {}", entry.source, entry.line_number, entry.raw);
         }
+    }
+}
+
+fn print_level_insights(store: &LogStore, from: Option<&str>, to: Option<&str>) {
+    let summary = level_insights(&store.entries, None, from, to, 24);
+    println!("级别统计（{} 条）：", summary.total);
+    if summary.levels.is_empty() {
+        println!("  暂无可识别的日志级别");
+    } else {
+        for level in &summary.levels {
+            println!("  {}: {} 条", level.level, level.count);
+        }
+    }
+    if let Some(peak) = summary.peaks.first() {
+        if let Some(entry) = store.entries.get(peak.first_id) {
+            let interval = if peak.end_inclusive {
+                format!("[{}, {}]", peak.start, peak.end)
+            } else {
+                format!("[{}, {})", peak.start, peak.end)
+            };
+            println!(
+                "时间段峰值：{} {} 条，范围 {} Unix 秒（首条日志：{}:{}）",
+                peak.peak_level, peak.count, interval, entry.source, entry.line_number
+            );
+        }
+    } else {
+        println!("峰值：暂无可识别的时间戳");
     }
 }
 
@@ -447,6 +510,31 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 "keywords": state.store.keyword_counts(),
             });
             respond(request, json_response(&body));
+        }
+        (Method::Get, "/api/level-insights") => {
+            let optional = |key: &str| query.get(key).filter(|value| !value.is_empty());
+            let from = optional("from").map(String::as_str);
+            let to = optional("to").map(String::as_str);
+            for (name, value) in [("from", from), ("to", to)] {
+                if value
+                    .is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none())
+                {
+                    respond(
+                        request,
+                        Response::from_string(format!("{name} 时间格式无效"))
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            }
+            let source = optional("source").map(String::as_str);
+            let buckets = optional("buckets")
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(24)
+                .clamp(1, 240);
+            let state = state.read().unwrap();
+            let summary = level_insights(&state.store.entries, source, from, to, buckets);
+            respond(request, json_response(&summary));
         }
         (Method::Post, "/api/import") => {
             #[derive(Deserialize)]

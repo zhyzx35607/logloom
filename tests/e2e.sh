@@ -22,6 +22,7 @@ trap cleanup EXIT
 api_log="$temporary_dir/api.log"
 worker_log="$temporary_dir/worker.log"
 plain_log="$temporary_dir/plain.log"
+insights_log="$temporary_dir/level-insights.log"
 server_log="$temporary_dir/server.log"
 append_trigger="$temporary_dir/append.trigger"
 bookmark_store="$temporary_dir/bookmarks.json"
@@ -30,6 +31,14 @@ printf '%s\n' \
   '{"timestamp":"2026-12-10T10:00:00Z","level":"error","msg":"数据库连接失败","service":"api"}' > "$api_log"
 printf '%s\n' '{"timestamp":"2026-12-11T10:00:00Z","level":"warn","msg":"缓存刷新","service":"worker"}' > "$worker_log"
 printf '%s\n' '[2026-12-10T11:00:00Z] INFO 普通日志时间戳识别' > "$plain_log"
+printf '%s\n' \
+  '{"timestamp":"2026-12-10T11:00:00Z","level":"debug","msg":"级别统计调试记录"}' \
+  '{"timestamp":"2026-12-10T12:10:00Z","level":"info","msg":"级别统计信息记录一"}' \
+  '{"timestamp":"2026-12-10T12:10:05Z","level":"warn","msg":"级别统计警告记录"}' \
+  '{"timestamp":"2026-12-10T12:10:10Z","level":"error","msg":"峰值错误记录一"}' \
+  '{"timestamp":"2026-12-10T12:10:15Z","level":"error","msg":"峰值错误记录二"}' \
+  '{"timestamp":"2026-12-10T12:50:00Z","level":"info","msg":"级别统计信息记录二"}' \
+  '{"timestamp":"2026-12-10T13:00:00Z","level":"error","msg":"级别统计末尾错误"}' > "$insights_log"
 
 # 核实原有一次性读取、JSON 字段筛选和文本行时间戳识别仍然可用。
 check="$("$binary" "$api_log" --check 2>&1)"
@@ -59,7 +68,33 @@ if grep -Fq "$api_log:1: " <<< "$multi_file_filtered"; then
   exit 1
 fi
 
-LOGLOOM_BOOKMARKS="$bookmark_store" "$binary" --follow "$api_log" "$worker_log" "$plain_log" --no-open > "$server_log" 2>&1 &
+# 级别筛选需返回原始行；范围统计包含级别计数、峰值和可跳转的来源位置。
+level_filtered="$("$binary" "$insights_log" --level ERROR 2>&1)"
+grep -Fq '峰值错误记录一' <<< "$level_filtered"
+grep -Fq '峰值错误记录二' <<< "$level_filtered"
+grep -Fq '级别统计末尾错误' <<< "$level_filtered"
+for line_number in 4 5 7; do
+  raw_line="$(sed -n "${line_number}p" "$insights_log")"
+  grep -Fq "$insights_log:$line_number: $raw_line" <<< "$level_filtered"
+done
+if grep -Fq '级别统计信息记录' <<< "$level_filtered" || grep -Fq '级别统计警告记录' <<< "$level_filtered"; then
+  printf '日志级别筛选错误地保留了非 ERROR 日志\n' >&2
+  exit 1
+fi
+bounded_levels="$("$binary" "$insights_log" --level ERROR --from 2026-12-10T12:10:10Z --to 2026-12-10T12:10:15Z 2>&1)"
+grep -Fq '峰值错误记录一' <<< "$bounded_levels"
+grep -Fq '峰值错误记录二' <<< "$bounded_levels"
+if grep -Fq '级别统计末尾错误' <<< "$bounded_levels"; then
+  printf '级别和时间范围筛选错误地保留了范围外日志\n' >&2
+  exit 1
+fi
+level_summary="$("$binary" "$insights_log" --level-stats --from 2026-12-10T11:00:00Z --to 2026-12-10T13:00:00Z 2>&1)"
+grep -Fq '级别统计（7 条）：' <<< "$level_summary"
+for expected in 'DEBUG: 1 条' 'INFO: 2 条' 'WARN: 1 条' 'ERROR: 3 条' '时间段峰值：ERROR 4 条，范围 [' "$insights_log:2:"; do
+  grep -Fq "$expected" <<< "$level_summary"
+done
+
+LOGLOOM_BOOKMARKS="$bookmark_store" "$binary" --follow "$api_log" "$worker_log" "$plain_log" "$insights_log" --no-open > "$server_log" 2>&1 &
 server_pid=$!
 base_url=''
 for _ in $(seq 1 100); do
@@ -97,7 +132,7 @@ for path, row in rows:
 PY
 appender_pid=$!
 
-python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$append_trigger" "$bookmark_store" "$binary" "$PWD/tests/fixtures" <<'PY'
+python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$binary" "$PWD/tests/fixtures" <<'PY'
 import json
 import re
 import subprocess
@@ -107,7 +142,7 @@ from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 
-base_url, api_log, worker_log, plain_log, append_trigger, bookmark_store, binary, fixture_dir = sys.argv[1:]
+base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, binary, fixture_dir = sys.argv[1:]
 root = base_url.split('?', 1)[0].rstrip('/')
 
 def request(path, method='GET', body=None):
@@ -124,9 +159,39 @@ def api(path):
     return json.loads(get(path))
 
 meta = api('/api/meta')
-assert meta['count'] == 4 and len(meta['sources']) == 3, meta
+assert meta['count'] == 11 and len(meta['sources']) == 4, meta
 initial_sources = {source['name']: source['count'] for source in meta['sources']}
-assert initial_sources == {api_log: 2, worker_log: 1, plain_log: 1}, initial_sources
+assert initial_sources == {api_log: 2, worker_log: 1, plain_log: 1, insights_log: 7}, initial_sources
+
+# 级别统计 API 返回当前文件计数和时间峰值；峰值首条 id 可回到原始日志行。
+insight_params = urllib.parse.urlencode({
+    'source': insights_log,
+    'from': '2026-12-10T11:00:00Z',
+    'to': '2026-12-10T13:00:00Z',
+    'buckets': 24,
+})
+insights = api('/api/level-insights?' + insight_params)
+assert insights['total'] == 7, insights
+level_counts = {item['level']: item['count'] for item in insights['levels']}
+assert level_counts == {'DEBUG': 1, 'ERROR': 3, 'INFO': 2, 'WARN': 1}, insights
+for level, count in level_counts.items():
+    filtered_level = api('/api/search?' + urllib.parse.urlencode({
+        'source': insights_log,
+        'from': '2026-12-10T11:00:00Z',
+        'to': '2026-12-10T13:00:00Z',
+        'level': level,
+    }))
+    assert filtered_level['total'] == count, (level, count, filtered_level)
+peak = insights['peaks'][0]
+assert peak['count'] == 4 and peak['peak_level'] == 'ERROR', peak
+assert peak['levels'] == {'ERROR': 2, 'INFO': 1, 'WARN': 1}, peak
+assert peak['level_first_ids']['ERROR'] is not None, peak
+peak_context = api('/api/context?' + urllib.parse.urlencode({
+    'id': peak['first_id'], 'before': 0, 'after': 0,
+}))['results']
+assert len(peak_context) == 1 and peak_context[0]['source'] == insights_log, peak_context
+assert peak_context[0]['line_number'] == 2
+assert peak_context[0]['raw'] == '{"timestamp":"2026-12-10T12:10:00Z","level":"info","msg":"级别统计信息记录一"}', peak_context
 
 params = urllib.parse.urlencode({
     'q': '数据库连接失败', 'level': 'error', 'field': 'service', 'value': 'api',
@@ -134,7 +199,7 @@ params = urllib.parse.urlencode({
 filtered = api('/api/search?' + params)
 assert filtered['total'] == 1 and filtered['results'][0]['message'] == '数据库连接失败', filtered
 date_filter = urllib.parse.urlencode({'to': '2026-12-10'})
-assert api('/api/search?' + date_filter)['total'] == 3
+assert api('/api/search?' + date_filter)['total'] == 10
 context = api('/api/context?id=1&before=1&after=1')['results']
 assert [entry['id'] for entry in context] == [0, 1, 2], context
 plain = api('/api/search?q=' + urllib.parse.quote('普通日志时间戳识别'))
@@ -171,7 +236,7 @@ with open(append_trigger, 'w', encoding='utf-8'):
 deadline = time.monotonic() + 8
 live = []
 while time.monotonic() < deadline:
-    live = api('/api/tail?after=3')['results']
+    live = api('/api/tail?after=10')['results']
     if len(live) == 3:
         break
     time.sleep(0.1)
@@ -197,10 +262,18 @@ assert combined['total'] == 1 and combined['results'][0]['message'] == '实时�
 
 updated_meta = api('/api/meta')
 updated_sources = {source['name']: source['count'] for source in updated_meta['sources']}
-assert updated_meta['count'] == 7 and updated_sources == {api_log: 4, worker_log: 2, plain_log: 1}, updated_meta
+assert updated_meta['count'] == 14 and updated_sources == {
+    api_log: 4, worker_log: 2, plain_log: 1, insights_log: 7,
+}, updated_meta
+live_insights = api('/api/level-insights?' + urllib.parse.urlencode({'source': api_log}))
+live_counts = {item['level']: item['count'] for item in live_insights['levels']}
+assert live_insights['total'] == 4 and live_counts == {'ERROR': 2, 'INFO': 2}, live_insights
+for level, count in live_counts.items():
+    filtered_level = api('/api/search?' + urllib.parse.urlencode({'source': api_log, 'level': level}))
+    assert filtered_level['total'] == count, (level, count, filtered_level)
 
 # 实时追加的日志同样可收藏并从文件、关键词筛选。CLI 独立进程读取到同一份落盘线索。
-request('/api/bookmarks', 'POST', {'id': 6, 'note': '实时故障线索'})
+request('/api/bookmarks', 'POST', {'id': 13, 'note': '实时故障线索'})
 bookmarks = api('/api/bookmarks')['results']
 assert len(bookmarks) == 2, bookmarks
 live_bookmark = next(item for item in bookmarks if item['line_number'] == 4)

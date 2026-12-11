@@ -7,6 +7,7 @@ use std::path::Path;
 
 pub mod log_bookmarks;
 pub mod log_diff;
+pub mod log_level_insights;
 pub mod time_navigation;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
 pub use log_diff::{compare_sources, DiffEntry, DiffItem, DiffSummary};

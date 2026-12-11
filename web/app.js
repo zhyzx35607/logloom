@@ -25,6 +25,8 @@
     compareExpanded: new Set(),
     timelineBuckets: [],
     timelineSelection: null,
+    levelInsights: null,
+    insightsVersion: 0,
   };
 
   const elements = {
@@ -58,11 +60,16 @@
     indexStatus: document.querySelector('#index-status'),
     searchPanel: document.querySelector('#search-panel'),
     timelinePanel: document.querySelector('#timeline-panel'),
+    insightsPanel: document.querySelector('#level-insights-panel'),
     timelineChart: document.querySelector('#timeline-chart'),
     timelineStatus: document.querySelector('#timeline-status'),
     timelineStart: document.querySelector('#timeline-start'),
     timelineEnd: document.querySelector('#timeline-end'),
     timelineReset: document.querySelector('#timeline-reset'),
+    insightsSummary: document.querySelector('#insights-summary'),
+    insightsLive: document.querySelector('#insights-live'),
+    levelCounts: document.querySelector('#level-counts'),
+    levelPeaks: document.querySelector('#level-peaks'),
     resultsSection: document.querySelector('#results-section'),
     bookmarksView: document.querySelector('#bookmarks-view'),
     compareView: document.querySelector('#compare-view'),
@@ -308,6 +315,157 @@
         <span class="timeline-bucket-label">${number(bucket.index) + 1}</span>
       </button>`;
     }).join('');
+  }
+
+  function insightsParams() {
+    const params = new URLSearchParams({ buckets: '12' });
+    const source = elements.source.value;
+    const from = state.timelineSelection
+      ? String(state.timelineSelection.from)
+      : localTimeToUtc(elements.from.value);
+    const to = state.timelineSelection
+      ? String(state.timelineSelection.to)
+      : localTimeToUtc(elements.to.value, true);
+    if (source) params.set('source', source);
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return params;
+  }
+
+  function updateLevelOptions(levels) {
+    const selected = elements.level.value;
+    const counts = new Map(asArray(levels).map((item) => [String(item.level), number(item.count)]));
+    const known = new Set([...elements.level.options].map((option) => option.value).filter(Boolean));
+    for (const item of asArray(levels)) {
+      const level = String(item.level || '').toUpperCase();
+      if (!level) continue;
+      if (!known.has(level)) {
+        elements.level.add(new Option(level, level));
+        known.add(level);
+      }
+    }
+    for (const option of [...elements.level.options]) {
+      if (!option.value || !counts.has(option.value)) continue;
+      option.textContent = `${option.value} (${formatCount(counts.get(option.value))})`;
+    }
+    if ([...elements.level.options].some((option) => option.value === selected)) elements.level.value = selected;
+  }
+
+  function renderLevelInsights(insights) {
+    const levels = asArray(insights.levels);
+    const peaks = asArray(insights.peaks);
+    state.levelInsights = insights;
+    updateLevelOptions(levels);
+    elements.insightsSummary.textContent = `${formatCount(insights.total)} 条日志 · ${elements.source.value || '全部来源'} · 统计不受级别筛选影响`;
+    elements.levelCounts.innerHTML = levels.length
+      ? levels.map((item) => {
+        const level = String(item.level || 'UNKNOWN').toUpperCase();
+        const selected = elements.level.value.toUpperCase() === level;
+        return `<button class="level-count-card ${levelClass(level)}${selected ? ' selected' : ''}" type="button" data-insight-level="${escapeHtml(level)}" data-first-id="${number(item.first_id)}" aria-pressed="${selected}" title="筛选 ${escapeHtml(level)} 并跳转到首条日志">
+          <span class="level-count-name">${escapeHtml(level)}</span><strong>${formatCount(item.count)}</strong><span class="level-count-caption">条日志 · 查看首条</span>
+        </button>`;
+      }).join('')
+      : '<div class="insights-empty">当前范围内没有可识别级别的日志</div>';
+    elements.levelPeaks.innerHTML = peaks.length
+      ? peaks.slice(0, 6).map((peak, index) => {
+        const dominant = String(peak.peak_level || 'UNKNOWN').toUpperCase();
+        const distribution = Object.entries(peak.levels || {}).sort((left, right) => number(right[1]) - number(left[1]))
+          .slice(0, 4).map(([level, count]) => `${escapeHtml(level)} ${formatCount(count)}`).join(' · ');
+        const label = `${displayTimelineTime(peak.start)} 至 ${displayTimelineTime(peak.end)}`;
+        return `<button class="level-peak-card" type="button" data-insight-peak="${index}" aria-label="筛选 ${escapeHtml(label)} 的日志并定位到 ${escapeHtml(dominant)} 峰值">
+          <span class="peak-rank">峰值 ${index + 1}</span><span class="peak-interval">${escapeHtml(label)}</span>
+          <span class="peak-volume"><strong>${formatCount(peak.count)}</strong> 条</span><span class="peak-level ${levelClass(dominant)}">${escapeHtml(dominant)}</span>
+          <span class="peak-breakdown">${distribution || '没有已识别的级别'}</span><span class="peak-open">定位日志 ↗</span>
+        </button>`;
+      }).join('')
+      : '<div class="insights-empty">当前范围内没有可分析的时间戳</div>';
+  }
+
+  async function loadLevelInsights() {
+    const version = ++state.insightsVersion;
+    try {
+      const response = await api(`/api/level-insights?${insightsParams()}`);
+      if (version !== state.insightsVersion) return;
+      renderLevelInsights(response);
+      elements.insightsLive.hidden = !state.tailing;
+    } catch (error) {
+      if (version !== state.insightsVersion) return;
+      elements.levelCounts.innerHTML = '<div class="insights-empty">级别统计暂不可用</div>';
+      elements.levelPeaks.innerHTML = `<div class="insights-empty">峰值分析暂不可用：${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  async function locateInsightEntry(id) {
+    if (id === undefined || id === null) return false;
+    let entry = state.results.find((item) => number(item.id) === number(id));
+    if (!entry) {
+      try {
+        const response = await api(`/api/context?id=${encodeURIComponent(id)}&before=0&after=0`);
+        entry = asArray(response.results).find((item) => number(item.id) === number(id));
+        if (entry) {
+          state.results.push(entry);
+          state.results.sort((left, right) => number(left.id) - number(right.id));
+          renderResults();
+        }
+      } catch (error) {
+        showError(`无法定位统计对应的日志：${error.message}`);
+      }
+    }
+    if (!entry) return false;
+    const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
+    if (cardElement && !state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
+    elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return true;
+  }
+
+  async function selectLevelInsight(level, firstId) {
+    elements.level.value = level;
+    elements.query.value = '';
+    elements.field.value = '';
+    elements.value.value = '';
+    state.expanded.clear();
+    setView('logs');
+    await search();
+    await locateInsightEntry(firstId);
+  }
+
+  async function selectPeakInsight(peak) {
+    if (!peak) return;
+    const level = String(peak.peak_level || '').toUpperCase();
+    const to = peak.end_inclusive === false && number(peak.end) > number(peak.start)
+      ? previousFloat(number(peak.end))
+      : number(peak.end);
+    elements.query.value = '';
+    elements.field.value = '';
+    elements.value.value = '';
+    elements.level.value = level === 'UNKNOWN' ? '' : level;
+    elements.from.value = localDateTime(peak.start);
+    elements.to.value = localDateTime(peak.end);
+    state.timelineSelection = {
+      from: number(peak.start),
+      to,
+      focusId: peak.level_first_ids?.[level] ?? peak.first_id,
+    };
+    const selection = state.timelineSelection;
+    renderTimeline();
+    elements.timelineStatus.textContent = `正在筛选 ${displayTimelineTime(peak.start)} 至 ${displayTimelineTime(peak.end)} 的峰值日志…`;
+    state.expanded.clear();
+    setView('logs');
+    await search();
+    if (state.timelineSelection !== selection) return;
+    if (!elements.error.hidden) return;
+    if (!state.total) {
+      elements.timelineStatus.textContent = `此时间段内没有符合 ${level === 'UNKNOWN' ? '全部级别' : level} 条件的日志。`;
+      return;
+    }
+    const located = await locateInsightEntry(selection.focusId);
+    if (state.timelineSelection !== selection || !elements.error.hidden) return;
+    if (!located) {
+      showError('无法定位峰值对应的原始日志行。');
+      return;
+    }
+    const filteredLevel = level === 'UNKNOWN' ? '全部级别' : level;
+    elements.timelineStatus.textContent = `已完成筛选：${displayTimelineTime(peak.start)} 至 ${displayTimelineTime(peak.end)}，共 ${formatCount(state.total)} 条 ${filteredLevel} 日志，已定位到原始日志行。`;
   }
 
   async function loadTimeline() {
@@ -659,6 +817,7 @@
     const showCompare = view === 'compare';
     elements.searchPanel.hidden = showBookmarks || showCompare;
     elements.timelinePanel.hidden = showBookmarks || showCompare;
+    elements.insightsPanel.hidden = showBookmarks || showCompare;
     elements.resultsSection.hidden = showBookmarks || showCompare;
     elements.bookmarksView.hidden = !showBookmarks;
     elements.compareView.hidden = !showCompare;
@@ -778,6 +937,7 @@
       }
       renderResults();
       elements.updatedAt.textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      if (!append) loadLevelInsights();
     } catch (error) {
       if (version !== state.requestVersion) return;
       elements.list.setAttribute('aria-busy', 'false');
@@ -860,6 +1020,7 @@
           ? `已缓存 ${formatCount(state.tailPending.length)} 条新日志，等待继续`
           : `实时载入 ${formatCount(incoming.length)} 条新日志`;
         elements.updatedAt.textContent = `刚刚更新 · ${new Date().toLocaleTimeString('zh-CN')}`;
+        loadLevelInsights();
       }
       clearError();
     } catch (error) {
@@ -898,6 +1059,7 @@
       const added = appendTailEntries(pending);
       if (added.length) {
         renderResults();
+        loadLevelInsights();
         if (elements.followLatest.checked) scrollToLatest();
       }
     }
@@ -908,6 +1070,8 @@
     state.tailing = !state.tailing;
     elements.tail.setAttribute('aria-pressed', String(state.tailing));
     elements.tail.querySelector('span:last-child').textContent = state.tailing ? '停止追踪' : '开始实时追踪';
+    elements.insightsLive.hidden = !state.tailing;
+    if (state.tailing) loadLevelInsights();
     if (state.tailTimer) window.clearTimeout(state.tailTimer);
     if (state.tailing) {
       state.tailPaused = false;
@@ -926,6 +1090,7 @@
         const added = appendTailEntries(pending);
         if (added.length) {
           renderResults();
+          loadLevelInsights();
           if (elements.followLatest.checked) scrollToLatest();
         }
       }
@@ -982,6 +1147,18 @@
     clearTimelineSelection({ clearRange: true });
     elements.timelineStatus.textContent = '已清除时间范围。';
     search();
+  });
+  elements.levelCounts.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-insight-level]');
+    if (!button) return;
+    selectLevelInsight(button.dataset.insightLevel, button.dataset.firstId)
+      .catch((error) => showError(`筛选日志级别失败：${error.message}`));
+  });
+  elements.levelPeaks.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-insight-peak]');
+    if (!button) return;
+    const peak = state.levelInsights?.peaks?.[number(button.dataset.insightPeak)];
+    selectPeakInsight(peak).catch((error) => showError(`打开时间段峰值失败：${error.message}`));
   });
   elements.export.addEventListener('click', exportResults);
   elements.tail.addEventListener('click', toggleTail);
