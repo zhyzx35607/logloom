@@ -13,6 +13,7 @@ pub mod log_level_insights;
 pub mod request_trail;
 pub mod saved_searches;
 pub mod time_navigation;
+pub mod volume_timeline;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
 pub use log_comparison::{
     compare_entries as compare_log_entries, compare_files, compare_sources as compare_log_sources,
@@ -21,6 +22,10 @@ pub use log_comparison::{
 pub use log_diff::{compare_sources, DiffEntry, DiffItem, DiffSummary};
 pub use saved_searches::{SavedSearch, SavedSearchStore};
 pub use time_navigation::TimeBucket;
+pub use volume_timeline::{
+    build_volume_timeline, recommended_granularity, VolumeBucket, VolumeTimeline,
+    VolumeTimelineGranularity,
+};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LogEntry {
