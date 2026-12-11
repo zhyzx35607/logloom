@@ -1,11 +1,11 @@
-//! 书签与排查线索的命令行入口。
+//! 书签、请求轨迹与排查线索的命令行入口。
 //!
 //! 该模块只负责解析线索命令和呈现结果，书签的读写由
 //! [`crate::BookmarkStore`] 完成。这样 CLI 与内嵌网页使用同一份数据文件。
 
 use logloom::{
-    context_window::context_for_line, Bookmark, BookmarkFilter, BookmarkStore, LogStore,
-    SavedSearch, SavedSearchStore, SearchFilter,
+    context_window::context_for_line, request_trail::build_request_trail, Bookmark, BookmarkFilter,
+    BookmarkStore, LogStore, SavedSearch, SavedSearchStore, SearchFilter,
 };
 use std::path::PathBuf;
 
@@ -17,6 +17,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     let Some(command) = args.first().map(String::as_str) else {
         return Ok(false);
     };
+    if matches!(command, "request-trail" | "trail" | "请求轨迹") {
+        run_request_trail(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "context" | "上下文") {
         run_context(&args[1..])?;
         return Ok(true);
@@ -67,6 +71,117 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
 
     print_text(&bookmarks, path.as_path());
     Ok(true)
+}
+
+fn run_request_trail(args: &[String]) -> Result<(), String> {
+    let mut request_id = None;
+    let mut files = Vec::new();
+    let mut text_pattern = None;
+    let mut json = false;
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => help = true,
+            "--json" => json = true,
+            "--pattern" | "--文本规则" => {
+                index += 1;
+                text_pattern = Some(
+                    args.get(index)
+                        .ok_or_else(|| "选项 --pattern 需要一个正则表达式".to_string())?
+                        .clone(),
+                );
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知请求轨迹选项：{value}\n运行 `logloom request-trail --help` 查看用法"
+                ));
+            }
+            value if request_id.is_none() => request_id = Some(value.to_string()),
+            value => files.push(value.to_string()),
+        }
+        index += 1;
+    }
+    if help {
+        print_request_trail_help();
+        return Ok(());
+    }
+    let request_id = request_id.ok_or_else(|| {
+        "请求轨迹命令需要编号和至少一个日志文件；运行 `logloom request-trail --help` 查看用法"
+            .to_string()
+    })?;
+    if files.is_empty() {
+        return Err("请求轨迹命令至少需要一个日志文件".to_string());
+    }
+
+    let mut store = LogStore::new();
+    for path in files {
+        store
+            .load_path(std::path::Path::new(&path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+    let trail = build_request_trail(&store, &request_id, text_pattern.as_deref())
+        .map_err(|error| format!("解析文本编号规则失败：{error}"))?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&trail)
+                .map_err(|error| format!("序列化请求轨迹失败：{error}"))?
+        );
+    } else {
+        print_request_trail(&trail);
+    }
+    Ok(())
+}
+
+fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
+    println!("请求编号：{}", trail.request_id);
+    println!(
+        "可识别时间的事件（{} 条，按时间排列）：",
+        trail.events.len()
+    );
+    if trail.events.is_empty() {
+        println!("  没有找到可识别时间的匹配记录");
+    }
+    for event in &trail.events {
+        let level = event
+            .level
+            .as_deref()
+            .map(|value| format!(" [{value}]"))
+            .unwrap_or_default();
+        let interval = event
+            .interval_seconds
+            .map(|seconds| format!("（距上一事件 {:.3} 秒）", seconds))
+            .unwrap_or_default();
+        println!(
+            "- {} {}:{}{level}{interval}",
+            event.timestamp.as_deref().unwrap_or("时间未知"),
+            event.source,
+            event.line_number
+        );
+        println!("  {}", event.raw);
+    }
+    if !trail.undated_events.is_empty() {
+        println!(
+            "无可识别时间的记录（{} 条，不参与时间排序）：",
+            trail.undated_events.len()
+        );
+        for event in &trail.undated_events {
+            let level = event
+                .level
+                .as_deref()
+                .map(|value| format!(" [{value}]"))
+                .unwrap_or_default();
+            println!("- {}:{}{level}", event.source, event.line_number);
+            println!("  {}", event.raw);
+        }
+    }
+}
+
+fn print_request_trail_help() {
+    println!(
+        "logloom request-trail — 查看一次请求散落在多个日志文件中的完整经过\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n\n选项：\n  --pattern <正则>    从文本日志中提取编号，优先使用第一个捕获组\n  --json              以 JSON 输出事件及来源行号\n  -h, --help          显示此帮助\n\nJSON 日志默认识别 request_id 和 trace_id 字段。可识别时间的事件按时间排列并显示相邻间隔，无时间记录会单独列出。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求轨迹 req-42 ./app.jsonl ./worker.jsonl --json"
+    );
 }
 
 fn run_saved_searches(args: &[String]) -> Result<(), String> {

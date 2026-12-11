@@ -23,6 +23,9 @@ api_log="$temporary_dir/api.log"
 worker_log="$temporary_dir/worker.log"
 plain_log="$temporary_dir/plain.log"
 insights_log="$temporary_dir/level-insights.log"
+trail_api_log="$temporary_dir/request-api.log"
+trail_worker_log="$temporary_dir/request-worker.log"
+trail_gateway_log="$temporary_dir/request-gateway.log"
 server_log="$temporary_dir/server.log"
 append_trigger="$temporary_dir/append.trigger"
 bookmark_store="$temporary_dir/bookmarks.json"
@@ -40,6 +43,16 @@ printf '%s\n' \
   '{"timestamp":"2026-12-10T12:10:15Z","level":"error","msg":"峰值错误记录二"}' \
   '{"timestamp":"2026-12-10T12:50:00Z","level":"info","msg":"级别统计信息记录二"}' \
   '{"timestamp":"2026-12-10T13:00:00Z","level":"error","msg":"级别统计末尾错误"}' > "$insights_log"
+printf '%s\n' \
+  '{"timestamp":"2026-12-12T10:00:03Z","level":"INFO","request_id":"req-42","msg":"api 响应"}' \
+  '{"timestamp":"2026-12-12T10:00:02Z","level":"INFO","request_id":"other-8","msg":"其他请求"}' \
+  '{"request_id":"req-42","level":"WARN","msg":"api 缺少时间"}' > "$trail_api_log"
+printf '%s\n' \
+  '{"timestamp":"2026-12-12T10:00:01Z","level":"DEBUG","trace_id":"req-42","msg":"worker 接收"}' \
+  '{"timestamp":"2026-12-12T10:00:02Z","level":"ERROR","trace_id":"other-8","msg":"其他 worker 请求"}' > "$trail_worker_log"
+printf '%s\n' \
+  '{"timestamp":"2026-12-12T10:00:02Z","level":"INFO","trace_id":"req-42","msg":"gateway 路由"}' \
+  '[2026-12-12T10:00:04Z] INFO trace=txt-9 自定义文本编号' > "$trail_gateway_log"
 
 # 核实原有一次性读取、JSON 字段筛选和文本行时间戳识别仍然可用。
 check="$("$binary" "$api_log" --check 2>&1)"
@@ -149,7 +162,7 @@ for path, row in rows:
 PY
 appender_pid=$!
 
-python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" <<'PY'
+python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" "$trail_api_log" "$trail_worker_log" "$trail_gateway_log" <<'PY'
 import json
 import os
 import re
@@ -161,21 +174,127 @@ from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 
-base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, saved_search_store, binary, fixture_dir, server_pid, restarted_server_log = sys.argv[1:]
+base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, saved_search_store, binary, fixture_dir, server_pid, restarted_server_log, trail_api_log, trail_worker_log, trail_gateway_log = sys.argv[1:]
 root = base_url.split('?', 1)[0].rstrip('/')
 
-def request(path, method='GET', body=None):
+def request_at(server_root, path, method='GET', body=None):
     encoded = None if body is None else json.dumps(body, ensure_ascii=False).encode()
     headers = {} if encoded is None else {'Content-Type': 'application/json'}
-    request = urllib.request.Request(root + path, data=encoded, headers=headers, method=method)
-    with urllib.request.urlopen(request, timeout=3) as response:
+    http_request = urllib.request.Request(server_root + path, data=encoded, headers=headers, method=method)
+    with urllib.request.urlopen(http_request, timeout=3) as response:
         return response.read().decode()
+
+def request(path, method='GET', body=None):
+    return request_at(root, path, method, body)
 
 def get(path):
     return request(path)
 
 def api(path):
     return json.loads(get(path))
+
+# 使用三份真实临时日志启动独立工作台，核实 CLI 与 HTTP API 对同一请求返回一致轨迹。
+trail_server_log = os.path.join(os.path.dirname(append_trigger), 'request-trail-server.log')
+trail_env = os.environ.copy()
+trail_env['LOGLOOM_BOOKMARKS'] = os.path.join(os.path.dirname(append_trigger), 'request-trail-bookmarks.json')
+trail_env['LOGLOOM_SAVED_SEARCHES'] = os.path.join(os.path.dirname(append_trigger), 'request-trail-searches.json')
+with open(trail_server_log, 'w', encoding='utf-8') as output:
+    trail_server = subprocess.Popen(
+        [binary, trail_api_log, trail_worker_log, trail_gateway_log, '--no-open'],
+        env=trail_env,
+        stdout=output,
+        stderr=subprocess.STDOUT,
+    )
+try:
+    trail_url = ''
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with open(trail_server_log, encoding='utf-8') as output:
+            startup_log = output.read()
+        match = re.search(r'http://127\.0\.0\.1:[0-9]+/', startup_log)
+        if match:
+            trail_url = match.group(0)
+            break
+        if trail_server.poll() is not None:
+            raise AssertionError(f'请求轨迹工作台提前退出：\n{startup_log}')
+        time.sleep(0.1)
+    assert trail_url, '等待请求轨迹工作台启动超时'
+    trail_root = trail_url.rstrip('/')
+    trail_files = [trail_api_log, trail_worker_log, trail_gateway_log]
+
+    page = request_at(trail_root, '/')
+    app_script = request_at(trail_root, '/app.js')
+    assert 'id="request-trail-form"' in page and 'id="request-trail-events"' in page, page
+    assert 'class="quiet-action request-trail-jump"' in app_script, app_script
+    assert "elements.requestTrailEvents.addEventListener('click'" in app_script, app_script
+    assert 'jumpToRequestTrailEvent(button)' in app_script and '/api/locate?${params}' in app_script, app_script
+    assert 'state.expanded.add(number(entry.id))' in app_script and 'renderResults()' in app_script, app_script
+
+    cli_help = subprocess.check_output(
+        [binary, 'request-trail', '--help'], text=True,
+    )
+    assert '用法：' in cli_help and 'request_id' in cli_help and '--pattern' in cli_help, cli_help
+    cli_text = subprocess.check_output(
+        [binary, 'request-trail', 'req-42', *trail_files], text=True,
+    )
+    assert '按时间排列' in cli_text and '距上一事件 1.000 秒' in cli_text, cli_text
+    assert '无可识别时间的记录' in cli_text and 'api 缺少时间' in cli_text, cli_text
+
+    cli_trail = json.loads(subprocess.check_output(
+        [binary, 'request-trail', 'req-42', *trail_files, '--json'],
+        text=True,
+    ))
+    trail_params = urllib.parse.urlencode({'id': 'req-42'})
+    api_trail = json.loads(request_at(trail_root, '/api/request-trail?' + trail_params))
+    expected = [
+        (trail_worker_log, 1, '2026-12-12T10:00:01Z', 'DEBUG'),
+        (trail_gateway_log, 1, '2026-12-12T10:00:02Z', 'INFO'),
+        (trail_api_log, 1, '2026-12-12T10:00:03Z', 'INFO'),
+    ]
+    for trail in (cli_trail, api_trail):
+        assert trail['request_id'] == 'req-42', trail
+        assert len(trail['events']) == len(expected), trail
+        assert [
+            (event['source'], event['line_number'], event['timestamp'], event['level'])
+            for event in trail['events']
+        ] == expected, trail
+        assert [event['interval_seconds'] for event in trail['events']] == [None, 1.0, 1.0], trail
+        assert len(trail['undated_events']) == 1, trail
+        undated = trail['undated_events'][0]
+        assert (undated['source'], undated['line_number'], undated['timestamp']) == (trail_api_log, 3, None), undated
+
+    assert cli_trail == api_trail, (cli_trail, api_trail)
+    for event in [*api_trail['events'], *api_trail['undated_events']]:
+        location = json.loads(request_at(trail_root, '/api/locate?' + urllib.parse.urlencode({
+            'source': event['source'], 'line_number': event['line_number'],
+        })))['entry']
+        assert (location['id'], location['source'], location['line_number'], location['raw']) == (
+            event['id'], event['source'], event['line_number'], event['raw'],
+        ), (location, event)
+        context = json.loads(request_at(trail_root, '/api/context?' + urllib.parse.urlencode({
+            'id': event['id'], 'before': 0, 'after': 0,
+        })))['results']
+        raw_line = open(event['source'], encoding='utf-8').read().splitlines()[event['line_number'] - 1]
+        assert len(context) == 1, context
+        assert context[0]['source'] == event['source'], context
+        assert context[0]['line_number'] == event['line_number'], context
+        assert context[0]['raw'] == raw_line == event['raw'], (context, raw_line, event)
+
+    custom_cli = json.loads(subprocess.check_output([
+        binary, 'request-trail', 'txt-9', *trail_files, '--pattern', r'trace=([A-Za-z0-9-]+)', '--json',
+    ], text=True))
+    assert len(custom_cli['events']) == 1 and custom_cli['events'][0]['source'] == trail_gateway_log, custom_cli
+    assert custom_cli['events'][0]['line_number'] == 2, custom_cli
+    custom_params = urllib.parse.urlencode({'id': 'txt-9', 'pattern': r'trace=([A-Za-z0-9-]+)'})
+    custom_api = json.loads(request_at(trail_root, '/api/request-trail?' + custom_params))
+    assert custom_api['events'] == custom_cli['events'], (custom_cli, custom_api)
+finally:
+    trail_server.terminate()
+    try:
+        trail_server.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        trail_server.kill()
+        trail_server.wait(timeout=3)
 
 meta = api('/api/meta')
 assert meta['count'] == 11 and len(meta['sources']) == 4, meta

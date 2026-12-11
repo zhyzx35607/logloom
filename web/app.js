@@ -34,6 +34,7 @@
     timelineSelection: null,
     levelInsights: null,
     insightsVersion: 0,
+    requestTrailVersion: 0,
   };
 
   const elements = {
@@ -102,6 +103,12 @@
     compareRun: document.querySelector('#compare-run'),
     compareStatus: document.querySelector('#compare-status'),
     compareResults: document.querySelector('#compare-results'),
+    requestTrailTools: document.querySelector('#request-trail-tools'),
+    requestTrailForm: document.querySelector('#request-trail-form'),
+    requestTrailId: document.querySelector('#request-trail-id'),
+    requestTrailPattern: document.querySelector('#request-trail-pattern'),
+    requestTrailStatus: document.querySelector('#request-trail-status'),
+    requestTrailEvents: document.querySelector('#request-trail-events'),
   };
 
   function escapeHtml(value) {
@@ -667,6 +674,108 @@
     return `<div class="field-list">${entries.map(([key, value]) => `<span class="field-pill"><b>${escapeHtml(key)}</b> ${escapeHtml(typeof value === 'object' ? JSON.stringify(value) : value)}</span>`).join('')}</div>`;
   }
 
+  function requestIdentifiers(fields) {
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return [];
+    return Object.entries(fields).filter(([key, value]) => {
+      const name = key.rsplit ? key.rsplit('.').pop() : key.split('.').pop();
+      return ['request_id', 'trace_id'].includes(name.toLowerCase()) && value !== '' && value !== null && value !== undefined;
+    }).map(([key, value]) => ({ key, value: String(value) }));
+  }
+
+  function renderRequestIdentifierLinks(fields) {
+    return requestIdentifiers(fields).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
+  }
+
+  function formatRequestInterval(value) {
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds)) return '—';
+    if (seconds >= 60) {
+      const minutes = Math.floor(seconds / 60);
+      const remainder = seconds - minutes * 60;
+      return `${minutes} 分 ${remainder.toFixed(1)} 秒`;
+    }
+    return `${seconds.toFixed(seconds < 10 ? 3 : 1)} 秒`;
+  }
+
+  function renderRequestTrailEvent(event, undated = false) {
+    const level = event.level || '未知';
+    const location = `${event.source || '日志'} · 第 ${event.line_number ?? '—'} 行`;
+    const time = undated ? '缺少可识别时间' : formatTimestamp(event.timestamp);
+    const interval = undated
+      ? '不参与时间排序'
+      : event.interval_seconds === null || event.interval_seconds === undefined
+        ? '首条可识别时间'
+        : `距上一事件 ${formatRequestInterval(event.interval_seconds)}`;
+    return `<article class="request-trail-event${undated ? ' undated' : ''}">
+      <div class="request-trail-event-meta"><span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span><span class="request-trail-time">${escapeHtml(time)}</span><span class="request-trail-interval">${escapeHtml(interval)}</span></div>
+      <div class="request-trail-location">${escapeHtml(location)}</div>
+      <pre class="request-trail-raw">${escapeHtml(event.raw || event.message || '')}</pre>
+      <button type="button" class="quiet-action request-trail-jump" data-trail-source="${escapeHtml(event.source || '')}" data-trail-line="${escapeHtml(event.line_number ?? '')}">查看原日志上下文</button>
+    </article>`;
+  }
+
+  function renderRequestTrail(trail) {
+    const events = asArray(trail.events);
+    const undated = asArray(trail.undated_events);
+    const total = events.length + undated.length;
+    elements.requestTrailStatus.textContent = total
+      ? `编号 ${trail.request_id}：找到 ${formatCount(total)} 条日志事件`
+      : `编号 ${trail.request_id}：没有找到匹配日志`;
+    elements.requestTrailEvents.innerHTML = total
+      ? `${events.length ? `<div class="request-trail-group"><h3>按可识别时间排列</h3>${events.map((event) => renderRequestTrailEvent(event)).join('')}</div>` : ''}${undated.length ? `<div class="request-trail-group"><h3>缺少可识别时间 · 未参与排序</h3>${undated.map((event) => renderRequestTrailEvent(event, true)).join('')}</div>` : ''}`
+      : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号或文本提取正则</span></div>';
+  }
+
+  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim()) {
+    const id = String(requestId || '').trim();
+    if (!id) return;
+    elements.requestTrailId.value = id;
+    elements.requestTrailTools.open = true;
+    elements.requestTrailStatus.textContent = '正在查询已载入日志…';
+    elements.requestTrailEvents.innerHTML = '';
+    const version = ++state.requestTrailVersion;
+    const params = new URLSearchParams({ id });
+    if (elements.requestTrailPattern.value.trim()) params.set('pattern', elements.requestTrailPattern.value.trim());
+    try {
+      const trail = await api(`/api/request-trail?${params}`);
+      if (version !== state.requestTrailVersion) return;
+      renderRequestTrail(trail);
+    } catch (error) {
+      if (version !== state.requestTrailVersion) return;
+      elements.requestTrailStatus.textContent = `请求轨迹查询失败：${error.message}`;
+    }
+  }
+
+  async function jumpToRequestTrailEvent(button) {
+    window.clearTimeout(searchTimer);
+    const version = ++state.requestVersion;
+    elements.followLatest.checked = false;
+    const params = new URLSearchParams({
+      source: button.dataset.trailSource || '',
+      line_number: button.dataset.trailLine || '',
+    });
+    elements.requestTrailStatus.textContent = '正在定位原始日志行…';
+    try {
+      const response = await api(`/api/locate?${params}`);
+      if (!response.entry) throw new Error('找不到对应日志行');
+      if (version !== state.requestVersion) return;
+      const entry = response.entry;
+      setView('logs');
+      state.expanded.add(number(entry.id));
+      state.results = [entry];
+      state.total = 1;
+      state.offset = 1;
+      renderResults();
+      const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
+      if (cardElement) {
+        cardElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      elements.requestTrailStatus.textContent = '已定位到原始日志行，并载入前后上下文。';
+    } catch (error) {
+      elements.requestTrailStatus.textContent = `原日志定位失败：${error.message}`;
+    }
+  }
+
   function bookmarkEntryId(bookmark) {
     const id = bookmark?.entry_id ?? bookmark?.log_id;
     return id === undefined || id === null ? null : number(id);
@@ -765,7 +874,7 @@
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="展开 ${escapeHtml(level)} 日志上下文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
         <div class="log-content"><div class="log-message">${highlight(rawMessage, elements.query.value.trim())}</div>
-          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span></div>
+          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields)}</div>
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button></div>
       </div>
@@ -1348,6 +1457,23 @@
     event.preventDefault();
     clearTimelineSelection();
     search();
+  });
+  elements.requestTrailForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    loadRequestTrail();
+  });
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('.request-trail-link');
+    if (!link) return;
+    event.preventDefault();
+    event.stopPropagation();
+    loadRequestTrail(link.dataset.requestTrail);
+  }, true);
+  elements.requestTrailEvents.addEventListener('click', (event) => {
+    const button = event.target.closest('.request-trail-jump');
+    if (!button) return;
+    event.preventDefault();
+    jumpToRequestTrailEvent(button);
   });
   for (const input of [elements.query, elements.level, elements.from, elements.to, elements.field, elements.value]) {
     input.addEventListener(input === elements.query || input === elements.field || input === elements.value ? 'input' : 'change', handleFilterChange);

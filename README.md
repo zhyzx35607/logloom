@@ -166,6 +166,53 @@ LOGLOOM_SAVED_SEARCHES="$HOME/.local/share/logloom/searches.json" logloom ./app.
 logloom saved-searches list --store ./searches.json
 ```
 
+### 按请求编号查看完整轨迹
+
+打开多份日志后，可集中查看同一个请求在不同文件中的记录。JSON 日志默认从 `request_id` 和 `trace_id` 字段提取编号。工作台侧栏的“请求轨迹”页支持输入编号；日志卡片中的这两个字段值也可直接点击打开对应轨迹。轨迹保留来源文件、原始行号、级别和原始内容。点击事件可返回日志分析视图并定位原行、展开已有上下文。
+
+可识别时间的事件按时间排列，并显示与上一条可识别时间事件的间隔。没有可识别时间的记录单独列出并标记“时间不可识别”，不会据此推断事件先后或服务调用关系。
+
+下面的三个文件示例包含交错的不同请求。保存后，启动工作台并在“请求轨迹”页输入 `req-42`，或在命令行查询同一编号：
+
+`api.jsonl`：
+
+```jsonl
+{"timestamp":"2026-12-10T09:00:00Z","level":"info","request_id":"req-42","msg":"收到请求"}
+{"timestamp":"2026-12-10T09:00:00.300Z","level":"info","request_id":"req-99","msg":"收到另一请求"}
+```
+
+`worker.jsonl`：
+
+```jsonl
+{"timestamp":"2026-12-10T09:00:01Z","level":"info","trace_id":"req-42","msg":"开始处理任务"}
+```
+
+`database.jsonl`：
+
+```jsonl
+{"timestamp":"2026-12-10T09:00:02Z","level":"info","request_id":"req-42","msg":"查询完成"}
+```
+
+```sh
+logloom ./api.jsonl ./worker.jsonl ./database.jsonl
+logloom request-trail req-42 ./api.jsonl ./worker.jsonl ./database.jsonl
+```
+
+CLI 也接受 `trail` 和 `请求轨迹` 命令名，并可用 `--json` 输出结构化事件和行号：
+
+```sh
+logloom trail req-42 ./api.jsonl ./worker.jsonl ./database.jsonl --json
+```
+
+对于没有 JSON 编号字段的文本日志，可用 `--pattern` 指定提取编号的正则表达式。第一个捕获组作为编号；正则没有捕获组时，使用整个匹配结果。帮助中可查看完整参数说明：
+
+```sh
+logloom request-trail --help
+logloom request-trail trace-17 ./api.log ./worker.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'
+```
+
+例如，文本行 `2026-12-10T09:00:03Z INFO trace=trace-17 任务完成` 会按上述规则提取 `trace-17`。
+
 ### 查看指定日志行的前后上下文
 
 命令行可按日志文件和行号直接查看一条记录前后的原始日志。`--before` 和 `--after` 分别指定目标行之前和之后要显示的行数，行号使用文件中的原始行号；输出包含文件名、行号和原文，并用 `>` 标记目标行：

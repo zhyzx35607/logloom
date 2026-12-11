@@ -131,6 +131,17 @@
               <div class="result-count"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>
               <div class="result-meta"><span id="result-range">正在建立索引</span><span id="tail-new-count" class="tail-new-count" aria-live="polite" hidden>新增 <strong>0</strong> 行</span><label class="follow-latest"><input id="follow-latest" type="checkbox" checked /><span>跟随最新</span></label><span class="meta-divider"></span><span class="keyboard-hint"><kbd>/</kbd> 聚焦搜索</span></div>
             </div>
+            <details id="request-trail-tools" class="request-trail-tools">
+              <summary>按请求编号查看跨文件轨迹</summary>
+              <form id="request-trail-form" class="request-trail-form">
+                <label><span>请求编号</span><input id="request-trail-id" type="text" placeholder="输入 request_id 或 trace_id" required /></label>
+                <label class="request-trail-pattern"><span>文本提取正则（可选）</span><input id="request-trail-pattern" type="text" placeholder="如 request=([A-Za-z0-9-]+)" /></label>
+                <button class="button button-secondary" type="submit">查询轨迹</button>
+                <small>正则有捕获组时使用第一个捕获组提取编号。</small>
+              </form>
+              <p id="request-trail-status" class="request-trail-status" role="status" aria-live="polite"></p>
+              <div id="request-trail-events" class="request-trail-events" aria-live="polite"></div>
+            </details>
             <div id="error-banner" class="error-banner" role="alert" hidden></div>
             <div id="results-list" class="results-list" aria-live="polite" aria-busy="true">
               <div class="loading-state"><span class="spinner"></span><span>正在载入日志索引…</span></div>
