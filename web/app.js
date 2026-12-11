@@ -310,7 +310,7 @@
       const errorHeight = count ? errors / count * 100 : 0;
       const selected = state.timelineSelection?.index === bucket.index;
       const label = `${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)}：${formatCount(count)} 条日志，异常 ${formatCount(errors)} 条`;
-      return `<button class="timeline-bucket${selected ? ' selected' : ''}" type="button" data-index="${number(bucket.index)}" aria-pressed="${selected}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${count ? '' : ' disabled'}>
+      return `<button class="timeline-bucket${selected ? ' selected' : ''}${errors ? ' has-errors' : ''}" type="button" data-index="${number(bucket.index)}" aria-pressed="${selected}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${count ? '' : ' disabled'}>
         <span class="timeline-bar-track"><span class="timeline-bar" style="height:${height}%"><span class="timeline-errors" style="height:${errorHeight}%"></span></span></span>
         <span class="timeline-bucket-label">${number(bucket.index) + 1}</span>
       </button>`;
