@@ -237,7 +237,7 @@ fn next_option_value(args: &[String], index: &mut usize, option: &str) -> Result
 
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request-trail <编号> <日志文件...> [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
 }
 
@@ -533,7 +533,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let buckets = timeline_buckets(&state.store.entries, 24);
             respond(request, json_response(&json!({"buckets": buckets})));
         }
-        (Method::Get, "/api/request-trail") => {
+        (Method::Get, "/api/request-trail" | "/api/request-timeline") => {
             let Some(request_id) = query.get("id").filter(|value| !value.trim().is_empty()) else {
                 respond(
                     request,
@@ -543,17 +543,41 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 return;
             };
             let pattern = query.get("pattern").filter(|value| !value.is_empty());
+            let kind = query.get("kind").filter(|value| !value.is_empty());
+            if pattern.is_some() && kind.is_some() {
+                respond(
+                    request,
+                    Response::from_string("参数 pattern 与 kind 不能同时使用")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
             let state = state.read().unwrap();
-            match logloom::request_trail::build_request_trail(
-                &state.store,
-                request_id,
-                pattern.map(String::as_str),
-            ) {
-                Ok(trail) => respond(request, json_response(&trail)),
+            let timeline = if let Some(pattern) = pattern {
+                logloom::request_trail::build_request_trail(&state.store, request_id, Some(pattern))
+                    .map_err(|error| format!("请求编号提取正则无效：{error}"))
+            } else if let Some(kind) = kind {
+                match kind.parse::<logloom::request_timeline::RequestIdentifierKind>() {
+                    Ok(kind) => Ok(logloom::request_timeline::build_request_timeline_for(
+                        &state.store,
+                        &logloom::request_timeline::RequestIdentifier {
+                            kind,
+                            value: request_id.clone(),
+                        },
+                    )),
+                    Err(_) => Err("参数 kind 必须是 request_id 或 trace_id".to_string()),
+                }
+            } else {
+                Ok(logloom::request_timeline::build_request_timeline(
+                    &state.store,
+                    request_id,
+                ))
+            };
+            match timeline {
+                Ok(timeline) => respond(request, json_response(&timeline)),
                 Err(error) => respond(
                     request,
-                    Response::from_string(format!("请求编号提取正则无效：{error}"))
-                        .with_status_code(StatusCode(400)),
+                    Response::from_string(error).with_status_code(StatusCode(400)),
                 ),
             }
         }

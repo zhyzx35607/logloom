@@ -1,0 +1,308 @@
+//! 按请求标识汇总多个日志来源中的事件。
+
+use crate::{time_navigation::parse_timestamp, LogEntry, LogStore};
+use regex::Regex;
+use serde::Serialize;
+use std::str::FromStr;
+use std::sync::OnceLock;
+
+pub use crate::request_trail::{RequestEvent, RequestTrail as RequestTimeline};
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestIdentifierKind {
+    RequestId,
+    TraceId,
+}
+
+impl FromStr for RequestIdentifierKind {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "request_id" | "request-id" | "requestid" | "req_id" | "req-id" | "reqid" => {
+                Ok(Self::RequestId)
+            }
+            "trace_id" | "trace-id" | "traceid" => Ok(Self::TraceId),
+            _ => Err(format!("不支持的请求标识类型：{value}")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RequestIdentifier {
+    pub kind: RequestIdentifierKind,
+    pub value: String,
+}
+
+/// 从一条日志记录中提取 JSON 字段或常见键值文本中的请求标识。
+///
+/// 文本格式支持 `request_id=value`、`request=value`、`req_id: value`、`trace=value`、`traceId=value` 等
+/// 常见写法。只提取明确标注的标识，不对任意文本猜测请求编号。
+pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
+    let mut identifiers = Vec::new();
+
+    for (key, value) in &entry.fields {
+        let field_name = key.rsplit('.').next().unwrap_or(key);
+        if let Some(kind) = identifier_kind(field_name) {
+            push_identifier(&mut identifiers, kind, value);
+        }
+    }
+
+    // JSON 字段已从 fields 提取；扫描原始内容仅用于非 JSON 键值日志，
+    // 避免把 JSON message 字符串中偶然出现的示例文本当成真实标识。
+    if serde_json::from_str::<serde_json::Value>(&entry.raw).is_err() {
+        for captures in text_identifier_regex().captures_iter(&entry.raw) {
+            let Some(kind) = captures
+                .name("key")
+                .and_then(|value| identifier_kind(value.as_str()))
+            else {
+                continue;
+            };
+            let value = captures
+                .name("double")
+                .or_else(|| captures.name("single"))
+                .or_else(|| captures.name("bare"))
+                .map(|value| value.as_str())
+                .unwrap_or_default();
+            push_identifier(&mut identifiers, kind, value);
+        }
+    }
+
+    identifiers
+}
+
+/// 从所有已加载日志中汇总具有相同标识值的记录。
+///
+/// 如果 request_id 与 trace_id 使用同一个值，两类记录都会纳入时间线。
+pub fn build_request_timeline(store: &LogStore, request_id: &str) -> RequestTimeline {
+    build_timeline(store, request_id, None)
+}
+
+/// 按标识类型和值精确汇总记录，适用于界面已知用户点击的是哪类标识的场景。
+pub fn build_request_timeline_for(
+    store: &LogStore,
+    identifier: &RequestIdentifier,
+) -> RequestTimeline {
+    build_timeline(store, &identifier.value, Some(&identifier.kind))
+}
+
+fn build_timeline(
+    store: &LogStore,
+    request_id: &str,
+    kind: Option<&RequestIdentifierKind>,
+) -> RequestTimeline {
+    let mut dated_events = Vec::new();
+    let mut undated_events = Vec::new();
+
+    for entry in &store.entries {
+        let identifiers = extract_request_identifiers(entry);
+        let matches = identifiers.iter().any(|identifier| {
+            identifier.value == request_id && kind.is_none_or(|kind| &identifier.kind == kind)
+        });
+        if !matches {
+            continue;
+        }
+
+        if let Some(timestamp) = entry.timestamp.as_deref().and_then(parse_timestamp) {
+            dated_events.push((timestamp, entry));
+        } else {
+            undated_events.push(entry);
+        }
+    }
+
+    dated_events.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let mut previous_time = None;
+    let events = dated_events
+        .into_iter()
+        .map(|(timestamp, entry)| {
+            let mut event = RequestEvent {
+                id: entry.id,
+                source: entry.source.clone(),
+                line_number: entry.line_number,
+                timestamp: entry.timestamp.clone(),
+                level: entry.level.clone(),
+                message: entry.message.clone(),
+                raw: entry.raw.clone(),
+                fields: entry.fields.clone(),
+                interval_seconds: None,
+            };
+            event.interval_seconds = previous_time.map(|previous| timestamp - previous);
+            previous_time = Some(timestamp);
+            event
+        })
+        .collect();
+    let undated_events = undated_events
+        .into_iter()
+        .map(|entry| RequestEvent {
+            id: entry.id,
+            source: entry.source.clone(),
+            line_number: entry.line_number,
+            timestamp: entry.timestamp.clone(),
+            level: entry.level.clone(),
+            message: entry.message.clone(),
+            raw: entry.raw.clone(),
+            fields: entry.fields.clone(),
+            interval_seconds: None,
+        })
+        .collect();
+
+    RequestTimeline {
+        request_id: request_id.to_string(),
+        events,
+        undated_events,
+    }
+}
+
+fn identifier_kind(name: &str) -> Option<RequestIdentifierKind> {
+    let normalized = name
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
+    match normalized.as_str() {
+        "requestid" | "request" | "reqid" => Some(RequestIdentifierKind::RequestId),
+        "traceid" | "trace" => Some(RequestIdentifierKind::TraceId),
+        _ => None,
+    }
+}
+
+fn push_identifier(
+    identifiers: &mut Vec<RequestIdentifier>,
+    kind: RequestIdentifierKind,
+    value: &str,
+) {
+    if value.is_empty() {
+        return;
+    }
+    let identifier = RequestIdentifier {
+        kind,
+        value: value.to_string(),
+    };
+    if !identifiers.contains(&identifier) {
+        identifiers.push(identifier);
+    }
+}
+
+fn text_identifier_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?i)(?:^|[\s,;\[\{])(?P<key>request[_-]?id|requestid|request|req[_-]?id|reqid|trace[_-]?id|traceid|trace)\s*[:=]\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s,;\}\]]+))"#,
+        )
+        .expect("请求标识匹配规则是固定有效的正则表达式")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_request_timeline, build_request_timeline_for, extract_request_identifiers,
+        RequestIdentifier, RequestIdentifierKind,
+    };
+    use crate::LogStore;
+
+    #[test]
+    fn extracts_nested_json_aliases_and_common_text_key_values() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.jsonl",
+            1,
+            r#"{"context":{"requestId":"r-7"},"trace_id":"t-2"}"#,
+        );
+        store.append_line(
+            "worker.log",
+            1,
+            "INFO request-id='r-7' traceId=t-2 accepted",
+        );
+        store.append_line("gateway.log", 1, "INFO request=r-7 trace=t-2 accepted");
+        store.append_line(
+            "legacy.log",
+            1,
+            "INFO request=legacy-req trace=legacy-trace accepted",
+        );
+
+        let identifiers = store
+            .entries
+            .iter()
+            .flat_map(extract_request_identifiers)
+            .collect::<Vec<_>>();
+
+        assert!(identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::RequestId,
+            value: "r-7".to_string(),
+        }));
+        assert!(identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::TraceId,
+            value: "t-2".to_string(),
+        }));
+        assert!(identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::RequestId,
+            value: "legacy-req".to_string(),
+        }));
+        assert!(identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::TraceId,
+            value: "legacy-trace".to_string(),
+        }));
+    }
+
+    #[test]
+    fn sorts_events_calculates_known_intervals_and_separates_undated_records() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"timestamp":"2026-12-10T10:00:05Z","request_id":"r-7","message":"done"}"#,
+        );
+        store.append_line(
+            "worker.log",
+            4,
+            "2026-12-10T10:00:01Z INFO request_id=r-7 started",
+        );
+        store.append_line("queue.log", 8, "request_id=r-7 queued");
+        store.append_line("other.log", 1, "2026-12-10T10:00:02Z INFO request_id=x");
+        store.append_line(
+            "db.log",
+            11,
+            r#"{"timestamp":"2026-12-10T10:00:03Z","request_id":"r-7","message":"stored"}"#,
+        );
+
+        let timeline = build_request_timeline(&store, "r-7");
+
+        assert_eq!(
+            timeline
+                .events
+                .iter()
+                .map(|event| (event.source.as_str(), event.line_number))
+                .collect::<Vec<_>>(),
+            vec![("worker.log", 4), ("db.log", 11), ("api.log", 3)]
+        );
+        assert_eq!(timeline.events[0].interval_seconds, None);
+        assert_eq!(timeline.events[1].interval_seconds, Some(2.0));
+        assert_eq!(timeline.events[2].interval_seconds, Some(2.0));
+        assert_eq!(timeline.undated_events.len(), 1);
+        assert_eq!(timeline.undated_events[0].source, "queue.log");
+        assert_eq!(timeline.undated_events[0].interval_seconds, None);
+    }
+
+    #[test]
+    fn explicit_identifier_kind_avoids_cross_kind_value_collisions() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 1, "request_id=same");
+        store.append_line("worker.log", 1, "trace_id=same");
+        store.append_line("jobs.log", 2, "INFO trace_id=same processed");
+
+        let timeline = build_request_timeline_for(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::TraceId,
+                value: "same".to_string(),
+            },
+        );
+
+        assert_eq!(timeline.events.len(), 0);
+        assert_eq!(timeline.undated_events.len(), 2);
+        assert_eq!(timeline.undated_events[0].source, "worker.log");
+        assert_eq!(timeline.undated_events[1].source, "jobs.log");
+    }
+}

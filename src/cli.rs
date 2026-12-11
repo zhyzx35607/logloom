@@ -7,6 +7,10 @@ use logloom::{
     context_window::context_for_line,
     log_comparison::{compare_files, ComparisonKind, ComparisonResult, ComparisonRow},
     multiline_events::{detect_numbered_events, MultilineEvent},
+    request_timeline::{
+        build_request_timeline, build_request_timeline_for, RequestIdentifier,
+        RequestIdentifierKind,
+    },
     request_trail::build_request_trail,
     Bookmark, BookmarkFilter, BookmarkStore, LogStore, SavedSearch, SavedSearchStore,
 };
@@ -317,6 +321,7 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
     let mut request_id = None;
     let mut files = Vec::new();
     let mut text_pattern = None;
+    let mut identifier_kind = None;
     let mut json = false;
     let mut help = false;
     let mut index = 0;
@@ -330,6 +335,15 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
                     args.get(index)
                         .ok_or_else(|| "选项 --pattern 需要一个正则表达式".to_string())?
                         .clone(),
+                );
+            }
+            "--kind" | "--标识类型" => {
+                index += 1;
+                identifier_kind = Some(
+                    args.get(index)
+                        .ok_or_else(|| "选项 --kind 需要 request_id 或 trace_id".to_string())?
+                        .parse::<RequestIdentifierKind>()
+                        .map_err(|_| "标识类型必须是 request_id 或 trace_id".to_string())?,
                 );
             }
             value if value.starts_with('-') => {
@@ -353,6 +367,9 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
     if files.is_empty() {
         return Err("请求轨迹命令至少需要一个日志文件".to_string());
     }
+    if text_pattern.is_some() && identifier_kind.is_some() {
+        return Err("--pattern 与 --kind 不能同时使用".to_string());
+    }
 
     let mut store = LogStore::new();
     for path in files {
@@ -360,8 +377,20 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
             .load_path(std::path::Path::new(&path))
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
-    let trail = build_request_trail(&store, &request_id, text_pattern.as_deref())
-        .map_err(|error| format!("解析文本编号规则失败：{error}"))?;
+    let trail = if let Some(pattern) = text_pattern.as_deref() {
+        build_request_trail(&store, &request_id, Some(pattern))
+            .map_err(|error| format!("解析文本编号规则失败：{error}"))?
+    } else if let Some(kind) = identifier_kind {
+        build_request_timeline_for(
+            &store,
+            &RequestIdentifier {
+                kind,
+                value: request_id.clone(),
+            },
+        )
+    } else {
+        build_request_timeline(&store, &request_id)
+    };
     if json {
         println!(
             "{}",
@@ -420,7 +449,7 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
 
 fn print_request_trail_help() {
     println!(
-        "logloom request-trail — 查看一次请求散落在多个日志文件中的完整经过\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n\n选项：\n  --pattern <正则>    从文本日志中提取编号，优先使用第一个捕获组\n  --json              以 JSON 输出事件及来源行号\n  -h, --help          显示此帮助\n\nJSON 日志默认识别 request_id 和 trace_id 字段。可识别时间的事件按时间排列并显示相邻间隔，无时间记录会单独列出。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求轨迹 req-42 ./app.jsonl ./worker.jsonl --json"
+        "logloom request-trail — 汇总一次请求散落在多个日志文件中的完整经过\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-trail trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求轨迹 req-42 ./app.jsonl ./worker.jsonl --json"
     );
 }
 

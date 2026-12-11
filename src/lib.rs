@@ -11,6 +11,7 @@ pub mod log_comparison;
 pub mod log_diff;
 pub mod log_level_insights;
 pub mod multiline_events;
+pub mod request_timeline;
 pub mod request_trail;
 pub mod saved_searches;
 pub mod time_navigation;
