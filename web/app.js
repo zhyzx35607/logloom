@@ -10,7 +10,11 @@
     results: [],
     total: 0,
     offset: 0,
+    exceptionSummaries: [],
+    exceptionSummary: initialParams.get('summary') || '',
+    exceptionSummaryVersion: 0,
     expanded: new Set(),
+    eventContextVersions: new Map(),
     contextRanges: new Map(),
     contextVersions: new Map(),
     tailing: false,
@@ -39,6 +43,7 @@
     levelInsights: null,
     insightsVersion: 0,
     requestTrailVersion: 0,
+    requestTrail: null,
   };
 
   const elements = {
@@ -69,6 +74,8 @@
     count: document.querySelector('#result-count'),
     resultCaption: document.querySelector('#result-caption'),
     range: document.querySelector('#result-range'),
+    exceptionSummaryList: document.querySelector('#exception-summary-list'),
+    clearExceptionFilter: document.querySelector('#clear-exception-filter'),
     list: document.querySelector('#results-list'),
     more: document.querySelector('#load-more'),
     error: document.querySelector('#error-banner'),
@@ -116,6 +123,7 @@
     requestTrailPattern: document.querySelector('#request-trail-pattern'),
     requestTrailStatus: document.querySelector('#request-trail-status'),
     requestTrailEvents: document.querySelector('#request-trail-events'),
+    requestTrailExport: document.querySelector('#request-trail-export'),
   };
 
   function escapeHtml(value) {
@@ -417,9 +425,11 @@
     for (const [key, value] of Object.entries(values)) {
       if (value) params.set(key, value);
     }
+    if (state.exceptionSummary) params.set('summary', state.exceptionSummary);
     return params;
   }
 
+<<<<<<< HEAD
   function timelineParams() {
     const params = new URLSearchParams();
     const values = {
@@ -445,6 +455,73 @@
     elements.timelineUntimestamped.classList.toggle('active', state.untimestampedOnly);
     elements.from.disabled = state.untimestampedOnly;
     elements.to.disabled = state.untimestampedOnly;
+=======
+  function renderExceptionSummaries() {
+    const summaries = state.exceptionSummaries;
+    elements.clearExceptionFilter.hidden = !state.exceptionSummary;
+    elements.exceptionSummaryList.innerHTML = summaries.length
+      ? summaries.map((item) => {
+        const summary = String(item.summary || '未命名异常');
+        const errorType = String(item.error_type || '异常');
+        const active = summary === state.exceptionSummary;
+        return `<button class="exception-summary-chip${active ? ' selected' : ''}" type="button" data-exception-summary="${escapeHtml(summary)}" aria-pressed="${active}" title="筛选 ${escapeHtml(summary)}">
+          <span class="exception-summary-type">${escapeHtml(errorType)}</span><span class="exception-summary-text">${escapeHtml(summary)}</span><span class="exception-summary-count">${formatCount(item.count)} 次</span>
+        </button>`;
+      }).join('')
+      : '<span class="exception-summary-empty">当前日志中没有识别到 Python 或 Java 异常堆栈</span>';
+  }
+
+  async function loadExceptionSummaries() {
+    const version = ++state.exceptionSummaryVersion;
+    const params = new URLSearchParams();
+    if (elements.source.value) params.set('source', elements.source.value);
+    try {
+      const response = await api(`/api/events?${params}`);
+      if (version !== state.exceptionSummaryVersion) return;
+      state.exceptionSummaries = asArray(response.summaries);
+      renderExceptionSummaries();
+    } catch (error) {
+      if (version !== state.exceptionSummaryVersion) return;
+      state.exceptionSummaries = [];
+      elements.clearExceptionFilter.hidden = !state.exceptionSummary;
+      elements.exceptionSummaryList.innerHTML = `<span class="exception-summary-empty">异常摘要暂不可用：${escapeHtml(error.message)}</span>`;
+    }
+  }
+
+  function setExceptionSummary(summary, { runSearch = true } = {}) {
+    state.exceptionSummary = summary;
+    renderExceptionSummaries();
+    const params = new URLSearchParams(window.location.search);
+    if (summary) params.set('summary', summary);
+    else params.delete('summary');
+    const query = params.toString();
+    window.history.replaceState(null, '', `/${query ? `?${query}` : ''}`);
+    if (runSearch) search();
+  }
+
+  function eventLines(event) {
+    const lines = asArray(event.lines);
+    if (lines.length) return lines;
+    return String(event.raw || '').split(/\r?\n/).map((raw, index) => ({
+      line_number: number(event.start_line) + index,
+      raw,
+    }));
+  }
+
+  function renderEventStack(event) {
+    return eventLines(event).map((line, index) => {
+      const lineNumber = line.line_number ?? (number(event.start_line) + index);
+      const raw = line.raw ?? line.text ?? '';
+      return `<div class="event-stack-line"><span class="context-number">${escapeHtml(lineNumber)}</span><code class="event-stack-raw">${escapeHtml(raw) || '&#8203;'}</code></div>`;
+    }).join('');
+  }
+
+  function renderEventNeighbors(event) {
+    return `<div class="event-neighbors">
+      <section class="event-neighbor"><strong>事件之前的原始日志</strong><div class="event-context-before"><div class="loading-state"><span class="spinner"></span><span>正在载入…</span></div></div></section>
+      <section class="event-neighbor"><strong>事件之后的原始日志</strong><div class="event-context-after"><div class="loading-state"><span class="spinner"></span><span>正在载入…</span></div></div></section>
+    </div>`;
+>>>>>>> origin/main
   }
 
   function clearTimelineSelection({ clearRange = false } = {}) {
@@ -724,16 +801,54 @@
     return `<div class="field-list">${entries.map(([key, value]) => `<span class="field-pill"><b>${escapeHtml(key)}</b> ${escapeHtml(typeof value === 'object' ? JSON.stringify(value) : value)}</span>`).join('')}</div>`;
   }
 
-  function requestIdentifiers(fields) {
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return [];
-    return Object.entries(fields).filter(([key, value]) => {
-      const name = key.rsplit ? key.rsplit('.').pop() : key.split('.').pop();
-      return ['request_id', 'trace_id'].includes(name.toLowerCase()) && value !== '' && value !== null && value !== undefined;
-    }).map(([key, value]) => ({ key, value: String(value) }));
+  function requestIdentifierKind(key) {
+    const name = String(key).split('.').pop().replace(/[^a-z0-9]/gi, '').toLowerCase();
+    if (['requestid', 'request', 'reqid'].includes(name)) return 'request_id';
+    if (['traceid', 'trace'].includes(name)) return 'trace_id';
+    return '';
   }
 
-  function renderRequestIdentifierLinks(fields) {
-    return requestIdentifiers(fields).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
+  function isJsonRecord(raw) {
+    if (!raw) return false;
+    try {
+      JSON.parse(raw);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function requestIdentifiers(fields, rawText) {
+    const identifiers = [];
+    const seen = new Set();
+    const add = (key, value) => {
+      const name = requestIdentifierKind(key);
+      if (!name || value === null || value === undefined) return;
+      if (!['string', 'number'].includes(typeof value)) return;
+      const normalized = String(value).trim();
+      if (!normalized) return;
+      const identity = `${name}\u0000${normalized}`;
+      if (seen.has(identity)) return;
+      seen.add(identity);
+      identifiers.push({ key: name, value: normalized });
+    };
+    if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+      for (const [key, value] of Object.entries(fields)) add(key, value);
+    }
+    if (rawText && !isJsonRecord(rawText)) {
+      const expression = /(?:^|[\s,;\[\{])(?<key>request[_-]?id|requestid|request|req[_-]?id|reqid|trace[_-]?id|traceid|trace)\s*[:=]\s*(?:"(?<double>[^"]*)"|'(?<single>[^']*)'|(?<bare>[^\s,;\}\]]+))/gi;
+      expression.lastIndex = 0;
+      let match;
+      while ((match = expression.exec(String(rawText))) !== null) {
+        const value = match.groups.double ?? match.groups.single ?? match.groups.bare;
+        add(match.groups.key, value);
+      }
+    }
+    return identifiers;
+  }
+
+  function renderRequestIdentifierLinks(fields, rawText) {
+    return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
   }
 
   function formatRequestInterval(value) {
@@ -765,6 +880,8 @@
   }
 
   function renderRequestTrail(trail) {
+    state.requestTrail = trail;
+    elements.requestTrailExport.hidden = false;
     const events = asArray(trail.events);
     const undated = asArray(trail.undated_events);
     const total = events.length + undated.length;
@@ -776,16 +893,18 @@
       : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号或文本提取正则</span></div>';
   }
 
-  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim()) {
+  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true } = {}) {
     const id = String(requestId || '').trim();
     if (!id) return;
     elements.requestTrailId.value = id;
     elements.requestTrailTools.open = true;
     elements.requestTrailStatus.textContent = '正在查询已载入日志…';
     elements.requestTrailEvents.innerHTML = '';
+    state.requestTrail = null;
+    elements.requestTrailExport.hidden = true;
     const version = ++state.requestTrailVersion;
     const params = new URLSearchParams({ id });
-    if (elements.requestTrailPattern.value.trim()) params.set('pattern', elements.requestTrailPattern.value.trim());
+    if (usePattern && elements.requestTrailPattern.value.trim()) params.set('pattern', elements.requestTrailPattern.value.trim());
     try {
       const trail = await api(`/api/request-trail?${params}`);
       if (version !== state.requestTrailVersion) return;
@@ -794,6 +913,37 @@
       if (version !== state.requestTrailVersion) return;
       elements.requestTrailStatus.textContent = `请求轨迹查询失败：${error.message}`;
     }
+  }
+
+  function exportRequestTrail() {
+    const trail = state.requestTrail;
+    if (!trail) return;
+    const lines = [`请求编号：${trail.request_id}`, '', '按可识别时间排列：'];
+    const events = asArray(trail.events);
+    if (!events.length) lines.push('（没有可识别时间的事件）');
+    for (const event of events) {
+      const interval = event.interval_seconds === null || event.interval_seconds === undefined
+        ? '首条可识别时间'
+        : `距上一事件 ${formatRequestInterval(event.interval_seconds)}`;
+      lines.push(`[${formatTimestamp(event.timestamp)}] ${interval} · ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'}`);
+      lines.push(`  ${event.raw || event.message || ''}`);
+    }
+    lines.push('', '缺少可识别时间的事件（未参与排序）：');
+    const undated = asArray(trail.undated_events);
+    if (!undated.length) lines.push('（无）');
+    for (const event of undated) {
+      lines.push(`[无时间] ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'}`);
+      lines.push(`  ${event.raw || event.message || ''}`);
+    }
+    const filenameId = String(trail.request_id || '请求').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 80);
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `请求轨迹-${filenameId || '请求'}.txt`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function jumpToRequestTrailEvent(button) {
@@ -918,6 +1068,7 @@
   }
 
   function card(entry) {
+    if (entry.event) return eventCard(entry);
     const expanded = state.expanded.has(number(entry.id));
     const level = entry.level || 'LOG';
     const rawMessage = entry.message || entry.raw || '';
@@ -926,11 +1077,33 @@
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="展开 ${escapeHtml(level)} 日志上下文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
         <div class="log-content"><div class="log-message">${highlight(rawMessage, elements.query.value.trim())}</div>
-          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields)}</div>
+          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields, entry.raw)}</div>
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button></div>
       </div>
       ${expanded ? `<div class="log-details">${renderContextControls(range, 'expand-context', `data-id="${number(entry.id)}"`)}<div class="context-content"><div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div></div>${renderBookmarkNote(bookmarkFor(entry))}${renderFields(entry.fields)}</div>` : ''}
+    </article>`;
+  }
+
+  function eventCard(entry) {
+    const event = entry.event;
+    const id = number(entry.id);
+    const expanded = state.expanded.has(id);
+    const startLine = number(event.start_line ?? entry.line_number);
+    const endLine = number(event.end_line ?? startLine);
+    const count = number(event.occurrence_count ?? entry.occurrence_count) || 1;
+    const lineCount = eventLines(event).length;
+    const source = event.source || entry.source || '日志';
+    const summary = event.summary || '未命名异常';
+    return `<article class="log-card event-card${expanded ? ' expanded' : ''}" data-id="${id}">
+      <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '展开'} ${escapeHtml(event.error_type || '异常堆栈')}，${escapeHtml(summary)}">
+        <span class="level-badge exception">堆栈</span>
+        <div class="log-content"><div class="event-summary"><span class="event-type">${escapeHtml(event.error_type || '异常')}</span><span>${highlight(summary, elements.query.value.trim())}</span></div>
+          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(source)}">${escapeHtml(source)}</span><span class="log-line">#${escapeHtml(startLine)}–#${escapeHtml(endLine)}</span><span class="event-line-count">${formatCount(lineCount)} 行</span><span class="event-occurrence-count">${formatCount(count)} 次出现</span></div>
+        </div>
+        <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}堆栈"><span>${expanded ? '收起堆栈' : '展开堆栈'}</span><span class="chevron">⌄</span></button></div>
+      </div>
+      ${expanded ? `<div class="log-details event-details"><div class="context-label">完整异常堆栈 · 原始行号 ${escapeHtml(startLine)}–${escapeHtml(endLine)}</div><div class="event-stack">${renderEventStack(event)}</div>${renderEventNeighbors(event)}${renderBookmarkNote(bookmarkFor(entry))}</div>` : ''}
     </article>`;
   }
 
@@ -953,7 +1126,9 @@
     for (const entry of results) {
       if (!state.expanded.has(number(entry.id))) continue;
       const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
-      if (cardElement) loadContext(entry, cardElement);
+      if (!cardElement) continue;
+      if (entry.event) loadEventNeighbors(entry, cardElement);
+      else loadContext(entry, cardElement);
     }
   }
 
@@ -1338,6 +1513,56 @@
     }
   }
 
+  function renderEventNeighborLines(lines, event, before) {
+    const boundary = before ? number(event.start_line) : number(event.end_line);
+    const neighbors = asArray(lines).filter((line) => before
+      ? number(line.line_number) < boundary
+      : number(line.line_number) > boundary);
+    if (!neighbors.length) {
+      return `<div class="event-neighbor-empty">${before ? '没有更早的原始日志' : '没有更晚的原始日志'}</div>`;
+    }
+    return neighbors.map((line) => {
+      const raw = line.raw ?? line.message ?? '';
+      return `<div class="event-context-line"><span class="context-number">${escapeHtml(line.line_number ?? '')}</span><code>${escapeHtml(raw) || '&#8203;'}</code></div>`;
+    }).join('');
+  }
+
+  async function loadEventNeighbors(entry, cardElement) {
+    const id = number(entry.id);
+    const version = (state.eventContextVersions.get(id) || 0) + 1;
+    state.eventContextVersions.set(id, version);
+    const event = entry.event;
+    const source = event.source || entry.source || '';
+    const requestNeighbors = async (lineNumber, before, after) => {
+      const params = new URLSearchParams({
+        source,
+        line_number: String(lineNumber),
+        before: String(before),
+        after: String(after),
+      });
+      const response = await api(`/api/context?${params}`);
+      return asArray(response.results);
+    };
+    const beforeTarget = cardElement.querySelector('.event-context-before');
+    const afterTarget = cardElement.querySelector('.event-context-after');
+    const [beforeResult, afterResult] = await Promise.allSettled([
+      requestNeighbors(number(event.start_line), 5, 0),
+      requestNeighbors(number(event.end_line), 0, 5),
+    ]);
+    if (!state.expanded.has(id) || state.eventContextVersions.get(id) !== version
+      || !elements.list.contains(cardElement)) return;
+    if (beforeTarget && beforeResult.status === 'fulfilled') {
+      beforeTarget.innerHTML = renderEventNeighborLines(beforeResult.value, event, true);
+    } else if (beforeTarget) {
+      beforeTarget.innerHTML = `<div class="event-neighbor-error">载入失败：${escapeHtml(beforeResult.reason?.message || '请求异常')}</div>`;
+    }
+    if (afterTarget && afterResult.status === 'fulfilled') {
+      afterTarget.innerHTML = renderEventNeighborLines(afterResult.value, event, false);
+    } else if (afterTarget) {
+      afterTarget.innerHTML = `<div class="event-neighbor-error">载入失败：${escapeHtml(afterResult.reason?.message || '请求异常')}</div>`;
+    }
+  }
+
   function expandContext(entry, cardElement) {
     const id = number(entry.id);
     state.contextRanges.set(id, widerContext(contextRange(state.contextRanges, id)));
@@ -1367,6 +1592,27 @@
     const updatedCard = elements.list.querySelector(`.log-card[data-id="${id}"]`);
     updatedCard.querySelector('.log-row').setAttribute('aria-expanded', 'true');
     loadContext(entry, updatedCard);
+  }
+
+  function toggleEvent(entry, cardElement) {
+    const id = number(entry.id);
+    if (state.expanded.has(id)) {
+      state.expanded.delete(id);
+      state.eventContextVersions.set(id, (state.eventContextVersions.get(id) || 0) + 1);
+      cardElement.classList.remove('expanded');
+      cardElement.querySelector('.log-details')?.remove();
+      const row = cardElement.querySelector('.log-row');
+      row.setAttribute('aria-expanded', 'false');
+      row.setAttribute('aria-label', `展开 ${entry.event.error_type || '异常堆栈'}，${entry.event.summary || '未命名异常'}`);
+      const button = cardElement.querySelector('.expand-hint');
+      button.setAttribute('aria-label', '展开堆栈');
+      button.querySelector('span').textContent = '展开堆栈';
+      return;
+    }
+    state.expanded.add(id);
+    cardElement.outerHTML = eventCard(entry);
+    const updatedCard = elements.list.querySelector(`.log-card[data-id="${id}"]`);
+    loadEventNeighbors(entry, updatedCard);
   }
 
   function currentFiltersMatch(entry) {
@@ -1518,12 +1764,13 @@
     event.preventDefault();
     loadRequestTrail();
   });
+  elements.requestTrailExport.addEventListener('click', exportRequestTrail);
   document.addEventListener('click', (event) => {
     const link = event.target.closest('.request-trail-link');
     if (!link) return;
     event.preventDefault();
     event.stopPropagation();
-    loadRequestTrail(link.dataset.requestTrail);
+    loadRequestTrail(link.dataset.requestTrail, { usePattern: false });
   }, true);
   elements.requestTrailEvents.addEventListener('click', (event) => {
     const button = event.target.closest('.request-trail-jump');
@@ -1536,13 +1783,25 @@
     if (input === elements.field || input === elements.value) input.addEventListener('change', handleFilterChange);
   }
   elements.source.addEventListener('change', handleFilterChange);
+  elements.source.addEventListener('change', loadExceptionSummaries);
+  elements.exceptionSummaryList.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-exception-summary]');
+    if (!button) return;
+    const summary = button.dataset.exceptionSummary;
+    setExceptionSummary(summary === state.exceptionSummary ? '' : summary);
+  });
+  elements.clearExceptionFilter.addEventListener('click', () => setExceptionSummary(''));
   elements.followLatest.addEventListener('change', () => {
     if (elements.followLatest.checked && state.tailing && !state.tailPaused) scrollToLatest();
   });
   elements.reset.addEventListener('click', () => {
     elements.searchForm.reset();
+<<<<<<< HEAD
     state.untimestampedOnly = false;
     renderTimelineControls();
+=======
+    setExceptionSummary('', { runSearch: false });
+>>>>>>> origin/main
     clearTimelineSelection({ clearRange: true });
     elements.timelineStatus.textContent = '已清除时间范围。';
     search();
@@ -1623,7 +1882,7 @@
     const cardElement = event.target.closest('.log-card');
     if (!cardElement || !event.target.closest('.log-row')) return;
     const entry = state.results.find((item) => number(item.id) === number(cardElement.dataset.id));
-    if (entry) toggleContext(entry, cardElement);
+    if (entry) (entry.event ? toggleEvent : toggleContext)(entry, cardElement);
   });
   elements.bookmarksButton.addEventListener('click', () => setView('bookmarks'));
   elements.compareButton.addEventListener('click', () => setView('compare'));
@@ -1694,7 +1953,7 @@
     event.preventDefault();
     const cardElement = event.target.closest('.log-card');
     const entry = state.results.find((item) => number(item.id) === number(cardElement.dataset.id));
-    if (entry) toggleContext(entry, cardElement);
+    if (entry) (entry.event ? toggleEvent : toggleContext)(entry, cardElement);
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
@@ -1713,6 +1972,7 @@
     try {
       const meta = await api('/api/meta');
       renderMeta(meta);
+      loadExceptionSummaries();
       loadSavedSearches().catch((error) => {
         elements.savedSearchList.innerHTML = '<span class="saved-search-empty">暂时无法读取已保存的搜索</span>';
         setSavedSearchStatus(`读取失败：${error.message}`, true);

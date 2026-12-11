@@ -1,0 +1,21 @@
+2026-12-11T09:00:00Z INFO worker started
+Traceback (most recent call last):
+  File "/srv/app/jobs.py", line 41, in run_job
+    return process(payload)
+  File "/srv/app/tasks.py", line 18, in process
+    raise ValueError("bad payload")
+ValueError: bad payload
+2026-12-11T09:00:02Z INFO worker recovered
+2026-12-11T09:01:00Z ERROR request failed
+java.lang.IllegalStateException: cache unavailable
+	at com.example.Cache.get(Cache.java:42)
+	at com.example.Service.handle(Service.java:88)
+Caused by: java.net.SocketTimeoutException: timed out
+	at com.example.Client.fetch(Client.java:17)
+2026-12-11T09:01:03Z INFO request complete
+2026-12-11T09:02:00Z INFO retry started
+Traceback (most recent call last):
+  File "/srv/app/retry.py", line 9, in retry_job
+    return process(payload)
+ValueError: bad payload
+2026-12-11T09:02:01Z INFO retry aborted

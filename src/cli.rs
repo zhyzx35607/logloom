@@ -6,9 +6,16 @@
 use logloom::{
     context_window::context_for_line,
     log_comparison::{compare_files, ComparisonKind, ComparisonResult, ComparisonRow},
+    multiline_events::{detect_numbered_events, MultilineEvent},
+    request_timeline::{
+        build_request_timeline, build_request_timeline_for, RequestIdentifier,
+        RequestIdentifierKind,
+    },
     request_trail::build_request_trail,
     Bookmark, BookmarkFilter, BookmarkStore, LogStore, SavedSearch, SavedSearchStore,
 };
+use serde_json::json;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// 运行书签查看命令。
@@ -19,6 +26,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     let Some(command) = args.first().map(String::as_str) else {
         return Ok(false);
     };
+    if matches!(command, "stacktraces" | "堆栈") {
+        run_stacktraces(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "compare" | "diff" | "日志对比" | "比较") {
         run_compare(&args[1..])?;
         return Ok(true);
@@ -77,6 +88,135 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
 
     print_text(&bookmarks, path.as_path());
     Ok(true)
+}
+
+fn run_stacktraces(args: &[String]) -> Result<(), String> {
+    let mut files = Vec::new();
+    let mut summary_filter = None;
+    let mut json_output = false;
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => help = true,
+            "--json" => json_output = true,
+            "--summary" | "--摘要" => {
+                index += 1;
+                summary_filter = Some(
+                    args.get(index)
+                        .ok_or_else(|| "选项 --summary 需要一个异常摘要".to_string())?
+                        .clone(),
+                );
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知堆栈选项：{value}\n运行 `logloom stacktraces --help` 查看用法"
+                ));
+            }
+            value => files.push(value.to_string()),
+        }
+        index += 1;
+    }
+    if help {
+        print_stacktraces_help();
+        return Ok(());
+    }
+    if files.is_empty() {
+        return Err(
+            "堆栈命令至少需要一个日志文件；运行 `logloom stacktraces --help` 查看用法".to_string(),
+        );
+    }
+
+    let mut store = LogStore::new();
+    for path in files {
+        store
+            .load_path(std::path::Path::new(&path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+    let events = events_from_store(&store);
+    let filtered = events
+        .iter()
+        .filter(|event| {
+            summary_filter
+                .as_deref()
+                .is_none_or(|summary| event.summary == summary)
+        })
+        .collect::<Vec<_>>();
+    let mut counts = HashMap::<String, usize>::new();
+    for event in &filtered {
+        *counts.entry(event.summary.clone()).or_default() += 1;
+    }
+
+    if json_output {
+        let mut summaries = counts
+            .into_iter()
+            .map(|(summary, count)| {
+                let error_type = filtered
+                    .iter()
+                    .find(|event| event.summary == summary)
+                    .map(|event| event.error_type.as_str())
+                    .unwrap_or_default();
+                json!({"summary": summary, "error_type": error_type, "count": count})
+            })
+            .collect::<Vec<_>>();
+        summaries.sort_by(|left, right| {
+            right["count"]
+                .as_u64()
+                .cmp(&left["count"].as_u64())
+                .then_with(|| left["summary"].as_str().cmp(&right["summary"].as_str()))
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "total": filtered.len(),
+                "summaries": summaries,
+                "events": filtered,
+            }))
+            .map_err(|error| format!("序列化堆栈事件失败：{error}"))?
+        );
+    } else {
+        print_stacktraces(&filtered, &counts);
+    }
+    Ok(())
+}
+
+fn events_from_store(store: &LogStore) -> Vec<MultilineEvent> {
+    let mut sources = Vec::<(String, Vec<(usize, String)>)>::new();
+    let mut source_indexes = HashMap::<&str, usize>::new();
+    for entry in &store.entries {
+        let source_index = *source_indexes.entry(&entry.source).or_insert_with(|| {
+            sources.push((entry.source.clone(), Vec::new()));
+            sources.len() - 1
+        });
+        sources[source_index]
+            .1
+            .push((entry.line_number, entry.raw.clone()));
+    }
+    sources
+        .into_iter()
+        .flat_map(|(source, lines)| detect_numbered_events(source, &lines))
+        .collect()
+}
+
+fn print_stacktraces(events: &[&MultilineEvent], counts: &HashMap<String, usize>) {
+    println!("堆栈事件：{} 次，{} 种异常摘要", events.len(), counts.len());
+    for event in events {
+        println!(
+            "\n{}（{} 次） — {}:{}-{}",
+            event.summary,
+            counts.get(&event.summary).copied().unwrap_or(0),
+            event.source,
+            event.start_line,
+            event.end_line
+        );
+        println!("{}", event.raw);
+    }
+}
+
+fn print_stacktraces_help() {
+    println!(
+        "logloom stacktraces — 按异常摘要查看完整堆栈事件\n\n用法：\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom 堆栈 <日志文件...> [--摘要 <摘要>] [--json]\n\n识别 Python Traceback 与常见 Java 异常，保留原始行号和完整文本。结果按异常摘要统计次数，并列出每次发生的位置；--summary 可精确筛选摘要，--json 输出机器可读结果。\n\n示例：\n  logloom stacktraces ./app.log ./worker.log\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom stacktraces ./app.log --json"
+    );
 }
 
 fn run_compare(args: &[String]) -> Result<(), String> {
@@ -181,6 +321,7 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
     let mut request_id = None;
     let mut files = Vec::new();
     let mut text_pattern = None;
+    let mut identifier_kind = None;
     let mut json = false;
     let mut help = false;
     let mut index = 0;
@@ -194,6 +335,15 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
                     args.get(index)
                         .ok_or_else(|| "选项 --pattern 需要一个正则表达式".to_string())?
                         .clone(),
+                );
+            }
+            "--kind" | "--标识类型" => {
+                index += 1;
+                identifier_kind = Some(
+                    args.get(index)
+                        .ok_or_else(|| "选项 --kind 需要 request_id 或 trace_id".to_string())?
+                        .parse::<RequestIdentifierKind>()
+                        .map_err(|_| "标识类型必须是 request_id 或 trace_id".to_string())?,
                 );
             }
             value if value.starts_with('-') => {
@@ -217,6 +367,9 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
     if files.is_empty() {
         return Err("请求轨迹命令至少需要一个日志文件".to_string());
     }
+    if text_pattern.is_some() && identifier_kind.is_some() {
+        return Err("--pattern 与 --kind 不能同时使用".to_string());
+    }
 
     let mut store = LogStore::new();
     for path in files {
@@ -224,8 +377,20 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
             .load_path(std::path::Path::new(&path))
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
-    let trail = build_request_trail(&store, &request_id, text_pattern.as_deref())
-        .map_err(|error| format!("解析文本编号规则失败：{error}"))?;
+    let trail = if let Some(pattern) = text_pattern.as_deref() {
+        build_request_trail(&store, &request_id, Some(pattern))
+            .map_err(|error| format!("解析文本编号规则失败：{error}"))?
+    } else if let Some(kind) = identifier_kind {
+        build_request_timeline_for(
+            &store,
+            &RequestIdentifier {
+                kind,
+                value: request_id.clone(),
+            },
+        )
+    } else {
+        build_request_timeline(&store, &request_id)
+    };
     if json {
         println!(
             "{}",
@@ -284,7 +449,7 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
 
 fn print_request_trail_help() {
     println!(
-        "logloom request-trail — 查看一次请求散落在多个日志文件中的完整经过\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n\n选项：\n  --pattern <正则>    从文本日志中提取编号，优先使用第一个捕获组\n  --json              以 JSON 输出事件及来源行号\n  -h, --help          显示此帮助\n\nJSON 日志默认识别 request_id 和 trace_id 字段。可识别时间的事件按时间排列并显示相邻间隔，无时间记录会单独列出。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求轨迹 req-42 ./app.jsonl ./worker.jsonl --json"
+        "logloom request-trail — 汇总一次请求散落在多个日志文件中的完整经过\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-trail trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求轨迹 req-42 ./app.jsonl ./worker.jsonl --json"
     );
 }
 

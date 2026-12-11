@@ -1,7 +1,16 @@
 use logloom::{
+<<<<<<< HEAD
     compare_log_sources, context_window::context_for_line, log_level_insights::level_insights,
     recommended_granularity, time_navigation::parse_timestamp, Bookmark, BookmarkFilter,
     BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter, VolumeTimelineGranularity,
+=======
+    compare_log_sources,
+    context_window::context_for_line,
+    log_level_insights::level_insights,
+    multiline_events::{detect_numbered_events, MultilineEvent},
+    time_navigation::timeline_buckets,
+    Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter,
+>>>>>>> origin/main
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -234,7 +243,7 @@ fn next_option_value(args: &[String], index: &mut usize, option: &str) -> Result
 
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request-trail <编号> <日志文件...> [--pattern 正则] [--json]\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索和筛选后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
 }
 
@@ -340,9 +349,36 @@ fn check_store(store: &LogStore) -> Result<(), String> {
         }
     }
 
+    let events = events_from_store(store);
+    let raw_by_source_line = store
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                (entry.source.as_str(), entry.line_number),
+                entry.raw.as_str(),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    for event in &events {
+        let original = event
+            .lines
+            .iter()
+            .filter_map(|line| raw_by_source_line.get(&(event.source.as_str(), line.line_number)))
+            .copied()
+            .collect::<Vec<_>>();
+        if original.len() != event.lines.len() || original.join("\n") != event.raw {
+            return Err(format!(
+                "堆栈事件检查失败：{}:{}-{} 的原始日志行不完整",
+                event.source, event.start_line, event.end_line
+            ));
+        }
+    }
+
     println!(
-        "检查通过：读取 {} 条日志，索引、搜索与筛选正常。",
-        store.entries.len()
+        "检查通过：读取 {} 条日志，索引、搜索、筛选正常，识别 {} 段堆栈事件。",
+        store.entries.len(),
+        events.len()
     );
     if let Some(entry) = store
         .entries
@@ -522,7 +558,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let timeline = logloom::build_volume_timeline(entries.iter().copied(), granularity);
             respond(request, json_response(&timeline));
         }
-        (Method::Get, "/api/request-trail") => {
+        (Method::Get, "/api/request-trail" | "/api/request-timeline") => {
             let Some(request_id) = query.get("id").filter(|value| !value.trim().is_empty()) else {
                 respond(
                     request,
@@ -532,17 +568,41 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 return;
             };
             let pattern = query.get("pattern").filter(|value| !value.is_empty());
+            let kind = query.get("kind").filter(|value| !value.is_empty());
+            if pattern.is_some() && kind.is_some() {
+                respond(
+                    request,
+                    Response::from_string("参数 pattern 与 kind 不能同时使用")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
             let state = state.read().unwrap();
-            match logloom::request_trail::build_request_trail(
-                &state.store,
-                request_id,
-                pattern.map(String::as_str),
-            ) {
-                Ok(trail) => respond(request, json_response(&trail)),
+            let timeline = if let Some(pattern) = pattern {
+                logloom::request_trail::build_request_trail(&state.store, request_id, Some(pattern))
+                    .map_err(|error| format!("请求编号提取正则无效：{error}"))
+            } else if let Some(kind) = kind {
+                match kind.parse::<logloom::request_timeline::RequestIdentifierKind>() {
+                    Ok(kind) => Ok(logloom::request_timeline::build_request_timeline_for(
+                        &state.store,
+                        &logloom::request_timeline::RequestIdentifier {
+                            kind,
+                            value: request_id.clone(),
+                        },
+                    )),
+                    Err(_) => Err("参数 kind 必须是 request_id 或 trace_id".to_string()),
+                }
+            } else {
+                Ok(logloom::request_timeline::build_request_timeline(
+                    &state.store,
+                    request_id,
+                ))
+            };
+            match timeline {
+                Ok(timeline) => respond(request, json_response(&timeline)),
                 Err(error) => respond(
                     request,
-                    Response::from_string(format!("请求编号提取正则无效：{error}"))
-                        .with_status_code(StatusCode(400)),
+                    Response::from_string(error).with_status_code(StatusCode(400)),
                 ),
             }
         }
@@ -709,8 +769,15 @@ fn serve_request(mut request: Request, state: &SharedState) {
         }
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();
+<<<<<<< HEAD
             let ids = filtered_search_ids(&state.store, &query);
             let total = ids.len();
+=======
+            let filter = search_filter(&query);
+            let summary_filter = query.get("summary").filter(|value| !value.is_empty());
+            let (total, results) =
+                event_aware_search(&state.store, &filter, summary_filter.map(String::as_str));
+>>>>>>> origin/main
             let offset = query
                 .get("offset")
                 .and_then(|value| value.parse().ok())
@@ -720,15 +787,65 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(100)
                 .min(1000);
-            let results = ids
-                .iter()
+            let results = results
+                .into_iter()
                 .skip(offset)
                 .take(limit)
-                .filter_map(|id| state.store.entries.get(*id))
                 .collect::<Vec<_>>();
             respond(
                 request,
                 json_response(&json!({"total": total, "results": results})),
+            );
+        }
+        (Method::Get, "/api/events") => {
+            let state = state.read().unwrap();
+            let events = events_from_store(&state.store);
+            let source_filter = query.get("source").filter(|value| !value.is_empty());
+            let summary_filter = query.get("summary").filter(|value| !value.is_empty());
+            let source_events = events
+                .iter()
+                .filter(|event| source_filter.is_none_or(|source| event.source == *source))
+                .collect::<Vec<_>>();
+            let counts = event_summary_counts_refs(&source_events);
+            let mut summaries = counts
+                .iter()
+                .map(|(summary, count)| {
+                    let event = source_events
+                        .iter()
+                        .find(|event| event.summary == **summary)
+                        .expect("summary count is derived from these events");
+                    json!({
+                        "summary": summary,
+                        "error_type": event.error_type,
+                        "count": count,
+                    })
+                })
+                .collect::<Vec<_>>();
+            summaries.sort_by(|left, right| {
+                right["count"]
+                    .as_u64()
+                    .cmp(&left["count"].as_u64())
+                    .then_with(|| left["summary"].as_str().cmp(&right["summary"].as_str()))
+            });
+            let line_to_id = entry_ids_by_source_line(&state.store);
+            let filtered = source_events
+                .iter()
+                .filter(|event| summary_filter.is_none_or(|summary| event.summary == *summary))
+                .map(|event| {
+                    event_value(
+                        event,
+                        &line_to_id,
+                        counts.get(&event.summary).copied().unwrap_or(0),
+                    )
+                })
+                .collect::<Vec<_>>();
+            respond(
+                request,
+                json_response(&json!({
+                    "total": filtered.len(),
+                    "summaries": summaries,
+                    "events": filtered,
+                })),
             );
         }
         (Method::Get, "/api/saved-searches") => {
@@ -802,12 +919,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 source: saved.source.clone(),
                 ..SearchFilter::default()
             };
-            let ids = state.store.search(&filter);
-            let total = ids.len();
-            let results = ids
-                .iter()
-                .filter_map(|id| state.store.entries.get(*id))
-                .collect::<Vec<_>>();
+            let (total, results) = event_aware_search(&state.store, &filter, None);
             respond(
                 request,
                 json_response(&json!({"total": total, "results": results})),
@@ -1101,6 +1213,7 @@ fn search_filter(query: &HashMap<String, String>) -> SearchFilter {
     }
 }
 
+<<<<<<< HEAD
 fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec<usize> {
     let selected_ids = query.get("ids").map(|value| {
         value
@@ -1146,6 +1259,141 @@ fn timeline_filter(query: &HashMap<String, String>) -> SearchFilter {
         value: optional("value"),
         ..SearchFilter::default()
     }
+=======
+fn events_from_store(store: &LogStore) -> Vec<MultilineEvent> {
+    let mut sources = Vec::<(String, Vec<(usize, String)>)>::new();
+    let mut source_indexes = HashMap::<&str, usize>::new();
+    for entry in &store.entries {
+        let source_index = *source_indexes.entry(&entry.source).or_insert_with(|| {
+            sources.push((entry.source.clone(), Vec::new()));
+            sources.len() - 1
+        });
+        sources[source_index]
+            .1
+            .push((entry.line_number, entry.raw.clone()));
+    }
+    sources
+        .into_iter()
+        .flat_map(|(source, lines)| detect_numbered_events(source, &lines))
+        .collect()
+}
+
+fn event_summary_counts<'a>(
+    events: impl Iterator<Item = &'a MultilineEvent>,
+) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for event in events {
+        *counts.entry(event.summary.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn event_summary_counts_refs(events: &[&MultilineEvent]) -> HashMap<String, usize> {
+    event_summary_counts(events.iter().copied())
+}
+
+fn entry_ids_by_source_line(store: &LogStore) -> HashMap<(String, usize), usize> {
+    store
+        .entries
+        .iter()
+        .map(|entry| ((entry.source.clone(), entry.line_number), entry.id))
+        .collect()
+}
+
+fn event_value(
+    event: &MultilineEvent,
+    line_to_id: &HashMap<(String, usize), usize>,
+    occurrence_count: usize,
+) -> serde_json::Value {
+    let mut value = serde_json::to_value(event).unwrap_or_default();
+    let lines = event
+        .lines
+        .iter()
+        .map(|line| {
+            let id = line_to_id
+                .get(&(event.source.clone(), line.line_number))
+                .copied();
+            json!({
+                "id": id,
+                "line_number": line.line_number,
+                "raw": &line.text,
+                "text": &line.text,
+            })
+        })
+        .collect::<Vec<_>>();
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "id".to_string(),
+            line_to_id
+                .get(&(event.source.clone(), event.start_line))
+                .copied()
+                .map_or(serde_json::Value::Null, |id| json!(id)),
+        );
+        object.insert("occurrence_count".to_string(), json!(occurrence_count));
+        object.insert("lines".to_string(), json!(lines));
+    }
+    value
+}
+
+fn event_aware_search(
+    store: &LogStore,
+    filter: &SearchFilter,
+    summary_filter: Option<&str>,
+) -> (usize, Vec<serde_json::Value>) {
+    let events = events_from_store(store);
+    let counts = event_summary_counts(events.iter());
+    let mut line_to_event = HashMap::<(String, usize), usize>::new();
+    for (event_index, event) in events.iter().enumerate() {
+        for line in &event.lines {
+            line_to_event.insert((event.source.clone(), line.line_number), event_index);
+        }
+    }
+    let line_to_id = entry_ids_by_source_line(store);
+    let ids = store.search(filter);
+    let mut results = Vec::new();
+    let mut seen_events = HashSet::new();
+    for id in ids {
+        let Some(entry) = store.entries.get(id) else {
+            continue;
+        };
+        if let Some(event_index) = line_to_event
+            .get(&(entry.source.clone(), entry.line_number))
+            .copied()
+        {
+            let event = &events[event_index];
+            if summary_filter.is_some_and(|summary| event.summary != summary)
+                || !seen_events.insert(event_index)
+            {
+                continue;
+            }
+            let Some(start_id) = line_to_id.get(&(event.source.clone(), event.start_line)) else {
+                continue;
+            };
+            let Some(start_entry) = store.entries.get(*start_id) else {
+                continue;
+            };
+            let mut result = serde_json::to_value(start_entry).unwrap_or_default();
+            if let Some(object) = result.as_object_mut() {
+                object.insert(
+                    "event".to_string(),
+                    event_value(
+                        event,
+                        &line_to_id,
+                        counts.get(&event.summary).copied().unwrap_or(0),
+                    ),
+                );
+                object.insert(
+                    "occurrence_count".to_string(),
+                    json!(counts.get(&event.summary).copied().unwrap_or(0)),
+                );
+            }
+            results.push(result);
+        } else if summary_filter.is_none() {
+            results.push(serde_json::to_value(entry).unwrap_or_default());
+        }
+    }
+    (results.len(), results)
+>>>>>>> origin/main
 }
 
 struct SourceLineIndex<'a> {
