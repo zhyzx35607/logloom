@@ -17,6 +17,8 @@ Logloom 是一款本地优先的日志排查工作台。运行一条命令即可
 - 在普通日志和实时日志中收藏关键行、添加中文备注或取消收藏；书签保留文件、行号、时间和收藏时的上下文。
 - 在独立的“排查线索”页按文件或关键词筛选收藏内容，并跳回对应日志位置；也可用 CLI 查看线索。
 - 聚合异常关键词，快速定位错误和故障信息。
+- 自动把 Python Traceback 和常见 Java 异常堆栈合并为一条多行事件，保留首行、末行和每一条原始行号。
+- 在多行事件视图中折叠或展开完整堆栈，按异常摘要筛选并查看每次出现次数；搜索堆栈内部函数名会返回所属事件。
 - 将搜索结果导出，并在浏览器中保留最近打开记录。
 - 本地 HTTP 服务仅供本机工作台使用，日志不需要上传到远程服务。
 
@@ -167,6 +169,37 @@ logloom saved-searches run '错误日志' ./app.log ./worker.log
 LOGLOOM_SAVED_SEARCHES="$HOME/.local/share/logloom/searches.json" logloom ./app.log
 logloom saved-searches list --store ./searches.json
 ```
+
+### 多行异常堆栈
+
+打开包含异常的普通文本日志时，工作台会把连续的 Python Traceback 或常见 Java 异常行合并成一条事件。事件仍保留原始文件、首行号、末行号和每一行的原文，因此可以从事件直接跳回完整日志中的位置。普通日志行会按原顺序保留在事件之间，不会被吞掉。
+
+识别的 Python 形式以 `Traceback (most recent call last):` 开头，包含 `File "...", line N, in ...` 和异常类型；Java 形式包含 `Exception`、`Error` 或 `Caused by:` 摘要，并收集后续 `at 包名.类.方法(文件:行号)`、`... N more` 等堆栈行。相邻的缩进行、`Caused by` 链和抛出摘要会留在同一事件中。
+
+例如下面的日志会显示为三条事件（两条普通日志和一条异常事件），而不是把堆栈拆成多条结果：
+
+```text
+2026-12-10 09:00:00 INFO 服务启动
+Traceback (most recent call last):
+  File "worker.py", line 18, in run
+    load_config()
+  File "config.py", line 7, in load_config
+    return open(path)
+FileNotFoundError: [Errno 2] No such file or directory: 'app.toml'
+2026-12-10 09:00:01 INFO 进程退出
+```
+
+在“异常摘要”栏点击 `FileNotFoundError`、`NullPointerException` 等摘要即可筛选所有同类事件，并查看出现次数。点击事件可展开完整堆栈，或打开“前后日志”查看事件前后仍按原始行号排列的内容。全文搜索堆栈中的函数名、类名或文件名时，命中结果会定位到所属事件，同时保留搜索词所在的原始行。
+
+命令行的 `--check` 会加载并校验多行事件索引，适合在脚本或部署检查中确认事件边界；实际阅读和筛选请直接启动网页工作台：
+
+```sh
+logloom ./worker.log
+logloom ./worker.log --no-open
+logloom ./worker.log --check
+```
+
+事件统计只针对当前载入的日志来源和筛选条件计算。启用 `--follow` 时，完整堆栈会在其末行到达后作为一条新事件加入列表；正在写入的未闭合堆栈会等待后续行，不会提前截断正文。
 
 ### 按请求编号查看完整轨迹
 
