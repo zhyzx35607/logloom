@@ -102,7 +102,13 @@ filtered = json.loads(subprocess.check_output([
     binary, 'stacktraces', fixture, '--summary', 'ValueError: bad payload', '--json',
 ], text=True))
 assert filtered['total'] == 2 and len(filtered['events']) == 2, filtered
-assert {row['summary']: row['count'] for row in filtered['summaries']} == counts, filtered
+assert {row['summary']: row['count'] for row in filtered['summaries']} == {
+    'ValueError: bad payload': 2,
+}, filtered
+text_filtered = subprocess.check_output([
+    binary, 'stacktraces', fixture, '--summary', 'ValueError: bad payload',
+], text=True)
+assert '堆栈事件：2 次，1 种异常摘要' in text_filtered, text_filtered
 PY
 
 # 用真实临时日志运行 CLI 对比，逐项核对新增、消失、变化、匹配及文件行号。
@@ -358,6 +364,7 @@ finally:
 
 meta = api('/api/meta')
 assert meta['count'] == 32 and len(meta['sources']) == 5, meta
+initial_count = meta['count']
 initial_sources = {source['name']: source['count'] for source in meta['sources']}
 fixture_log = os.path.join(fixture_dir, 'stacktrace.log')
 assert initial_sources == {
@@ -452,7 +459,14 @@ for row in error_context:
     assert row['raw'] == expected and row['source'] == insights_log, (row, expected)
 assert sum(row['id'] == target_error['id'] for row in error_context) == 1, error_context
 date_filter = urllib.parse.urlencode({'to': '2026-12-10'})
-assert api('/api/search?' + date_filter)['total'] == 10
+date_results = api('/api/search?' + date_filter)
+assert date_results['total'] == 10, date_results
+assert all(row['timestamp'] and row['source'] != fixture_log
+           for row in date_results['results']), date_results
+undated_stack = api('/api/search?' + urllib.parse.urlencode({
+    'source': fixture_log, 'q': 'retry_job', 'to': '2026-12-10',
+}))
+assert undated_stack['total'] == 0 and undated_stack['results'] == [], undated_stack
 context = api('/api/context?id=1&before=1&after=1')['results']
 assert [entry['id'] for entry in context] == [0, 1], context
 plain = api('/api/search?q=' + urllib.parse.quote('普通日志时间戳识别'))
@@ -489,7 +503,7 @@ with open(append_trigger, 'w', encoding='utf-8'):
 deadline = time.monotonic() + 8
 live = []
 while time.monotonic() < deadline:
-    live = api('/api/tail?after=10')['results']
+    live = api(f'/api/tail?after={initial_count - 1}')['results']
     if len(live) == 3:
         break
     time.sleep(0.1)
@@ -515,8 +529,8 @@ assert combined['total'] == 1 and combined['results'][0]['message'] == '实时�
 
 updated_meta = api('/api/meta')
 updated_sources = {source['name']: source['count'] for source in updated_meta['sources']}
-assert updated_meta['count'] == 14 and updated_sources == {
-    api_log: 4, worker_log: 2, plain_log: 1, insights_log: 7,
+assert updated_meta['count'] == initial_count + 3 and updated_sources == {
+    api_log: 4, worker_log: 2, plain_log: 1, insights_log: 7, fixture_log: 21,
 }, updated_meta
 live_insights = api('/api/level-insights?' + urllib.parse.urlencode({'source': api_log}))
 live_counts = {item['level']: item['count'] for item in live_insights['levels']}
@@ -526,7 +540,7 @@ for level, count in live_counts.items():
     assert filtered_level['total'] == count, (level, count, filtered_level)
 
 # 实时追加的日志同样可收藏并从文件、关键词筛选。CLI 独立进程读取到同一份落盘线索。
-request('/api/bookmarks', 'POST', {'id': 13, 'note': '实时故障线索'})
+request('/api/bookmarks', 'POST', {'id': initial_count + 2, 'note': '实时故障线索'})
 bookmarks = api('/api/bookmarks')['results']
 assert len(bookmarks) == 2, bookmarks
 live_bookmark = next(item for item in bookmarks if item['line_number'] == 4)

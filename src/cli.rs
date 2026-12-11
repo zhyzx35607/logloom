@@ -130,10 +130,6 @@ fn run_stacktraces(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
     let events = events_from_store(&store);
-    let mut counts = HashMap::<String, usize>::new();
-    for event in &events {
-        *counts.entry(event.summary.clone()).or_default() += 1;
-    }
     let filtered = events
         .iter()
         .filter(|event| {
@@ -142,12 +138,16 @@ fn run_stacktraces(args: &[String]) -> Result<(), String> {
                 .is_none_or(|summary| event.summary == summary)
         })
         .collect::<Vec<_>>();
+    let mut counts = HashMap::<String, usize>::new();
+    for event in &filtered {
+        *counts.entry(event.summary.clone()).or_default() += 1;
+    }
 
     if json_output {
         let mut summaries = counts
             .into_iter()
             .map(|(summary, count)| {
-                let error_type = events
+                let error_type = filtered
                     .iter()
                     .find(|event| event.summary == summary)
                     .map(|event| event.error_type.as_str())

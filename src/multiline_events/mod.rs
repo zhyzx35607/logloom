@@ -217,7 +217,8 @@ fn parse_java_event(
         })
         .collect::<Vec<_>>();
     let summary = lines[start].1.clone();
-    let error_type = java_root_exception_type(&summary).unwrap_or_else(|| summary.trim().to_string());
+    let error_type =
+        java_root_exception_type(&summary).unwrap_or_else(|| summary.trim().to_string());
     Some((
         build_event(
             EventKind::JavaException,

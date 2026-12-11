@@ -1,3 +1,7 @@
 /target/
+/.local-target/
+/.browser-smoke/
+/.tmp-bookmark-browser/
+/.tmp-browser/
 /.logloom-bookmarks.json
 /.logloom-e2e.*/

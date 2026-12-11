@@ -231,8 +231,12 @@ fn parse_line(
             time_navigation::parse_timestamp(&combined).map(|_| combined)
         })
         .or_else(|| {
-            tokens.iter().find_map(|token| {
+            tokens.iter().enumerate().find_map(|(index, token)| {
                 let timestamp = trim_timestamp_token(token);
+                // 纯数字时间戳应是日志的首个字段，避免把堆栈行号或正文计数当成时间。
+                if index > 0 && timestamp.parse::<f64>().is_ok() {
+                    return None;
+                }
                 time_navigation::parse_timestamp(timestamp).map(|_| timestamp.to_string())
             })
         });
@@ -296,6 +300,7 @@ fn detect_level(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{LogStore, SearchFilter};
+    use std::io::Cursor;
 
     #[test]
     fn search_filters_by_source() {
@@ -309,5 +314,31 @@ mod tests {
         });
 
         assert_eq!(results, vec![1]);
+    }
+
+    #[test]
+    fn time_filters_exclude_undated_stack_frames_and_message_counts() {
+        let mut store = LogStore::new();
+        store
+            .load_reader(
+                Cursor::new(include_str!("../tests/fixtures/stacktrace.log")),
+                "stacktrace.log",
+            )
+            .unwrap();
+        store.append_line("counts.log", 1, "INFO processed 41 requests");
+
+        for id in [2, 4, 17, 21] {
+            assert_eq!(store.entries[id].timestamp, None);
+        }
+        assert!(store
+            .search(&SearchFilter {
+                to: Some("2026-12-10".to_string()),
+                ..SearchFilter::default()
+            })
+            .is_empty());
+
+        // 行首的 Unix 时间戳仍可使用完整的秒数范围。
+        store.append_line("epoch.log", 1, "41 INFO early epoch timestamp");
+        assert_eq!(store.entries[22].timestamp.as_deref(), Some("41"));
     }
 }
