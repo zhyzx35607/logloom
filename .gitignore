@@ -5,3 +5,12 @@
 /.tmp-browser/
 /.logloom-bookmarks.json
 /.logloom-e2e.*/
+# Local build, browser smoke, and worker checkout artifacts
+/.tmp-*/
+/.browser-smoke-downloads/
+/.app-integration
+/.browser-smoke.cjs
+/.smoke.patch
+/.worker-clones/
+/.worker18-readme
+/.worker18-readme.patch

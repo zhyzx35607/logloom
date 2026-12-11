@@ -69,11 +69,12 @@ pub fn build_request_trail(
     }
 
     dated_events.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let mut previous_time = None;
+    let mut previous_time: Option<f64> = None;
     let events = dated_events
         .into_iter()
         .map(|(timestamp, mut event)| {
-            event.interval_seconds = previous_time.map(|previous| timestamp - previous);
+            event.interval_seconds = previous_time
+                .map(|previous| ((timestamp - previous) * 1_000_000.0).round() / 1_000_000.0);
             previous_time = Some(timestamp);
             event
         })
