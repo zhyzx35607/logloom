@@ -1,0 +1,4 @@
+2026-12-12T10:00:00Z INFO request_id=req-42 收到请求
+2026-12-12T10:00:00.500Z INFO request_id=req-other 另一请求穿插
+2026-12-12T10:00:03Z INFO request_id=req-42 返回成功
+INFO request_id=req-42 没有时间戳

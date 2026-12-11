@@ -362,6 +362,74 @@ finally:
         trail_server.kill()
         trail_server.wait(timeout=3)
 
+# 用两份固定样例验证 JSON 字段与常见键值文本可在真实 CLI 和网页中自动串联。
+fixture_trail_files = [
+    os.path.join(fixture_dir, 'request-api.jsonl'),
+    os.path.join(fixture_dir, 'request-worker.log'),
+]
+fixture_trail_cli = json.loads(subprocess.check_output(
+    [binary, 'request-trail', 'checkout-17', *fixture_trail_files, '--json'], text=True,
+))
+fixture_events = [
+    (fixture_trail_files[0], 1, '2026-12-12T10:15:00.000Z'),
+    (fixture_trail_files[1], 1, '2026-12-12T10:15:00.250Z'),
+    (fixture_trail_files[1], 3, '2026-12-12T10:15:00.900Z'),
+]
+assert [
+    (event['source'], event['line_number'], event['timestamp'])
+    for event in fixture_trail_cli['events']
+] == fixture_events, fixture_trail_cli
+assert [event['interval_seconds'] for event in fixture_trail_cli['events']] == [None, 0.25, 0.65], fixture_trail_cli
+assert len(fixture_trail_cli['undated_events']) == 1, fixture_trail_cli
+assert fixture_trail_cli['undated_events'][0]['line_number'] == 3, fixture_trail_cli
+other_fixture_cli = json.loads(subprocess.check_output(
+    [binary, 'request-trail', 'checkout-99', *fixture_trail_files, '--json'], text=True,
+))
+assert [(event['source'], event['line_number']) for event in other_fixture_cli['events']] == [
+    (fixture_trail_files[0], 2), (fixture_trail_files[1], 2),
+], other_fixture_cli
+
+fixture_server_log = os.path.join(os.path.dirname(append_trigger), 'request-fixtures-server.log')
+with open(fixture_server_log, 'w', encoding='utf-8') as output:
+    fixture_server = subprocess.Popen(
+        [binary, *fixture_trail_files, '--no-open'], stdout=output, stderr=subprocess.STDOUT,
+    )
+try:
+    fixture_url = ''
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with open(fixture_server_log, encoding='utf-8') as output:
+            startup_log = output.read()
+        match = re.search(r'http://127\.0\.0\.1:[0-9]+/', startup_log)
+        if match:
+            fixture_url = match.group(0)
+            break
+        if fixture_server.poll() is not None:
+            raise AssertionError(f'样例日志工作台提前退出：\n{startup_log}')
+        time.sleep(0.1)
+    assert fixture_url, '等待样例日志工作台启动超时'
+    fixture_root = fixture_url.rstrip('/')
+    fixture_page = request_at(fixture_root, '/')
+    fixture_script = request_at(fixture_root, '/app.js')
+    assert 'id="request-trail-form"' in fixture_page, fixture_page
+    assert 'request-trail-link' in fixture_script and 'loadRequestTrail(link.dataset.requestTrail, { usePattern: false })' in fixture_script, fixture_script
+    fixture_web = json.loads(request_at(fixture_root, '/api/request-trail?' + urllib.parse.urlencode({'id': 'checkout-17'})))
+    assert fixture_web == fixture_trail_cli, (fixture_web, fixture_trail_cli)
+    for event in fixture_web['events']:
+        located = json.loads(request_at(fixture_root, '/api/locate?' + urllib.parse.urlencode({
+            'source': event['source'], 'line_number': event['line_number'],
+        })))['entry']
+        assert (located['source'], located['line_number'], located['raw']) == (
+            event['source'], event['line_number'], event['raw'],
+        ), (located, event)
+finally:
+    fixture_server.terminate()
+    try:
+        fixture_server.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        fixture_server.kill()
+        fixture_server.wait(timeout=3)
+
 meta = api('/api/meta')
 assert meta['count'] == 32 and len(meta['sources']) == 5, meta
 initial_count = meta['count']

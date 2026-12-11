@@ -1,0 +1,3 @@
+2026-12-12T10:15:00.250Z INFO trace_id=checkout-17 worker 开始处理支付
+2026-12-12T10:15:00.400Z INFO request_id=checkout-99 worker 处理另一笔请求
+2026-12-12T10:15:00.900Z INFO request_id=checkout-17 worker 写入账单完成

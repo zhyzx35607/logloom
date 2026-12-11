@@ -40,6 +40,7 @@
     levelInsights: null,
     insightsVersion: 0,
     requestTrailVersion: 0,
+    requestTrail: null,
   };
 
   const elements = {
@@ -116,6 +117,7 @@
     requestTrailPattern: document.querySelector('#request-trail-pattern'),
     requestTrailStatus: document.querySelector('#request-trail-status'),
     requestTrailEvents: document.querySelector('#request-trail-events'),
+    requestTrailExport: document.querySelector('#request-trail-export'),
   };
 
   function escapeHtml(value) {
@@ -749,16 +751,54 @@
     return `<div class="field-list">${entries.map(([key, value]) => `<span class="field-pill"><b>${escapeHtml(key)}</b> ${escapeHtml(typeof value === 'object' ? JSON.stringify(value) : value)}</span>`).join('')}</div>`;
   }
 
-  function requestIdentifiers(fields) {
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return [];
-    return Object.entries(fields).filter(([key, value]) => {
-      const name = key.rsplit ? key.rsplit('.').pop() : key.split('.').pop();
-      return ['request_id', 'trace_id'].includes(name.toLowerCase()) && value !== '' && value !== null && value !== undefined;
-    }).map(([key, value]) => ({ key, value: String(value) }));
+  function requestIdentifierKind(key) {
+    const name = String(key).split('.').pop().replace(/[^a-z0-9]/gi, '').toLowerCase();
+    if (['requestid', 'request', 'reqid'].includes(name)) return 'request_id';
+    if (['traceid', 'trace'].includes(name)) return 'trace_id';
+    return '';
   }
 
-  function renderRequestIdentifierLinks(fields) {
-    return requestIdentifiers(fields).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
+  function isJsonRecord(raw) {
+    if (!raw) return false;
+    try {
+      JSON.parse(raw);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function requestIdentifiers(fields, rawText) {
+    const identifiers = [];
+    const seen = new Set();
+    const add = (key, value) => {
+      const name = requestIdentifierKind(key);
+      if (!name || value === null || value === undefined) return;
+      if (!['string', 'number'].includes(typeof value)) return;
+      const normalized = String(value).trim();
+      if (!normalized) return;
+      const identity = `${name}\u0000${normalized}`;
+      if (seen.has(identity)) return;
+      seen.add(identity);
+      identifiers.push({ key: name, value: normalized });
+    };
+    if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+      for (const [key, value] of Object.entries(fields)) add(key, value);
+    }
+    if (rawText && !isJsonRecord(rawText)) {
+      const expression = /(?:^|[\s,;\[\{])(?<key>request[_-]?id|requestid|request|req[_-]?id|reqid|trace[_-]?id|traceid|trace)\s*[:=]\s*(?:"(?<double>[^"]*)"|'(?<single>[^']*)'|(?<bare>[^\s,;\}\]]+))/gi;
+      expression.lastIndex = 0;
+      let match;
+      while ((match = expression.exec(String(rawText))) !== null) {
+        const value = match.groups.double ?? match.groups.single ?? match.groups.bare;
+        add(match.groups.key, value);
+      }
+    }
+    return identifiers;
+  }
+
+  function renderRequestIdentifierLinks(fields, rawText) {
+    return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
   }
 
   function formatRequestInterval(value) {
@@ -790,6 +830,8 @@
   }
 
   function renderRequestTrail(trail) {
+    state.requestTrail = trail;
+    elements.requestTrailExport.hidden = false;
     const events = asArray(trail.events);
     const undated = asArray(trail.undated_events);
     const total = events.length + undated.length;
@@ -801,16 +843,18 @@
       : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号或文本提取正则</span></div>';
   }
 
-  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim()) {
+  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true } = {}) {
     const id = String(requestId || '').trim();
     if (!id) return;
     elements.requestTrailId.value = id;
     elements.requestTrailTools.open = true;
     elements.requestTrailStatus.textContent = '正在查询已载入日志…';
     elements.requestTrailEvents.innerHTML = '';
+    state.requestTrail = null;
+    elements.requestTrailExport.hidden = true;
     const version = ++state.requestTrailVersion;
     const params = new URLSearchParams({ id });
-    if (elements.requestTrailPattern.value.trim()) params.set('pattern', elements.requestTrailPattern.value.trim());
+    if (usePattern && elements.requestTrailPattern.value.trim()) params.set('pattern', elements.requestTrailPattern.value.trim());
     try {
       const trail = await api(`/api/request-trail?${params}`);
       if (version !== state.requestTrailVersion) return;
@@ -819,6 +863,37 @@
       if (version !== state.requestTrailVersion) return;
       elements.requestTrailStatus.textContent = `请求轨迹查询失败：${error.message}`;
     }
+  }
+
+  function exportRequestTrail() {
+    const trail = state.requestTrail;
+    if (!trail) return;
+    const lines = [`请求编号：${trail.request_id}`, '', '按可识别时间排列：'];
+    const events = asArray(trail.events);
+    if (!events.length) lines.push('（没有可识别时间的事件）');
+    for (const event of events) {
+      const interval = event.interval_seconds === null || event.interval_seconds === undefined
+        ? '首条可识别时间'
+        : `距上一事件 ${formatRequestInterval(event.interval_seconds)}`;
+      lines.push(`[${formatTimestamp(event.timestamp)}] ${interval} · ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'}`);
+      lines.push(`  ${event.raw || event.message || ''}`);
+    }
+    lines.push('', '缺少可识别时间的事件（未参与排序）：');
+    const undated = asArray(trail.undated_events);
+    if (!undated.length) lines.push('（无）');
+    for (const event of undated) {
+      lines.push(`[无时间] ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'}`);
+      lines.push(`  ${event.raw || event.message || ''}`);
+    }
+    const filenameId = String(trail.request_id || '请求').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 80);
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `请求轨迹-${filenameId || '请求'}.txt`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function jumpToRequestTrailEvent(button) {
@@ -950,7 +1025,7 @@
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="展开 ${escapeHtml(level)} 日志上下文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
         <div class="log-content"><div class="log-message">${highlight(rawMessage, elements.query.value.trim())}</div>
-          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields)}</div>
+          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields, entry.raw)}</div>
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button></div>
       </div>
@@ -1628,12 +1703,13 @@
     event.preventDefault();
     loadRequestTrail();
   });
+  elements.requestTrailExport.addEventListener('click', exportRequestTrail);
   document.addEventListener('click', (event) => {
     const link = event.target.closest('.request-trail-link');
     if (!link) return;
     event.preventDefault();
     event.stopPropagation();
-    loadRequestTrail(link.dataset.requestTrail);
+    loadRequestTrail(link.dataset.requestTrail, { usePattern: false });
   }, true);
   elements.requestTrailEvents.addEventListener('click', (event) => {
     const button = event.target.closest('.request-trail-jump');
