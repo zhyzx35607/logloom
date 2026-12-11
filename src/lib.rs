@@ -9,6 +9,7 @@ pub mod context_window;
 pub mod log_bookmarks;
 pub mod log_diff;
 pub mod log_level_insights;
+pub mod request_trail;
 pub mod saved_searches;
 pub mod time_navigation;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
