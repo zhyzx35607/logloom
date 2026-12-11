@@ -33,6 +33,7 @@
     compareExpanded: new Set(),
     timelineBuckets: [],
     timelineSelection: null,
+    timelineVersion: 0,
     levelInsights: null,
     insightsVersion: 0,
     requestTrailVersion: 0,
@@ -411,6 +412,21 @@
     return params;
   }
 
+  function timelineParams() {
+    const params = new URLSearchParams();
+    const values = {
+      q: elements.query.value.trim(),
+      level: elements.level.value,
+      field: elements.field.value.trim(),
+      value: elements.value.value.trim(),
+      source: elements.source.value,
+    };
+    for (const [key, value] of Object.entries(values)) {
+      if (value) params.set(key, value);
+    }
+    return params;
+  }
+
   function clearTimelineSelection({ clearRange = false } = {}) {
     if (!state.timelineSelection && !clearRange) return;
     state.timelineSelection = null;
@@ -599,14 +615,17 @@
   }
 
   async function loadTimeline() {
+    const version = ++state.timelineVersion;
     try {
-      const response = await api('/api/timeline');
+      const response = await api(`/api/timeline?${timelineParams()}`);
+      if (version !== state.timelineVersion) return;
       state.timelineBuckets = asArray(response.buckets);
       renderTimeline();
       elements.timelineStatus.textContent = state.timelineBuckets.length
         ? '点击任一有日志的柱状区间，可查看该时段日志并跳转到异常上下文。'
         : '当前日志没有可用于时间轴的时间戳。';
     } catch (error) {
+      if (version !== state.timelineVersion) return;
       elements.timelineChart.innerHTML = '<div class="timeline-empty">时间轴暂不可用</div>';
       elements.timelineStatus.textContent = `读取时间分布失败：${error.message}`;
     }
@@ -619,11 +638,6 @@
     const focusId = bucket.first_error_id ?? bucket.first_id;
     state.timelineSelection = { index: bucket.index, from: bucket.start, to: end, focusId };
     state.expanded.clear();
-    elements.query.value = '';
-    elements.level.value = '';
-    elements.field.value = '';
-    elements.value.value = '';
-    elements.source.value = '';
     elements.from.value = localDateTime(bucket.start);
     elements.to.value = localDateTime(bucket.end);
     elements.timelineStatus.textContent = `正在筛选 ${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)} 的日志…`;
@@ -1228,6 +1242,7 @@
 
   async function search({ append = false } = {}) {
     const version = ++state.requestVersion;
+    if (!append) state.timelineVersion += 1;
     clearError();
     if (!append) {
       state.offset = 0;
@@ -1252,7 +1267,10 @@
       }
       renderResults();
       elements.updatedAt.textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
-      if (!append) loadLevelInsights();
+      if (!append) {
+        loadLevelInsights();
+        loadTimeline();
+      }
     } catch (error) {
       if (version !== state.requestVersion) return;
       elements.list.setAttribute('aria-busy', 'false');
@@ -1642,7 +1660,6 @@
         setSavedSearchStatus(`读取失败：${error.message}`, true);
       });
       await search();
-      await loadTimeline();
       if (startOnBookmarks) {
         setView('bookmarks');
       } else if (startOnCompare) {

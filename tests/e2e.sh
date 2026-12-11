@@ -386,6 +386,11 @@ assert plain['total'] == 1 and plain['results'][0]['timestamp'] == '2026-12-10T1
 timeline = api('/api/timeline')['buckets']
 error_bucket = next((bucket for bucket in timeline if bucket['errors'] > 0), None)
 assert error_bucket and error_bucket['first_error_id'] is not None, timeline
+filtered_timeline = api('/api/timeline?' + urllib.parse.urlencode({
+    'q': '数据库连接失败', 'level': 'ERROR',
+}))['buckets']
+assert sum(bucket['count'] for bucket in filtered_timeline) == 1 \
+    and sum(bucket['errors'] for bucket in filtered_timeline) == 1, filtered_timeline
 to_input = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 bucket_results = api('/api/search?' + urllib.parse.urlencode({
     'from': to_input(error_bucket['start']), 'to': to_input(error_bucket['end']),
@@ -550,7 +555,8 @@ assert {row['kind'] for row in level_results['rows']} == {'added', 'removed'}, l
 html = get('/')
 javascript = get('/app.js')
 assert 'id="timeline-chart"' in html, '网页缺少时间轴概览'
-assert "api('/api/timeline')" in javascript and 'timeline-bucket' in javascript, '时间轴未加载异常桶或可点击区间'
+assert "api(`/api/timeline?${timelineParams()}`)" in javascript and 'timeline-bucket' in javascript, \
+    '时间轴未按搜索条件加载可点击区间'
 timeline_click = re.search(r"elements\.timelineChart\.addEventListener\(['\"]click['\"]", javascript)
 assert timeline_click and 'selectTimelineBucket(bucket)' in javascript[timeline_click.start():timeline_click.start() + 900], \
     '点击时间轴区间没有调用筛选处理'

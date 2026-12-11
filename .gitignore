@@ -1,3 +1,7 @@
 /target/
 /.logloom-bookmarks.json
 /.logloom-e2e.*/
+/.verify-browser/node_modules/
+/.verify-browser/npm-cache/
+/.verify-browser/browsers/
+/.tmp-bookmark-browser/
