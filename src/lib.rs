@@ -10,6 +10,7 @@ pub mod log_bookmarks;
 pub mod log_comparison;
 pub mod log_diff;
 pub mod log_level_insights;
+pub mod multiline_events;
 pub mod request_trail;
 pub mod saved_searches;
 pub mod time_navigation;
@@ -19,6 +20,10 @@ pub use log_comparison::{
     CompareResult, CompareRow, CompareStatus, ComparisonKind, ComparisonResult, ComparisonRow,
 };
 pub use log_diff::{compare_sources, DiffEntry, DiffItem, DiffSummary};
+pub use multiline_events::{
+    detect_events, detect_events_with_source, detect_numbered_events, EventKind, EventLine,
+    MultilineEvent,
+};
 pub use saved_searches::{SavedSearch, SavedSearchStore};
 pub use time_navigation::TimeBucket;
 
