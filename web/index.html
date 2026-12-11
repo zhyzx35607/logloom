@@ -104,10 +104,21 @@
 
           <section id="timeline-panel" class="timeline-panel" aria-label="日志时间分布">
             <div class="timeline-heading">
-              <div><strong>日志时间轴</strong><span>点击柱状区间筛选日志；红色部分表示异常</span></div>
-              <button id="timeline-reset" class="quiet-button" type="button" hidden>清除时间范围</button>
+              <div><strong>日志时间轴</strong><span>柱高表示日志量，颜色表示级别；点击柱状区间筛选日志</span></div>
+              <div class="timeline-tools">
+                <label class="timeline-granularity">粒度
+                  <select id="timeline-granularity" aria-label="时间轴粒度">
+                    <option value="auto">自动</option>
+                    <option value="minute">分钟</option>
+                    <option value="hour">小时</option>
+                  </select>
+                </label>
+                <button id="timeline-untimestamped" class="quiet-button" type="button" disabled>查看未识别时间戳 <span id="timeline-untimestamped-count">0</span></button>
+                <button id="timeline-reset" class="quiet-button" type="button" hidden>清除时间范围</button>
+              </div>
             </div>
             <div id="timeline-chart" class="timeline-chart" role="group" aria-label="按时间段分布的日志条数"></div>
+            <div id="timeline-legend" class="timeline-legend" aria-label="时间轴级别图例"></div>
             <div class="timeline-axis"><span id="timeline-start"></span><span id="timeline-end"></span></div>
             <p id="timeline-status" class="timeline-status" aria-live="polite">正在读取时间分布…</p>
           </section>

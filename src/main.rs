@@ -1,7 +1,7 @@
 use logloom::{
     compare_log_sources, context_window::context_for_line, log_level_insights::level_insights,
-    time_navigation::timeline_buckets, Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore,
-    SavedSearchStore, SearchFilter,
+    recommended_granularity, time_navigation::parse_timestamp, Bookmark, BookmarkFilter,
+    BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter, VolumeTimelineGranularity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -500,8 +500,27 @@ fn serve_request(mut request: Request, state: &SharedState) {
         ),
         (Method::Get, "/api/timeline") => {
             let state = state.read().unwrap();
-            let buckets = timeline_buckets(&state.store.entries, 24);
-            respond(request, json_response(&json!({"buckets": buckets})));
+            let entries = state
+                .store
+                .search(&timeline_filter(&query))
+                .into_iter()
+                .filter_map(|id| state.store.entries.get(id))
+                .collect::<Vec<_>>();
+            let granularity = match query.get("granularity") {
+                Some(value) => match value.parse::<VolumeTimelineGranularity>() {
+                    Ok(granularity) => granularity,
+                    Err(error) => {
+                        respond(
+                            request,
+                            Response::from_string(error).with_status_code(StatusCode(400)),
+                        );
+                        return;
+                    }
+                },
+                None => recommended_granularity(entries.iter().copied()),
+            };
+            let timeline = logloom::build_volume_timeline(entries.iter().copied(), granularity);
+            respond(request, json_response(&timeline));
         }
         (Method::Get, "/api/request-trail") => {
             let Some(request_id) = query.get("id").filter(|value| !value.trim().is_empty()) else {
@@ -691,7 +710,33 @@ fn serve_request(mut request: Request, state: &SharedState) {
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();
             let filter = search_filter(&query);
-            let ids = state.store.search(&filter);
+            let selected_ids = query.get("ids").map(|value| {
+                value
+                    .split(',')
+                    .filter_map(|id| id.parse::<usize>().ok())
+                    .collect::<HashSet<_>>()
+            });
+            let untimestamped_only = query
+                .get("untimestamped")
+                .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes"));
+            let ids = state
+                .store
+                .search(&filter)
+                .into_iter()
+                .filter(|id| {
+                    selected_ids
+                        .as_ref()
+                        .is_none_or(|selected_ids| selected_ids.contains(id))
+                        && (!untimestamped_only
+                            || state.store.entries.get(*id).is_some_and(|entry| {
+                                entry
+                                    .timestamp
+                                    .as_deref()
+                                    .and_then(parse_timestamp)
+                                    .is_none()
+                            }))
+                })
+                .collect::<Vec<_>>();
             let total = ids.len();
             let offset = query
                 .get("offset")
@@ -1077,6 +1122,18 @@ fn search_filter(query: &HashMap<String, String>) -> SearchFilter {
         to: optional("to"),
         field: optional("field"),
         value: optional("value"),
+    }
+}
+
+fn timeline_filter(query: &HashMap<String, String>) -> SearchFilter {
+    let optional = |key: &str| query.get(key).filter(|value| !value.is_empty()).cloned();
+    SearchFilter {
+        query: query.get("q").cloned().unwrap_or_default(),
+        level: optional("level"),
+        source: optional("source"),
+        field: optional("field"),
+        value: optional("value"),
+        ..SearchFilter::default()
     }
 }
 
