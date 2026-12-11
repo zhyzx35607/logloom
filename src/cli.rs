@@ -5,7 +5,9 @@
 
 use logloom::{
     context_window::context_for_line,
-    log_comparison::{compare_files, ComparisonKind, ComparisonResult, ComparisonRow},
+    log_comparison::{
+        compare_files_with_normalization, ComparisonKind, ComparisonResult, ComparisonRow,
+    },
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_timeline::{
         build_request_timeline, build_request_timeline_for, RequestIdentifier,
@@ -222,12 +224,14 @@ fn print_stacktraces_help() {
 fn run_compare(args: &[String]) -> Result<(), String> {
     let mut paths = Vec::new();
     let mut json = false;
+    let mut normalize = true;
     let mut help = false;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "-h" | "--help" => help = true,
             "--json" => json = true,
+            "--no-normalize" => normalize = false,
             value if value.starts_with('-') => {
                 return Err(format!(
                     "未知日志对比选项：{value}\n运行 `logloom compare --help` 查看用法"
@@ -248,7 +252,7 @@ fn run_compare(args: &[String]) -> Result<(), String> {
         );
     }
 
-    let result = compare_files(&paths[0], &paths[1])
+    let result = compare_files_with_normalization(&paths[0], &paths[1], normalize)
         .map_err(|error| format!("读取日志文件失败：{error}"))?;
     if json {
         println!(
@@ -313,7 +317,7 @@ fn print_compare_section(title: &str, rows: &[ComparisonRow], kind: ComparisonKi
 
 fn print_compare_help() {
     println!(
-        "logloom compare — 并排比较部署前后的两份日志\n\n用法：\n  logloom compare <部署前日志> <部署后日志> [--json]\n  logloom diff <部署前日志> <部署后日志> [--json]\n\n说明：\n  同一时间戳内优先按规范化内容配对，剩余记录按原顺序标为变化；其他相同行按规范化内容配对，未配对行标为新增或消失。每条结果都包含两侧文件及原始行号，可直接回看对应上下文。\n  --json              输出机器可读的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom 日志对比 before.log after.log --json"
+        "logloom compare — 并排比较部署前后的两份日志\n\n用法：\n  logloom compare <部署前日志> <部署后日志> [--no-normalize] [--json]\n  logloom diff <部署前日志> <部署后日志> [--no-normalize] [--json]\n\n说明：\n  默认忽略消息中的时间、数字、大小写和多余空白差异，并按级别与规范化内容配对。同一时间戳内优先按内容配对，剩余记录按原顺序标为变化；其他相同行按内容配对，未配对行标为新增或消失。每条结果都包含两侧文件及原始行号。\n  --no-normalize      按原始级别和消息内容比较，不折叠格式差异\n  --json              输出机器可读的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom compare ./before.log ./after.log --no-normalize --json\n  logloom 日志对比 before.log after.log --json"
     );
 }
 

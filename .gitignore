@@ -5,12 +5,9 @@
 /.tmp-browser/
 /.logloom-bookmarks.json
 /.logloom-e2e.*/
-<<<<<<< HEAD
 /.verify-browser/node_modules/
 /.verify-browser/npm-cache/
 /.verify-browser/browsers/
-/.tmp-bookmark-browser/
-=======
 # Local build, browser smoke, and worker checkout artifacts
 /.tmp-*/
 /.browser-smoke-downloads/
@@ -20,4 +17,3 @@
 /.worker-clones/
 /.worker18-readme
 /.worker18-readme.patch
->>>>>>> origin/main

@@ -192,6 +192,11 @@
               <button id="compare-run" class="button button-tail" type="button">开始对比</button>
             </div>
             <p class="compare-hint">选择两份已载入日志，或分别导入本地文件。日志仅在本机处理。</p>
+            <div class="compare-results-toolbar">
+              <label class="compare-filter"><span>变化类型</span><select id="compare-kind-filter"><option value="">全部类型</option><option value="added">新增</option><option value="removed">消失</option><option value="changed">变化</option><option value="matching">相同</option></select></label>
+              <label class="compare-filter"><span>级别</span><select id="compare-level-filter"><option value="">全部级别</option></select></label>
+              <button id="compare-export" class="button button-secondary" type="button" disabled>导出 Markdown</button>
+            </div>
             <div id="compare-status" class="compare-status" role="status" aria-live="polite">选择两份不同的日志后开始对比。</div>
             <div id="compare-results" class="compare-results" aria-live="polite"></div>
           </section>

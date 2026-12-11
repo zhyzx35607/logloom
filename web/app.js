@@ -115,6 +115,9 @@
     compareBaselineFile: document.querySelector('#compare-baseline-file'),
     compareCandidateFile: document.querySelector('#compare-candidate-file'),
     compareRun: document.querySelector('#compare-run'),
+    compareKindFilter: document.querySelector('#compare-kind-filter'),
+    compareLevelFilter: document.querySelector('#compare-level-filter'),
+    compareExport: document.querySelector('#compare-export'),
     compareStatus: document.querySelector('#compare-status'),
     compareResults: document.querySelector('#compare-results'),
     requestTrailTools: document.querySelector('#request-trail-tools'),
@@ -429,7 +432,6 @@
     return params;
   }
 
-<<<<<<< HEAD
   function timelineParams() {
     const params = new URLSearchParams();
     const values = {
@@ -455,7 +457,8 @@
     elements.timelineUntimestamped.classList.toggle('active', state.untimestampedOnly);
     elements.from.disabled = state.untimestampedOnly;
     elements.to.disabled = state.untimestampedOnly;
-=======
+  }
+
   function renderExceptionSummaries() {
     const summaries = state.exceptionSummaries;
     elements.clearExceptionFilter.hidden = !state.exceptionSummary;
@@ -521,7 +524,6 @@
       <section class="event-neighbor"><strong>事件之前的原始日志</strong><div class="event-context-before"><div class="loading-state"><span class="spinner"></span><span>正在载入…</span></div></div></section>
       <section class="event-neighbor"><strong>事件之后的原始日志</strong><div class="event-context-after"><div class="loading-state"><span class="spinner"></span><span>正在载入…</span></div></div></section>
     </div>`;
->>>>>>> origin/main
   }
 
   function clearTimelineSelection({ clearRange = false } = {}) {
@@ -1164,9 +1166,40 @@
       }).join('')}</div>`
       : '<div class="diff-context-empty">此侧没有对应行</div>';
     const action = entry
-      ? `<div class="diff-card-actions"><button type="button" class="diff-filter-button" data-action="diff-jump" data-index="${itemIndex}" data-side="${side}">定位到第 ${escapeHtml(entry.line_number)} 行</button><button type="button" class="diff-filter-button" data-action="diff-search" data-index="${itemIndex}" data-side="${side}">搜索此日志</button></div>`
+      ? `<div class="diff-card-actions"><button type="button" class="diff-filter-button" data-action="diff-search" data-index="${itemIndex}" data-side="${side}">搜索此日志</button></div>`
       : '';
     return `<div class="diff-context-side"><div class="diff-context-heading">${label}<span title="${escapeHtml(sourceName)}">${escapeHtml(sourceName || '未选择')}</span></div>${lines}${action}</div>`;
+  }
+
+  function renderDiffOriginal(item, side, sourceName) {
+    const entry = item[side];
+    const label = side === 'left' ? '基准日志' : '对比日志';
+    const location = entry
+      ? `${sourceName || entry.source}:${entry.line_number}`
+      : `${sourceName || label} · 此侧没有对应行`;
+    const raw = entry ? (entry.raw || entry.message || '') : '此侧没有对应行';
+    return `<section class="diff-original"><div class="diff-original-heading"><strong>${label}</strong><span>${escapeHtml(location)}</span></div><pre>${escapeHtml(raw)}</pre></section>`;
+  }
+
+  function updateCompareLevelOptions(rows) {
+    const selected = elements.compareLevelFilter.value;
+    const levels = [...new Set(rows.flatMap((item) => [item.left?.level, item.right?.level])
+      .map((level) => String(level || '').trim().toUpperCase())
+      .filter(Boolean))].sort();
+    elements.compareLevelFilter.innerHTML = '<option value="">全部级别</option>'
+      + levels.map((level) => `<option value="${escapeHtml(level)}">${escapeHtml(level)}</option>`).join('');
+    if (levels.includes(selected)) elements.compareLevelFilter.value = selected;
+  }
+
+  function filteredCompareRows() {
+    const kindFilter = elements.compareKindFilter.value;
+    const levelFilter = elements.compareLevelFilter.value;
+    return state.compareResults.map((item, itemIndex) => ({ item, itemIndex })).filter(({ item }) => {
+      if (kindFilter && item.kind !== kindFilter) return false;
+      if (!levelFilter) return true;
+      return [item.left?.level, item.right?.level]
+        .some((level) => String(level || '').trim().toUpperCase() === levelFilter);
+    });
   }
 
   function renderCompare() {
@@ -1177,16 +1210,25 @@
       { kind: 'changed', label: '变化行', statusLabel: '变化' },
       { kind: 'matching', label: '相同行', statusLabel: '相同' },
     ];
-    const counts = state.compareCounts;
     if (!results.length) {
+      elements.compareExport.disabled = true;
       elements.compareResults.innerHTML = '<div class="compare-empty"><strong>两份日志没有可比较的行</strong><span>请检查所选文件是否包含日志内容。</span></div>';
+      return;
+    }
+    const visibleRows = filteredCompareRows();
+    elements.compareExport.disabled = visibleRows.length === 0;
+    if (!visibleRows.length) {
+      elements.compareResults.innerHTML = '<div class="compare-empty"><strong>没有符合筛选条件的对比行</strong><span>调整变化类型或级别筛选条件。</span></div>';
       return;
     }
     const baselineName = elements.compareBaseline.value;
     const candidateName = elements.compareCandidate.value;
+    const counts = Object.fromEntries(groups.map(({ kind }) => [
+      kind, visibleRows.filter(({ item }) => item.kind === kind).length,
+    ]));
     const summary = `<div class="compare-summary"><span>新增</span><strong>${formatCount(counts.added)}</strong><span>消失</span><strong>${formatCount(counts.removed)}</strong><span>变化</span><strong>${formatCount(counts.changed)}</strong><span>相同</span><strong>${formatCount(counts.matching)}</strong></div>`;
     const renderedGroups = groups.map(({ kind, label, statusLabel }) => {
-      const items = results.map((item, itemIndex) => ({ item, itemIndex })).filter(({ item }) => item.kind === kind);
+      const items = visibleRows.filter(({ item }) => item.kind === kind);
       if (!items.length) return '';
       const cards = items.map(({ item, itemIndex }) => {
         const expanded = state.compareExpanded.has(itemIndex);
@@ -1195,12 +1237,12 @@
           : `<div class="diff-row-line absent"><span>${side === 'left' ? '基准日志' : '对比日志'}</span><code>此侧没有对应行</code></div>`;
         const lines = `${renderLine(item.left, 'left', baselineName)}${renderLine(item.right, 'right', candidateName)}`;
         const context = expanded
-          ? `<div class="diff-context">${renderDiffContext(item, 'left', baselineName, itemIndex)}${renderDiffContext(item, 'right', candidateName, itemIndex)}</div>`
+          ? `<div class="diff-details"><div class="diff-originals">${renderDiffOriginal(item, 'left', baselineName)}${renderDiffOriginal(item, 'right', candidateName)}</div><div class="diff-context">${renderDiffContext(item, 'left', baselineName, itemIndex)}${renderDiffContext(item, 'right', candidateName, itemIndex)}</div></div>`
           : '';
         return `<article class="diff-card ${kind}${expanded ? ' expanded' : ''}" data-index="${itemIndex}">
           <button type="button" class="diff-trigger" data-action="toggle-diff" data-index="${itemIndex}" aria-expanded="${expanded}">
             <span class="diff-status">${statusLabel}</span><span class="diff-message"><span class="diff-lines">${lines}</span>${item.timestamp ? `<span class="diff-level">时间 ${escapeHtml(item.timestamp)}</span>` : ''}</span>
-            <span class="diff-counts">${escapeHtml(item.normalized_key || '')}</span>
+            <span class="diff-counts">${escapeHtml([item.left?.level, item.right?.level].filter(Boolean).join(' → '))}</span>
           </button>${context}
         </article>`;
       }).join('');
@@ -1229,13 +1271,19 @@
     try {
       const params = new URLSearchParams({ baseline, candidate });
       const response = await api(`/api/compare?${params}`);
-      state.compareResults = asArray(response.results);
+      state.compareResults = asArray(response.rows);
+      state.compareCounts = {
+        added: number(response.added),
+        removed: number(response.removed),
+        matching: number(response.matching),
+        changed: number(response.changed),
+      };
       state.compareExpanded.clear();
+      elements.compareKindFilter.value = '';
+      updateCompareLevelOptions(state.compareResults);
       renderCompare();
-      const counts = Object.fromEntries(['added', 'removed', 'changed'].map((status) => [
-        status, state.compareResults.filter((item) => item.status === status).length,
-      ]));
-      elements.compareStatus.textContent = `对比完成：新增 ${formatCount(counts.added)} 种、消失 ${formatCount(counts.removed)} 种、数量显著变化 ${formatCount(counts.changed)} 种。`;
+      const counts = state.compareCounts;
+      elements.compareStatus.textContent = `对比完成：新增 ${formatCount(counts.added)} 行、消失 ${formatCount(counts.removed)} 行、变化 ${formatCount(counts.changed)} 行、相同 ${formatCount(counts.matching)} 行。`;
     } catch (error) {
       state.compareResults = [];
       elements.compareResults.innerHTML = '';
@@ -1245,6 +1293,36 @@
       elements.compareResults.setAttribute('aria-busy', 'false');
       elements.compareRun.disabled = false;
     }
+  }
+
+  function exportCompareMarkdown() {
+    const kindLabels = { added: '新增', removed: '消失', changed: '变化', matching: '相同' };
+    const markdownCell = (value) => String(value ?? '—')
+      .replace(/\|/g, '\\|')
+      .replace(/\r?\n/g, '<br>');
+    const location = (entry) => entry ? `${entry.source}:${entry.line_number}` : '—';
+    const original = (entry) => entry ? (entry.raw || entry.message || '') : '—';
+    const rows = filteredCompareRows().map(({ item }) => `| ${kindLabels[item.kind] || item.kind} | ${markdownCell(item.timestamp || '')} | ${markdownCell(location(item.left))} | ${markdownCell(original(item.left))} | ${markdownCell(location(item.right))} | ${markdownCell(original(item.right))} |`);
+    const markdown = [
+      '# 日志对比',
+      '',
+      `- 基准日志：${markdownCell(elements.compareBaseline.value)}`,
+      `- 对比日志：${markdownCell(elements.compareCandidate.value)}`,
+      `- 当前结果：${rows.length} 行`,
+      '',
+      '| 变化类型 | 时间 | 基准位置 | 基准原文 | 对比位置 | 对比原文 |',
+      '| --- | --- | --- | --- | --- | --- |',
+      ...rows,
+      '',
+    ].join('\n');
+    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'logloom-compare.md';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
   async function importCompareFile(event, target) {
@@ -1263,6 +1341,7 @@
       target.value = response.source;
       state.compareResults = [];
       state.compareExpanded.clear();
+      elements.compareExport.disabled = true;
       elements.compareResults.innerHTML = '';
       elements.compareStatus.textContent = `已导入 ${response.source}（${formatCount(response.count)} 条日志），选择另一份日志后开始对比。`;
       if (state.view === 'compare') setView('compare');
@@ -1796,12 +1875,9 @@
   });
   elements.reset.addEventListener('click', () => {
     elements.searchForm.reset();
-<<<<<<< HEAD
     state.untimestampedOnly = false;
     renderTimelineControls();
-=======
     setExceptionSummary('', { runSearch: false });
->>>>>>> origin/main
     clearTimelineSelection({ clearRange: true });
     elements.timelineStatus.textContent = '已清除时间范围。';
     search();

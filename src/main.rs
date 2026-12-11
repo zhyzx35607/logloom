@@ -1,16 +1,12 @@
 use logloom::{
-<<<<<<< HEAD
-    compare_log_sources, context_window::context_for_line, log_level_insights::level_insights,
-    recommended_granularity, time_navigation::parse_timestamp, Bookmark, BookmarkFilter,
-    BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter, VolumeTimelineGranularity,
-=======
     compare_log_sources,
     context_window::context_for_line,
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
-    time_navigation::timeline_buckets,
+    recommended_granularity,
+    time_navigation::parse_timestamp,
     Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter,
->>>>>>> origin/main
+    VolumeTimelineGranularity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -769,15 +765,47 @@ fn serve_request(mut request: Request, state: &SharedState) {
         }
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();
-<<<<<<< HEAD
-            let ids = filtered_search_ids(&state.store, &query);
-            let total = ids.len();
-=======
             let filter = search_filter(&query);
             let summary_filter = query.get("summary").filter(|value| !value.is_empty());
-            let (total, results) =
+            let (_, results) =
                 event_aware_search(&state.store, &filter, summary_filter.map(String::as_str));
->>>>>>> origin/main
+            let selected_ids = query.get("ids").map(|value| {
+                value
+                    .split(',')
+                    .filter_map(|id| id.parse::<usize>().ok())
+                    .collect::<HashSet<_>>()
+            });
+            let only_untimestamped = untimestamped_only(&query);
+            let results = results
+                .into_iter()
+                .filter(|result| {
+                    let result_id = result
+                        .get("id")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|id| usize::try_from(id).ok());
+                    let selected = selected_ids.as_ref().is_none_or(|ids| {
+                        result_id.is_some_and(|id| ids.contains(&id))
+                            || result
+                                .get("event")
+                                .and_then(|event| event.get("lines"))
+                                .and_then(serde_json::Value::as_array)
+                                .is_some_and(|lines| {
+                                    lines.iter().any(|line| {
+                                        line.get("id")
+                                            .and_then(serde_json::Value::as_u64)
+                                            .and_then(|id| usize::try_from(id).ok())
+                                            .is_some_and(|id| ids.contains(&id))
+                                    })
+                                })
+                    });
+                    let timestamp_matches = !only_untimestamped
+                        || result_id
+                            .and_then(|id| state.store.entries.get(id))
+                            .is_some_and(is_untimestamped);
+                    selected && timestamp_matches
+                })
+                .collect::<Vec<_>>();
+            let total = results.len();
             let offset = query
                 .get("offset")
                 .and_then(|value| value.parse().ok())
@@ -1213,7 +1241,6 @@ fn search_filter(query: &HashMap<String, String>) -> SearchFilter {
     }
 }
 
-<<<<<<< HEAD
 fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec<usize> {
     let selected_ids = query.get("ids").map(|value| {
         value
@@ -1259,7 +1286,8 @@ fn timeline_filter(query: &HashMap<String, String>) -> SearchFilter {
         value: optional("value"),
         ..SearchFilter::default()
     }
-=======
+}
+
 fn events_from_store(store: &LogStore) -> Vec<MultilineEvent> {
     let mut sources = Vec::<(String, Vec<(usize, String)>)>::new();
     let mut source_indexes = HashMap::<&str, usize>::new();
@@ -1393,7 +1421,6 @@ fn event_aware_search(
         }
     }
     (results.len(), results)
->>>>>>> origin/main
 }
 
 struct SourceLineIndex<'a> {

@@ -86,15 +86,31 @@ pub fn compare_files(
     left: impl AsRef<Path>,
     right: impl AsRef<Path>,
 ) -> io::Result<ComparisonResult> {
+    compare_files_with_normalization(left, right, true)
+}
+
+/// 从两个文件读取日志并进行比较，可选择是否对内容进行规范化。
+pub fn compare_files_with_normalization(
+    left: impl AsRef<Path>,
+    right: impl AsRef<Path>,
+    normalize: bool,
+) -> io::Result<ComparisonResult> {
     let left = left.as_ref();
     let right = right.as_ref();
+    if left.canonicalize()? == right.canonicalize()? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "两份日志不能是同一个文件",
+        ));
+    }
     let mut store = LogStore::new();
     store.load_path(left)?;
     store.load_path(right)?;
-    Ok(compare_sources(
+    Ok(compare_sources_with_normalization(
         &store,
         &left.display().to_string(),
         &right.display().to_string(),
+        normalize,
     ))
 }
 
@@ -103,6 +119,16 @@ pub fn compare_sources(
     store: &LogStore,
     left_source: &str,
     right_source: &str,
+) -> ComparisonResult {
+    compare_sources_with_normalization(store, left_source, right_source, true)
+}
+
+/// 比较一个 [`LogStore`] 中的两个来源，可选择是否对内容进行规范化。
+pub fn compare_sources_with_normalization(
+    store: &LogStore,
+    left_source: &str,
+    right_source: &str,
+    normalize: bool,
 ) -> ComparisonResult {
     let left = store
         .entries
@@ -116,7 +142,7 @@ pub fn compare_sources(
         .filter(|entry| entry.source == right_source)
         .cloned()
         .collect::<Vec<_>>();
-    compare_entries(left_source, right_source, &left, &right)
+    compare_entries_with_normalization(left_source, right_source, &left, &right, normalize)
 }
 
 /// 比较两组已解析日志。该函数适合网页导入等已经拥有 [`LogEntry`] 的调用方。
@@ -126,8 +152,19 @@ pub fn compare_entries(
     left: &[LogEntry],
     right: &[LogEntry],
 ) -> ComparisonResult {
-    let mut left_by_key = group_entries(left);
-    let mut right_by_key = group_entries(right);
+    compare_entries_with_normalization(left_source, right_source, left, right, true)
+}
+
+/// 比较两组已解析日志，可选择是否对内容进行规范化。
+pub fn compare_entries_with_normalization(
+    left_source: &str,
+    right_source: &str,
+    left: &[LogEntry],
+    right: &[LogEntry],
+    normalize: bool,
+) -> ComparisonResult {
+    let mut left_by_key = group_entries(left, normalize);
+    let mut right_by_key = group_entries(right, normalize);
     let mut rows = Vec::new();
 
     // 同一时间点先按内容配对，避免重复时间戳下不同顺序的相同行被误判为变化。
@@ -146,7 +183,7 @@ pub fn compare_entries(
         let mut right_by_content: HashMap<String, VecDeque<usize>> = HashMap::new();
         for &right_index in &right_indexes {
             right_by_content
-                .entry(content_key(&right[right_index]))
+                .entry(comparison_content_key(&right[right_index], normalize))
                 .or_default()
                 .push_back(right_index);
         }
@@ -154,7 +191,7 @@ pub fn compare_entries(
         let mut matched_right = HashSet::new();
         for &left_index in &left_indexes {
             let left_entry = &left[left_index];
-            let key = content_key(left_entry);
+            let key = comparison_content_key(left_entry, normalize);
             let Some(right_index) = right_by_content.get_mut(&key).and_then(VecDeque::pop_front)
             else {
                 continue;
@@ -162,8 +199,8 @@ pub fn compare_entries(
             let right_entry = &right[right_index];
             matched_left.insert(left_index);
             matched_right.insert(right_index);
-            remove_group_entry(&mut left_by_key, left_entry);
-            remove_group_entry(&mut right_by_key, right_entry);
+            remove_group_entry(&mut left_by_key, left_entry, normalize);
+            remove_group_entry(&mut right_by_key, right_entry, normalize);
             rows.push(ComparisonRow {
                 kind: ComparisonKind::Matching,
                 normalized_key: key,
@@ -184,14 +221,14 @@ pub fn compare_entries(
         for (left_index, right_index) in unmatched_left.iter().zip(unmatched_right.iter()) {
             let left_entry = &left[*left_index];
             let right_entry = &right[*right_index];
-            remove_group_entry(&mut left_by_key, left_entry);
-            remove_group_entry(&mut right_by_key, right_entry);
+            remove_group_entry(&mut left_by_key, left_entry, normalize);
+            remove_group_entry(&mut right_by_key, right_entry, normalize);
             rows.push(ComparisonRow {
                 kind: ComparisonKind::Changed,
                 normalized_key: format!(
                     "{} => {}",
-                    content_key(left_entry),
-                    content_key(right_entry)
+                    comparison_content_key(left_entry, normalize),
+                    comparison_content_key(right_entry, normalize)
                 ),
                 timestamp: row_timestamp(Some(left_entry), Some(right_entry)),
                 left: Some(left_entry.clone()),
@@ -274,19 +311,33 @@ pub fn compare_entries(
 
 /// 返回一条日志的规范化内容键。
 pub fn content_key(entry: &LogEntry) -> String {
-    let level = entry
-        .level
-        .as_deref()
-        .map(|level| level.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    format!("{level}\u{1f}|{}", normalize_message(&entry.message))
+    comparison_content_key(entry, true)
 }
 
-fn group_entries(entries: &[LogEntry]) -> BTreeMap<String, Vec<LogEntry>> {
+fn comparison_content_key(entry: &LogEntry, normalize: bool) -> String {
+    let (level, message) = if normalize {
+        (
+            entry
+                .level
+                .as_deref()
+                .map(|level| level.trim().to_ascii_lowercase())
+                .unwrap_or_default(),
+            normalize_message(&entry.message),
+        )
+    } else {
+        (
+            entry.level.as_deref().unwrap_or_default().to_string(),
+            entry.message.clone(),
+        )
+    };
+    format!("{level}\u{1f}|{message}")
+}
+
+fn group_entries(entries: &[LogEntry], normalize: bool) -> BTreeMap<String, Vec<LogEntry>> {
     let mut groups = BTreeMap::new();
     for entry in entries {
         groups
-            .entry(content_key(entry))
+            .entry(comparison_content_key(entry, normalize))
             .or_insert_with(Vec::new)
             .push(entry.clone());
     }
@@ -311,8 +362,12 @@ fn timestamp_indexes(entries: &[LogEntry]) -> HashMap<i64, Vec<usize>> {
     indexes
 }
 
-fn remove_group_entry(groups: &mut BTreeMap<String, Vec<LogEntry>>, entry: &LogEntry) {
-    let key = content_key(entry);
+fn remove_group_entry(
+    groups: &mut BTreeMap<String, Vec<LogEntry>>,
+    entry: &LogEntry,
+    normalize: bool,
+) {
+    let key = comparison_content_key(entry, normalize);
     let Some(entries) = groups.get_mut(&key) else {
         return;
     };
@@ -466,7 +521,9 @@ fn digits(bytes: &[u8], start: usize, length: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{compare_sources, ComparisonKind};
+    use super::{
+        compare_files, compare_sources, compare_sources_with_normalization, ComparisonKind,
+    };
     use crate::LogStore;
 
     #[test]
@@ -500,6 +557,41 @@ mod tests {
         assert_eq!(result.matching, 1);
         assert_eq!(result.added, 0);
         assert_eq!(result.removed, 0);
+    }
+
+    #[test]
+    fn disabling_normalization_preserves_timestamp_number_and_case_differences() {
+        let mut store = LogStore::new();
+        store.append_line("left", 1, "2026-12-10T10:00:00Z ERROR User 123 failed");
+        store.append_line("right", 1, "2026-12-11T11:00:00Z error user 456 failed");
+
+        let result = compare_sources_with_normalization(&store, "left", "right", false);
+        assert_eq!(result.matching, 0);
+        assert_eq!(result.added, 1);
+        assert_eq!(result.removed, 1);
+    }
+
+    #[test]
+    fn rejects_the_same_file_even_when_paths_use_different_spelling() {
+        let left = std::path::Path::new(file!());
+        let right = left.parent().unwrap().join("./mod.rs");
+        let error = compare_files(left, right).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("同一个文件"));
+    }
+
+    #[test]
+    fn occurrence_count_differences_are_added_or_removed_rows() {
+        let mut store = LogStore::new();
+        store.append_line("before", 1, "ERROR connection refused");
+        store.append_line("before", 2, "ERROR connection refused");
+        store.append_line("after", 1, "ERROR connection refused");
+
+        let result = compare_sources(&store, "before", "after");
+        assert_eq!(result.matching, 1);
+        assert_eq!(result.removed, 1);
+        assert_eq!(result.added, 0);
+        assert_eq!(result.changed, 0);
     }
 
     #[test]
