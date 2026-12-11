@@ -16,6 +16,23 @@ pub struct SavedSearch {
     pub source: Option<String>,
 }
 
+impl SavedSearch {
+    /// 将保存的条件转换为普通搜索所使用的筛选器。
+    pub fn to_filter(&self) -> crate::SearchFilter {
+        crate::SearchFilter {
+            query: self.query.clone(),
+            level: self.level.clone(),
+            source: self.source.clone(),
+            ..crate::SearchFilter::default()
+        }
+    }
+
+    /// 在已加载的日志中执行此搜索，返回命中日志的索引。
+    pub fn matching_ids(&self, logs: &crate::LogStore) -> Vec<usize> {
+        logs.search(&self.to_filter())
+    }
+}
+
 #[derive(Debug)]
 pub struct SavedSearchStore {
     path: PathBuf,
@@ -246,6 +263,40 @@ mod tests {
         store.create("错误", "timeout", None, None).unwrap();
         assert!(store.create("错误", "failed", None, None).is_err());
         assert_eq!(store.all().len(), 1);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn saved_search_runs_keyword_level_and_source_filters() {
+        let path = temporary_path();
+        let mut searches = SavedSearchStore::open(&path).unwrap();
+        let saved = searches
+            .create(
+                "数据库连接失败",
+                "connection refused",
+                Some("ERROR".to_string()),
+                Some("api.log".to_string()),
+            )
+            .unwrap();
+
+        let mut logs = crate::LogStore::new();
+        let expected = logs.append_line(
+            "api.log",
+            1,
+            r#"{"level":"ERROR","message":"database connection refused"}"#,
+        );
+        logs.append_line(
+            "api.log",
+            2,
+            r#"{"level":"INFO","message":"database connection refused"}"#,
+        );
+        logs.append_line(
+            "worker.log",
+            1,
+            r#"{"level":"ERROR","message":"database connection refused"}"#,
+        );
+
+        assert_eq!(saved.matching_ids(&logs), vec![expected]);
         let _ = fs::remove_file(path);
     }
 }

@@ -619,6 +619,15 @@ try:
     assert restarted_result['results'][0]['line_number'] == 6, restarted_result
     assert '数据库连接池耗尽' in restarted_result['results'][0]['message'], restarted_result
 
+    cli_help = subprocess.check_output([binary, 'saved-searches', '--help'], text=True)
+    assert '用法：' in cli_help and 'saved-searches list' in cli_help and 'saved-searches run' in cli_help, cli_help
+    cli_list = subprocess.check_output([
+        binary, 'saved-searches', 'list', '--json', '--store', saved_search_store,
+    ], env=restart_env, text=True)
+    listed_searches = json.loads(cli_list)
+    assert len(listed_searches) == 1 and listed_searches[0]['id'] == created['id'], listed_searches
+    assert listed_searches[0]['name'] == '数据库连接池错误', listed_searches
+
     cli_result = subprocess.check_output([
         binary, 'saved-searches', 'run', '数据库连接池错误', '--store', saved_search_store,
     ], cwd=fixture_dir, env=restart_env, text=True)

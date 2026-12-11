@@ -5,7 +5,7 @@
 
 use logloom::{
     context_window::context_for_line, request_trail::build_request_trail, Bookmark, BookmarkFilter,
-    BookmarkStore, LogStore, SavedSearch, SavedSearchStore, SearchFilter,
+    BookmarkStore, LogStore, SavedSearch, SavedSearchStore,
 };
 use std::path::PathBuf;
 
@@ -196,11 +196,13 @@ fn run_saved_searches(args: &[String]) -> Result<(), String> {
 
     let mut store_path = None;
     let mut json = false;
+    let mut help = false;
     let mut positional = Vec::new();
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
             "--json" => json = true,
+            "-h" | "--help" => help = true,
             "--store" => {
                 index += 1;
                 let value = args
@@ -216,6 +218,10 @@ fn run_saved_searches(args: &[String]) -> Result<(), String> {
             value => positional.push(value.to_string()),
         }
         index += 1;
+    }
+    if help {
+        print_saved_search_help();
+        return Ok(());
     }
 
     let path = store_path.unwrap_or_else(|| {
@@ -298,14 +304,8 @@ fn run_saved_search(
             .load_path(std::path::Path::new(&path))
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
-    let filter = SearchFilter {
-        query: saved.query.clone(),
-        level: saved.level.clone(),
-        source: saved.source.clone(),
-        ..SearchFilter::default()
-    };
-    Ok(store
-        .search(&filter)
+    Ok(saved
+        .matching_ids(&store)
         .into_iter()
         .filter_map(|id| store.entries.get(id).cloned())
         .collect())
@@ -331,7 +331,7 @@ fn print_saved_searches(searches: &[SavedSearch]) {
 
 fn print_saved_search_help() {
     println!(
-        "logloom saved-searches — 查看和执行已保存搜索\n\n用法：\n  logloom saved-searches list [--json] [--store <文件>]\n  logloom saved-searches run <名称或 ID> [日志文件...] [--store <文件>]\n\n限定单个文件的搜索会自动读取该文件。未限定文件的搜索需在命令中提供日志文件。执行结果包含原始日志行，可继续使用 logloom context 查看上下文，以及 logloom bookmarks 查看已有书签。\n\n示例：\n  logloom saved-searches list\n  logloom saved-searches run '数据库连接错误'\n  logloom saved-searches run '所有错误' ./app.log ./worker.log"
+        "logloom saved-searches — 查看和执行已保存搜索\n\n用法：\n  logloom saved-searches list [--json] [--store <文件>]\n  logloom saved-searches run <名称或 ID> [日志文件...] [--store <文件>]\n\nlist 按名称列出已保存搜索及其 ID、关键词、级别和文件范围；run 可使用名称或 ID 执行。限定了文件范围的搜索会自动读取该文件；未限定文件的搜索需在命令中提供一个或多个日志文件。结果包含文件和行号，可用 logloom context --file <文件> --line <行号> 展开上下文，也可用 logloom bookmarks 查看已保存线索。搜索文件默认是当前目录下的 .logloom-saved-searches.json，也可用 LOGLOOM_SAVED_SEARCHES 或 --store 指定。\n\n示例：\n  logloom saved-searches list\n  logloom saved-searches run '数据库连接错误'\n  logloom saved-searches run 1\n  logloom saved-searches run '所有错误' ./app.log ./worker.log"
     );
 }
 
