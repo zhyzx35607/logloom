@@ -1,7 +1,7 @@
 use logloom::{
     compare_sources, context_window::context_for_line, log_level_insights::level_insights,
     time_navigation::timeline_buckets, Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore,
-    SearchFilter,
+    SavedSearchStore, SearchFilter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -25,6 +25,7 @@ struct AppState {
     store: LogStore,
     sources: Vec<String>,
     bookmarks: BookmarkStore,
+    saved_searches: SavedSearchStore,
 }
 
 struct Options {
@@ -129,10 +130,13 @@ fn run() -> Result<(), String> {
 
     let bookmarks =
         BookmarkStore::open_default().map_err(|error| format!("读取书签存储失败：{error}"))?;
+    let saved_searches =
+        SavedSearchStore::open_default().map_err(|error| format!("读取已保存搜索失败：{error}"))?;
     let state = Arc::new(RwLock::new(AppState {
         store,
         sources,
         bookmarks,
+        saved_searches,
     }));
     let server =
         Server::http("127.0.0.1:0").map_err(|error| format!("启动本地服务失败：{error}"))?;
@@ -463,7 +467,11 @@ fn serve_request(mut request: Request, state: &SharedState) {
         .map_or((request_url.as_str(), ""), |(path, query)| (path, query));
     let query = parse_query(query_string);
 
-    if method != Method::Get && method != Method::Post && method != Method::Delete {
+    if method != Method::Get
+        && method != Method::Post
+        && method != Method::Patch
+        && method != Method::Delete
+    {
         respond(
             request,
             Response::from_string("").with_status_code(StatusCode(405)),
@@ -679,6 +687,145 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 request,
                 json_response(&json!({"total": total, "results": results})),
             );
+        }
+        (Method::Get, "/api/saved-searches") => {
+            let state = state.read().unwrap();
+            respond(
+                request,
+                json_response(&json!({"results": state.saved_searches.all()})),
+            );
+        }
+        (Method::Post, "/api/saved-searches") => {
+            #[derive(Deserialize)]
+            struct SavedSearchRequest {
+                name: String,
+                #[serde(default)]
+                query: String,
+                level: Option<String>,
+                source: Option<String>,
+            }
+
+            let mut body = String::new();
+            if let Err(error) = request.as_reader().read_to_string(&mut body) {
+                respond(
+                    request,
+                    Response::from_string(format!("读取已保存搜索失败：{error}"))
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let input = match serde_json::from_str::<SavedSearchRequest>(&body) {
+                Ok(input) => input,
+                Err(error) => {
+                    respond(
+                        request,
+                        Response::from_string(format!("已保存搜索请求格式错误：{error}"))
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+            let mut state = state.write().unwrap();
+            match state
+                .saved_searches
+                .create(&input.name, &input.query, input.level, input.source)
+            {
+                Ok(search) => respond(request, json_response(&json!({"search": search}))),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(format!("保存搜索失败：{error}"))
+                        .with_status_code(StatusCode(400)),
+                ),
+            }
+        }
+        (Method::Post, path)
+            if path.starts_with("/api/saved-searches/") && path.ends_with("/run") =>
+        {
+            let id = path
+                .trim_start_matches("/api/saved-searches/")
+                .trim_end_matches("/run");
+            let id = decode_component(id);
+            let state = state.read().unwrap();
+            let Some(saved) = state.saved_searches.get(&id) else {
+                respond(
+                    request,
+                    Response::from_string("找不到已保存搜索").with_status_code(StatusCode(404)),
+                );
+                return;
+            };
+            let filter = SearchFilter {
+                query: saved.query.clone(),
+                level: saved.level.clone(),
+                source: saved.source.clone(),
+                ..SearchFilter::default()
+            };
+            let ids = state.store.search(&filter);
+            let total = ids.len();
+            let results = ids
+                .iter()
+                .filter_map(|id| state.store.entries.get(*id))
+                .collect::<Vec<_>>();
+            respond(
+                request,
+                json_response(&json!({"total": total, "results": results})),
+            );
+        }
+        (Method::Patch, path) if path.starts_with("/api/saved-searches/") => {
+            #[derive(Deserialize)]
+            struct RenameRequest {
+                name: String,
+            }
+
+            let id = decode_component(path.trim_start_matches("/api/saved-searches/"));
+            let mut body = String::new();
+            if let Err(error) = request.as_reader().read_to_string(&mut body) {
+                respond(
+                    request,
+                    Response::from_string(format!("读取搜索名称失败：{error}"))
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let input = match serde_json::from_str::<RenameRequest>(&body) {
+                Ok(input) => input,
+                Err(error) => {
+                    respond(
+                        request,
+                        Response::from_string(format!("搜索名称请求格式错误：{error}"))
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+            let mut state = state.write().unwrap();
+            match state.saved_searches.rename(&id, &input.name) {
+                Ok(Some(search)) => respond(request, json_response(&json!({"search": search}))),
+                Ok(None) => respond(
+                    request,
+                    Response::from_string("找不到已保存搜索").with_status_code(StatusCode(404)),
+                ),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(format!("重命名搜索失败：{error}"))
+                        .with_status_code(StatusCode(400)),
+                ),
+            }
+        }
+        (Method::Delete, path) if path.starts_with("/api/saved-searches/") => {
+            let id = decode_component(path.trim_start_matches("/api/saved-searches/"));
+            let mut state = state.write().unwrap();
+            match state.saved_searches.remove(&id) {
+                Ok(true) => respond(request, json_response(&json!({"deleted": true}))),
+                Ok(false) => respond(
+                    request,
+                    Response::from_string("找不到已保存搜索").with_status_code(StatusCode(404)),
+                ),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(format!("删除搜索失败：{error}"))
+                        .with_status_code(StatusCode(500)),
+                ),
+            }
         }
         (Method::Get, "/api/context") => {
             let state = state.read().unwrap();

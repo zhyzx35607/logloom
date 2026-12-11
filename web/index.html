@@ -90,6 +90,16 @@
                 <button id="reset-button" class="reset-button" type="button">重置筛选</button>
               </div>
             </form>
+            <section class="saved-searches" aria-label="已保存的搜索">
+              <div class="saved-searches-heading">
+                <strong>常用搜索</strong>
+                <button id="save-search-button" class="button button-secondary" type="button">保存当前搜索</button>
+              </div>
+              <p id="saved-search-status" class="saved-search-status" role="status" aria-live="polite"></p>
+              <div id="saved-search-list" class="saved-search-list" aria-live="polite">
+                <span class="saved-search-empty">正在读取已保存的搜索…</span>
+              </div>
+            </section>
           </section>
 
           <section id="timeline-panel" class="timeline-panel" aria-label="日志时间分布">

@@ -23,6 +23,7 @@
     view: 'logs',
     bookmarks: [],
     bookmarksLoaded: false,
+    savedSearches: [],
     expandedBookmarkContexts: new Set(),
     bookmarkContextRanges: new Map(),
     bookmarkContextVersions: new Map(),
@@ -51,6 +52,9 @@
     field: document.querySelector('#field-filter'),
     value: document.querySelector('#value-filter'),
     reset: document.querySelector('#reset-button'),
+    saveSearch: document.querySelector('#save-search-button'),
+    savedSearchList: document.querySelector('#saved-search-list'),
+    savedSearchStatus: document.querySelector('#saved-search-status'),
     export: document.querySelector('#export-button'),
     tail: document.querySelector('#tail-button'),
     tailPause: document.querySelector('#tail-pause-button'),
@@ -167,6 +171,118 @@
     }
     return response.json();
   }
+
+  function setSavedSearchStatus(message, isError = false) {
+    elements.savedSearchStatus.textContent = message;
+    elements.savedSearchStatus.classList.toggle('error', isError);
+  }
+
+  function renderSavedSearches() {
+    elements.savedSearchList.innerHTML = state.savedSearches.length
+      ? state.savedSearches.map((savedSearch) => {
+        const description = [
+          savedSearch.query || savedSearch.q || '不限关键词',
+          savedSearch.level || '全部级别',
+          savedSearch.source || '全部文件',
+        ].join(' · ');
+        return `<article class="saved-search-item" data-id="${escapeHtml(savedSearch.id)}">
+          <button type="button" class="saved-search-run" data-action="run" title="${escapeHtml(description)}"><span>${escapeHtml(savedSearch.name)}</span><small>${escapeHtml(description)}</small></button>
+          <div class="saved-search-actions"><button type="button" class="saved-search-action" data-action="rename">重命名</button><button type="button" class="saved-search-action danger" data-action="delete">删除</button></div>
+        </article>`;
+      }).join('')
+      : '<span class="saved-search-empty">还没有保存的搜索</span>';
+  }
+
+  async function loadSavedSearches() {
+    const response = await api('/api/saved-searches');
+    state.savedSearches = asArray(response.results ?? response.saved_searches ?? response);
+    renderSavedSearches();
+  }
+
+  async function saveCurrentSearch() {
+    const name = window.prompt('为当前搜索输入名称');
+    if (!name?.trim()) return;
+    const savedSearch = {
+      name: name.trim(),
+      query: elements.query.value.trim(),
+      level: elements.level.value,
+      source: elements.source.value,
+    };
+    try {
+      await api('/api/saved-searches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(savedSearch),
+      });
+      await loadSavedSearches();
+      setSavedSearchStatus(`已保存“${savedSearch.name}”`);
+    } catch (error) {
+      setSavedSearchStatus(`保存失败：${error.message}`, true);
+    }
+  }
+
+  async function renameSavedSearch(savedSearch) {
+    const name = window.prompt('修改搜索名称', savedSearch.name);
+    if (!name?.trim() || name.trim() === savedSearch.name) return;
+    try {
+      await api(`/api/saved-searches/${encodeURIComponent(savedSearch.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      await loadSavedSearches();
+      setSavedSearchStatus(`已重命名为“${name.trim()}”`);
+    } catch (error) {
+      setSavedSearchStatus(`重命名失败：${error.message}`, true);
+    }
+  }
+
+  async function deleteSavedSearch(savedSearch) {
+    if (!window.confirm(`删除已保存的搜索“${savedSearch.name}”？`)) return;
+    try {
+      await api(`/api/saved-searches/${encodeURIComponent(savedSearch.id)}`, { method: 'DELETE' });
+      await loadSavedSearches();
+      setSavedSearchStatus(`已删除“${savedSearch.name}”`);
+    } catch (error) {
+      setSavedSearchStatus(`删除失败：${error.message}`, true);
+    }
+  }
+
+  function selectOption(select, value, label) {
+    if (value && ![...select.options].some((option) => option.value === value)) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = value || '';
+  }
+
+  function runSavedSearch(savedSearch) {
+    elements.query.value = savedSearch.query ?? savedSearch.q ?? '';
+    selectOption(elements.level, savedSearch.level || '', savedSearch.level || '');
+    selectOption(elements.source, savedSearch.source || '', savedSearch.source || '');
+    elements.from.value = '';
+    elements.to.value = '';
+    elements.field.value = '';
+    elements.value.value = '';
+    clearTimelineSelection({ clearRange: true });
+    setView('logs');
+    setSavedSearchStatus(`已恢复“${savedSearch.name}”的搜索条件`);
+    search();
+  }
+
+  elements.saveSearch.addEventListener('click', saveCurrentSearch);
+  elements.savedSearchList.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (!action) return;
+    const item = event.target.closest('.saved-search-item');
+    const savedSearch = state.savedSearches.find((searchItem) => String(searchItem.id) === item?.dataset.id);
+    if (!savedSearch) return;
+    if (action === 'run') runSavedSearch(savedSearch);
+    if (action === 'rename') renameSavedSearch(savedSearch);
+    if (action === 'delete') deleteSavedSearch(savedSearch);
+  });
 
   function showError(message) {
     elements.error.textContent = message;
@@ -1399,6 +1515,10 @@
     try {
       const meta = await api('/api/meta');
       renderMeta(meta);
+      loadSavedSearches().catch((error) => {
+        elements.savedSearchList.innerHTML = '<span class="saved-search-empty">暂时无法读取已保存的搜索</span>';
+        setSavedSearchStatus(`读取失败：${error.message}`, true);
+      });
       await search();
       await loadTimeline();
       if (startOnBookmarks) {

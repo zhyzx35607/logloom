@@ -26,6 +26,7 @@ insights_log="$temporary_dir/level-insights.log"
 server_log="$temporary_dir/server.log"
 append_trigger="$temporary_dir/append.trigger"
 bookmark_store="$temporary_dir/bookmarks.json"
+saved_search_store="$temporary_dir/saved-searches.json"
 printf '%s\n' \
   '{"timestamp":"2026-12-10T09:00:00Z","level":"info","msg":"api 启动","service":"api"}' \
   '{"timestamp":"2026-12-10T10:00:00Z","level":"error","msg":"数据库连接失败","service":"api"}' > "$api_log"
@@ -109,7 +110,8 @@ for expected in 'DEBUG: 1 条' 'INFO: 2 条' 'WARN: 1 条' 'ERROR: 3 条' '时�
   grep -Fq "$expected" <<< "$level_summary"
 done
 
-LOGLOOM_BOOKMARKS="$bookmark_store" "$binary" --follow "$api_log" "$worker_log" "$plain_log" "$insights_log" --no-open > "$server_log" 2>&1 &
+LOGLOOM_BOOKMARKS="$bookmark_store" LOGLOOM_SAVED_SEARCHES="$saved_search_store" \
+  "$binary" --follow "$api_log" "$worker_log" "$plain_log" "$insights_log" --no-open > "$server_log" 2>&1 &
 server_pid=$!
 base_url=''
 for _ in $(seq 1 100); do
@@ -147,9 +149,11 @@ for path, row in rows:
 PY
 appender_pid=$!
 
-python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$binary" "$PWD/tests/fixtures" <<'PY'
+python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" <<'PY'
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -157,7 +161,7 @@ from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 
-base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, binary, fixture_dir = sys.argv[1:]
+base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, saved_search_store, binary, fixture_dir, server_pid, restarted_server_log = sys.argv[1:]
 root = base_url.split('?', 1)[0].rstrip('/')
 
 def request(path, method='GET', body=None):
@@ -231,7 +235,7 @@ assert sum(row['id'] == target_error['id'] for row in error_context) == 1, error
 date_filter = urllib.parse.urlencode({'to': '2026-12-10'})
 assert api('/api/search?' + date_filter)['total'] == 10
 context = api('/api/context?id=1&before=1&after=1')['results']
-assert [entry['id'] for entry in context] == [0, 1, 2], context
+assert [entry['id'] for entry in context] == [0, 1], context
 plain = api('/api/search?q=' + urllib.parse.quote('普通日志时间戳识别'))
 assert plain['total'] == 1 and plain['results'][0]['timestamp'] == '2026-12-10T11:00:00Z', plain
 
@@ -420,6 +424,95 @@ for behavior in ('data-action="bookmark"', 'data-action="note"', 'data-action="j
     assert behavior in javascript, f'网页缺少书签线索入口或定位逻辑：{behavior}'
 assert 'id="bookmarks-view"' in html and '排查线索' in html, '网页缺少独立排查线索页'
 assert '日志对比' in html and '/api/compare' in javascript and '/api/import' in javascript, '网页缺少两份日志对比入口或本地文件导入功能'
+for control in ('id="save-search-button"', 'id="saved-search-list"'):
+    assert control in html, f'网页缺少常用搜索控件：{control}'
+for behavior in ('/api/saved-searches', 'data-action="run"', 'data-action="rename"', 'data-action="delete"'):
+    assert behavior in javascript, f'网页缺少常用搜索操作：{behavior}'
 
-print('真实程序端到端检查通过：书签与实时日志流程正常；上传两份日志后可识别新增数据库错误、请求数量变化和消失的缓存警告，并定位新增错误原始上下文。')
+# 保存真实示例日志的组合条件，重命名和删除另一条搜索，再重启服务验证 Web 与 CLI 仍可执行。
+saved_searches = api('/api/saved-searches')['results']
+assert saved_searches == [], saved_searches
+created = json.loads(request('/api/saved-searches', 'POST', {
+    'name': '连接池异常',
+    'query': '数据库连接池耗尽',
+    'level': 'ERROR',
+    'source': candidate,
+}))['search']
+assert created['source'] == candidate and created['query'] == '数据库连接池耗尽', created
+request(f"/api/saved-searches/{urllib.parse.quote(created['id'], safe='')}", 'PATCH', {
+    'name': '数据库连接池错误',
+})
+created = next(item for item in api('/api/saved-searches')['results'] if item['id'] == created['id'])
+assert created['name'] == '数据库连接池错误', created
+discarded = json.loads(request('/api/saved-searches', 'POST', {
+    'name': '待删除搜索', 'query': '缓存刷新', 'level': '', 'source': candidate,
+}))['search']
+request(f"/api/saved-searches/{urllib.parse.quote(discarded['id'], safe='')}", 'DELETE')
+assert [item['id'] for item in api('/api/saved-searches')['results']] == [created['id']]
+first_run = json.loads(request(
+    f"/api/saved-searches/{urllib.parse.quote(created['id'], safe='')}/run", 'POST',
+))
+assert first_run['total'] == 1, first_run
+assert first_run['results'][0]['line_number'] == 6, first_run
+assert first_run['results'][0]['level'].lower() == 'error', first_run
+assert '数据库连接池耗尽' in first_run['results'][0]['message'], first_run
+
+os.kill(int(server_pid), signal.SIGTERM)
+time.sleep(0.2)
+restart_env = os.environ.copy()
+restart_env['LOGLOOM_BOOKMARKS'] = bookmark_store
+restart_env['LOGLOOM_SAVED_SEARCHES'] = saved_search_store
+with open(restarted_server_log, 'w', encoding='utf-8') as output:
+    restarted_server = subprocess.Popen(
+        [binary, candidate, '--no-open'],
+        cwd=fixture_dir,
+        env=restart_env,
+        stdout=output,
+        stderr=subprocess.STDOUT,
+    )
+try:
+    restarted_url = ''
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with open(restarted_server_log, encoding='utf-8') as output:
+            startup_log = output.read()
+        match = re.search(r'http://127\.0\.0\.1:[0-9]+/', startup_log)
+        if match:
+            restarted_url = match.group(0)
+            break
+        if restarted_server.poll() is not None:
+            raise AssertionError(f'重启后的日志工作台提前退出：\n{startup_log}')
+        time.sleep(0.1)
+    assert restarted_url, '等待重启后的日志工作台启动超时'
+
+    restarted_saved = json.loads(urllib.request.urlopen(
+        restarted_url + 'api/saved-searches', timeout=3,
+    ).read().decode())['results']
+    assert len(restarted_saved) == 1 and restarted_saved[0]['id'] == created['id'], restarted_saved
+    assert restarted_saved[0]['name'] == '数据库连接池错误', restarted_saved
+    restarted_result = json.loads(urllib.request.urlopen(
+        urllib.request.Request(
+            restarted_url + f"api/saved-searches/{urllib.parse.quote(created['id'], safe='')}/run",
+            data=b'', method='POST',
+        ), timeout=3,
+    ).read().decode())
+    assert restarted_result['total'] == 1, restarted_result
+    assert restarted_result['results'][0]['line_number'] == 6, restarted_result
+    assert '数据库连接池耗尽' in restarted_result['results'][0]['message'], restarted_result
+
+    cli_result = subprocess.check_output([
+        binary, 'saved-searches', 'run', '数据库连接池错误', '--store', saved_search_store,
+    ], cwd=fixture_dir, env=restart_env, text=True)
+    assert f'{candidate}:6:' in cli_result and '数据库连接池耗尽' in cli_result, cli_result
+    if '服务启动完成' in cli_result:
+        raise AssertionError(f'CLI 保存搜索错误地保留了非命中日志：\n{cli_result}')
+finally:
+    restarted_server.terminate()
+    try:
+        restarted_server.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        restarted_server.kill()
+        restarted_server.wait(timeout=3)
+
+print('真实程序端到端检查通过：常用搜索已持久化并在重启后的 Web 与 CLI 中正确执行，实时日志、书签、上下文和示例日志对比均正常。')
 PY

@@ -5,6 +5,7 @@
 
 use logloom::{
     context_window::context_for_line, Bookmark, BookmarkFilter, BookmarkStore, LogStore,
+    SavedSearch, SavedSearchStore, SearchFilter,
 };
 use std::path::PathBuf;
 
@@ -18,6 +19,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     };
     if matches!(command, "context" | "上下文") {
         run_context(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "saved-searches" | "saved-search" | "常用搜索") {
+        run_saved_searches(&args[1..])?;
         return Ok(true);
     }
     if !matches!(
@@ -62,6 +67,157 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
 
     print_text(&bookmarks, path.as_path());
     Ok(true)
+}
+
+fn run_saved_searches(args: &[String]) -> Result<(), String> {
+    let Some(action) = args.first().map(String::as_str) else {
+        print_saved_search_help();
+        return Ok(());
+    };
+    if matches!(action, "-h" | "--help") {
+        print_saved_search_help();
+        return Ok(());
+    }
+
+    let mut store_path = None;
+    let mut json = false;
+    let mut positional = Vec::new();
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--json" => json = true,
+            "--store" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| "选项 --store 需要一个值".to_string())?;
+                store_path = Some(PathBuf::from(value));
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知已保存搜索选项：{value}\n运行 `logloom saved-searches --help` 查看用法"
+                ));
+            }
+            value => positional.push(value.to_string()),
+        }
+        index += 1;
+    }
+
+    let path = store_path.unwrap_or_else(|| {
+        std::env::var_os("LOGLOOM_SAVED_SEARCHES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(logloom::saved_searches::DEFAULT_SAVED_SEARCHES_FILE))
+    });
+    let searches = SavedSearchStore::open(&path)
+        .map_err(|error| format!("读取已保存搜索文件 {} 失败：{error}", path.display()))?;
+
+    match action {
+        "list" | "列表" => {
+            if !positional.is_empty() {
+                return Err("列表命令不接受额外参数".to_string());
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(searches.all())
+                        .map_err(|error| format!("序列化已保存搜索失败：{error}"))?
+                );
+            } else {
+                print_saved_searches(searches.all());
+            }
+        }
+        "run" | "执行" => {
+            if json {
+                return Err("执行命令不支持 --json".to_string());
+            }
+            let Some(reference) = positional.first() else {
+                return Err("执行命令需要搜索名称或 ID".to_string());
+            };
+            let saved = searches
+                .find_name_or_id(reference)
+                .ok_or_else(|| format!("找不到已保存搜索：{reference}"))?;
+            let files = &positional[1..];
+            let entries = run_saved_search(saved, files)?;
+            println!("搜索“{}”命中 {} 条日志", saved.name, entries.len());
+            for entry in entries {
+                let level = entry
+                    .level
+                    .as_deref()
+                    .map(|value| format!(" [{value}]"))
+                    .unwrap_or_default();
+                println!(
+                    "{}:{}:{level} {}",
+                    entry.source, entry.line_number, entry.raw
+                );
+            }
+        }
+        _ => return Err("请指定 list 或 run 子命令".to_string()),
+    }
+    Ok(())
+}
+
+fn run_saved_search(
+    saved: &SavedSearch,
+    files: &[String],
+) -> Result<Vec<logloom::LogEntry>, String> {
+    let paths = if let Some(source) = saved.source.as_deref() {
+        if !files.is_empty() && !files.iter().any(|file| file == source) {
+            return Err(format!(
+                "搜索“{}”限定文件为 {source}，执行时无需传文件；或传入该文件路径",
+                saved.name
+            ));
+        }
+        vec![source.to_string()]
+    } else if files.is_empty() {
+        return Err(format!(
+            "搜索“{}”未限定文件，请在名称后指定一个或多个日志文件",
+            saved.name
+        ));
+    } else {
+        files.to_vec()
+    };
+
+    let mut store = LogStore::new();
+    for path in paths {
+        store
+            .load_path(std::path::Path::new(&path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+    let filter = SearchFilter {
+        query: saved.query.clone(),
+        level: saved.level.clone(),
+        source: saved.source.clone(),
+        ..SearchFilter::default()
+    };
+    Ok(store
+        .search(&filter)
+        .into_iter()
+        .filter_map(|id| store.entries.get(id).cloned())
+        .collect())
+}
+
+fn print_saved_searches(searches: &[SavedSearch]) {
+    if searches.is_empty() {
+        println!("没有已保存的搜索");
+        return;
+    }
+    println!("已保存搜索（{} 条）", searches.len());
+    for search in searches {
+        println!("- {} [ID: {}]", search.name, search.id);
+        println!("  关键词：{}", search.query);
+        if let Some(level) = &search.level {
+            println!("  级别：{level}");
+        }
+        if let Some(source) = &search.source {
+            println!("  文件：{source}");
+        }
+    }
+}
+
+fn print_saved_search_help() {
+    println!(
+        "logloom saved-searches — 查看和执行已保存搜索\n\n用法：\n  logloom saved-searches list [--json] [--store <文件>]\n  logloom saved-searches run <名称或 ID> [日志文件...] [--store <文件>]\n\n限定单个文件的搜索会自动读取该文件。未限定文件的搜索需在命令中提供日志文件。执行结果包含原始日志行，可继续使用 logloom context 查看上下文，以及 logloom bookmarks 查看已有书签。\n\n示例：\n  logloom saved-searches list\n  logloom saved-searches run '数据库连接错误'\n  logloom saved-searches run '所有错误' ./app.log ./worker.log"
+    );
 }
 
 #[derive(Default)]

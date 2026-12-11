@@ -99,6 +99,24 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .filter-control input:focus, .filter-control select:focus { border-color: #8caef6; }
 .reset-button { height: 32px; padding: 0 5px; border: 0; color: #718096; background: transparent; font-size: 10px; white-space: nowrap; }
 .reset-button:hover { color: #3569dc; }
+.saved-searches { padding-top: 12px; margin-top: 12px; border-top: 1px solid #edf0f4; }
+.saved-searches-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.saved-searches-heading > strong { color: #657184; font-size: 10px; font-weight: 600; }
+.saved-searches-heading .button { min-height: 29px; font-size: 9px; }
+.saved-search-status { min-height: 0; margin: 0; color: #788598; font-size: 9px; }
+.saved-search-status:not(:empty) { padding-top: 7px; }
+.saved-search-status.error { color: #b84140; }
+.saved-search-list { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 8px; }
+.saved-search-item { display: flex; min-width: 0; align-items: center; gap: 7px; padding: 5px 6px 5px 9px; border: 1px solid #e6eaf0; border-radius: 5px; background: #fbfcfd; }
+.saved-search-run { display: flex; min-width: 0; max-width: min(45vw, 260px); flex-direction: column; gap: 2px; overflow: hidden; padding: 2px 0; border: 0; color: #526175; background: transparent; font-size: 10px; text-align: left; }
+.saved-search-run span, .saved-search-run small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-search-run small { color: #8a95a3; font-size: 9px; }
+.saved-search-run:hover { color: #3569dc; }
+.saved-search-actions { display: flex; align-items: center; gap: 2px; }
+.saved-search-action { min-height: 25px; padding: 0 6px; border: 0; border-radius: 3px; color: #8791a0; background: transparent; font-size: 9px; white-space: nowrap; }
+.saved-search-action:hover { color: #3569dc; background: #edf3ff; }
+.saved-search-action.danger:hover { color: #b84140; background: #fff0ef; }
+.saved-search-empty { padding: 3px 1px; color: #9ba4b0; font-size: 9px; }
 
 .timeline-panel, .level-insights-panel { padding: 14px; margin-top: 12px; border: 1px solid #e6eaf0; border-radius: 9px; background: #fff; box-shadow: 0 3px 12px rgb(20 33 51 / 2%); }
 .timeline-heading, .insights-heading, .peaks-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

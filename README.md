@@ -6,6 +6,7 @@ Logloom 是一款本地优先的日志排查工作台。运行一条命令即可
 
 - 自动识别普通文本日志和逐行 JSON 日志（JSONL），支持一次打开多个文件。
 - 全文搜索，并按时间范围、日志级别和 JSON 字段筛选。
+- 将关键词、日志级别和文件范围保存为命名搜索，可重命名、删除或一键恢复筛选条件。
 - 按 DEBUG、INFO、WARN、ERROR 等级筛选，并统计当前文件或时间范围内各级别的日志数量。
 - 汇总时间段内的日志密度和级别分布，突出异常峰值；从搜索结果、异常峰值或书签可直接展开目标行前后的日志，并逐步扩大范围。
 - 在可点击的时间分布概览中查看日志密度，选择异常时段即可筛出该时段日志并查看上下文。
@@ -141,6 +142,29 @@ logloom bookmarks --id './app.log::42'
 ### 搜索与筛选
 
 在工作台中输入关键词进行全文搜索，再组合时间范围、级别、来源和 JSON 字段条件。实时追踪时，筛选会应用于新到的日志。搜索结果中的“查看上下文”可显示目标行前后的原始日志，目标行会高亮；可逐步扩大前后范围，并跳回完整日志中的该行。异常关键词统计可直接用于快速筛选相关记录，当前结果也可导出。
+
+使用“保存当前搜索”可将当前关键词、日志级别和适用文件保存为命名搜索。保存后可直接点击名称重新应用这些条件，也可重命名或删除预设。文件范围用于限制预设适用的日志来源。执行搜索后仍可展开上下文或收藏日志。
+
+在命令行列出已保存的搜索，或查看 JSON 格式结果：
+
+```sh
+logloom saved-searches list
+logloom saved-searches list --json
+```
+
+按名称或 ID 执行预设。若预设指定了日志文件，命令会自动打开该文件；适用于所有文件的搜索可在命令后提供要搜索的日志文件：
+
+```sh
+logloom saved-searches run '数据库连接失败'
+logloom saved-searches run '错误日志' ./app.log ./worker.log
+```
+
+已保存的搜索默认写入启动命令所在目录的 `.logloom-saved-searches.json`。设置 `LOGLOOM_SAVED_SEARCHES` 可让网页工作台和命令行共用其他存储文件，`--store <文件>` 可为单次 CLI 操作指定存储位置：
+
+```sh
+LOGLOOM_SAVED_SEARCHES="$HOME/.local/share/logloom/searches.json" logloom ./app.log
+logloom saved-searches list --store ./searches.json
+```
 
 ### 查看指定日志行的前后上下文
 

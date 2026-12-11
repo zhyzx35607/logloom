@@ -319,7 +319,7 @@ mod tests {
 
         let mut store = BookmarkStore::open(&path).unwrap();
         store.upsert(bookmark.clone()).unwrap();
-        assert_eq!(store.all(), &[bookmark.clone()]);
+        assert_eq!(store.all(), std::slice::from_ref(&bookmark));
         assert!(store.contains("api.log", 2));
 
         let loaded = BookmarkStore::open(&path).unwrap();
