@@ -1,6 +1,7 @@
 use logloom::{
-    compare_sources, log_level_insights::level_insights, time_navigation::timeline_buckets,
-    Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SearchFilter,
+    compare_sources, context_window::context_for_line, log_level_insights::level_insights,
+    time_navigation::timeline_buckets, Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore,
+    SearchFilter,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -229,7 +230,7 @@ fn next_option_value(args: &[String], index: &mut usize, option: &str) -> Result
 
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索和筛选后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索和筛选后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
 }
 
@@ -683,8 +684,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let state = state.read().unwrap();
             let id = query
                 .get("id")
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(usize::MAX);
+                .and_then(|value| value.parse::<usize>().ok());
             let before = query
                 .get("before")
                 .and_then(|value| value.parse::<usize>().ok())
@@ -695,7 +695,30 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(5)
                 .min(100);
-            let results = state.store.context(id, before, after);
+            let target = id.and_then(|id| state.store.entries.get(id)).or_else(|| {
+                let source = query.get("source")?;
+                let line_number = query
+                    .get("line_number")
+                    .or_else(|| query.get("line"))?
+                    .parse::<usize>()
+                    .ok()?;
+                state
+                    .store
+                    .entries
+                    .iter()
+                    .find(|entry| entry.source == *source && entry.line_number == line_number)
+            });
+            let results = target
+                .and_then(|entry| {
+                    context_for_line(
+                        &state.store,
+                        &entry.source,
+                        entry.line_number,
+                        before,
+                        after,
+                    )
+                })
+                .unwrap_or_default();
             respond(request, json_response(&json!({"results": results})));
         }
         (Method::Get, "/api/tail") => {

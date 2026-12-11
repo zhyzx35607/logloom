@@ -81,6 +81,21 @@ if grep -Fq '级别统计信息记录' <<< "$level_filtered" || grep -Fq '级别
   printf '日志级别筛选错误地保留了非 ERROR 日志\n' >&2
   exit 1
 fi
+# 按文件和行号可直接读取命中行前后的真实原文，并标明目标行。
+context_output="$("$binary" context --file "$insights_log" --line 4 --before 2 --after 2 2>&1)"
+for line_number in 2 3 4 5 6; do
+  raw_line="$(sed -n "${line_number}p" "$insights_log")"
+  line_prefix="$insights_log:$line_number:"
+  if ! grep -Fq "$raw_line" <<< "$context_output" || ! grep -Fq "$line_prefix" <<< "$context_output"; then
+    printf '上下文缺少第 %s 行或原文不一致\n' "$line_number" >&2
+    exit 1
+  fi
+done
+grep -Fq "$insights_log:4: > $(sed -n '4p' "$insights_log")" <<< "$context_output"
+if grep -Fq "$insights_log:1:" <<< "$context_output" || grep -Fq "$insights_log:7:" <<< "$context_output"; then
+  printf '上下文返回了指定范围以外的日志\n' >&2
+  exit 1
+fi
 bounded_levels="$("$binary" "$insights_log" --level ERROR --from 2026-12-10T12:10:10Z --to 2026-12-10T12:10:15Z 2>&1)"
 grep -Fq '峰值错误记录一' <<< "$bounded_levels"
 grep -Fq '峰值错误记录二' <<< "$bounded_levels"
@@ -198,6 +213,21 @@ params = urllib.parse.urlencode({
 })
 filtered = api('/api/search?' + params)
 assert filtered['total'] == 1 and filtered['results'][0]['message'] == '数据库连接失败', filtered
+# 真实 ERROR 搜索结果的 ID 可直接用于上下文读取，行号和原始日志与文件完全一致。
+error_results = api('/api/search?' + urllib.parse.urlencode({
+    'source': insights_log,
+    'level': 'ERROR',
+}))
+assert error_results['total'] == 3, error_results
+target_error = next(row for row in error_results['results'] if row['line_number'] == 4)
+error_context = api('/api/context?' + urllib.parse.urlencode({
+    'id': target_error['id'], 'before': 2, 'after': 2,
+}))['results']
+assert [row['line_number'] for row in error_context] == [2, 3, 4, 5, 6], error_context
+for row in error_context:
+    expected = open(insights_log, encoding='utf-8').read().splitlines()[row['line_number'] - 1]
+    assert row['raw'] == expected and row['source'] == insights_log, (row, expected)
+assert sum(row['id'] == target_error['id'] for row in error_context) == 1, error_context
 date_filter = urllib.parse.urlencode({'to': '2026-12-10'})
 assert api('/api/search?' + date_filter)['total'] == 10
 context = api('/api/context?id=1&before=1&after=1')['results']

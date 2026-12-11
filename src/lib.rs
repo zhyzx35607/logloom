@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
+pub mod context_window;
 pub mod log_bookmarks;
 pub mod log_diff;
 pub mod log_level_insights;

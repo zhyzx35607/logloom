@@ -11,6 +11,8 @@
     total: 0,
     offset: 0,
     expanded: new Set(),
+    contextRanges: new Map(),
+    contextVersions: new Map(),
     tailing: false,
     tailPaused: false,
     tailPending: [],
@@ -21,6 +23,10 @@
     view: 'logs',
     bookmarks: [],
     bookmarksLoaded: false,
+    expandedBookmarkContexts: new Set(),
+    bookmarkContextRanges: new Map(),
+    bookmarkContextVersions: new Map(),
+    bookmarkContexts: new Map(),
     compareResults: [],
     compareExpanded: new Set(),
     timelineBuckets: [],
@@ -372,10 +378,10 @@
         const distribution = Object.entries(peak.levels || {}).sort((left, right) => number(right[1]) - number(left[1]))
           .slice(0, 4).map(([level, count]) => `${escapeHtml(level)} ${formatCount(count)}`).join(' · ');
         const label = `${displayTimelineTime(peak.start)} 至 ${displayTimelineTime(peak.end)}`;
-        return `<button class="level-peak-card" type="button" data-insight-peak="${index}" aria-label="筛选 ${escapeHtml(label)} 的日志并定位到 ${escapeHtml(dominant)} 峰值">
+        return `<button class="level-peak-card" type="button" data-insight-peak="${index}" aria-label="筛选 ${escapeHtml(label)} 的日志并展开 ${escapeHtml(dominant)} 峰值上下文">
           <span class="peak-rank">峰值 ${index + 1}</span><span class="peak-interval">${escapeHtml(label)}</span>
           <span class="peak-volume"><strong>${formatCount(peak.count)}</strong> 条</span><span class="peak-level ${levelClass(dominant)}">${escapeHtml(dominant)}</span>
-          <span class="peak-breakdown">${distribution || '没有已识别的级别'}</span><span class="peak-open">定位日志 ↗</span>
+          <span class="peak-breakdown">${distribution || '没有已识别的级别'}</span><span class="peak-open">查看峰值上下文 ↗</span>
         </button>`;
       }).join('')
       : '<div class="insights-empty">当前范围内没有可分析的时间戳</div>';
@@ -597,17 +603,48 @@
     }
     return lines.map((line) => {
       const current = (line.line_number !== undefined && number(line.line_number) === number(entry.line_number))
-        || number(line.id) === number(entry.id)
+        || (entry.id !== undefined && entry.id !== null && number(line.id) === number(entry.id))
         || line.current === true;
       return `<div class="context-line${current ? ' current' : ''}"><span class="context-number">${escapeHtml(line.line_number ?? '')}</span><span class="context-raw">${escapeHtml(line.raw || line.message || '')}</span></div>`;
     }).join('');
+  }
+
+  function contextRange(ranges, key) {
+    return ranges.get(key) || { before: 5, after: 5 };
+  }
+
+  function renderContextControls(range, action, idAttribute) {
+    const expandable = range.before < 100 || range.after < 100;
+    return `<div class="context-toolbar"><span>前后各 ${formatCount(range.before)} 行</span>${expandable ? `<button type="button" class="quiet-action" data-action="${action}" ${idAttribute}>扩大查看范围</button>` : '<span class="context-range-limit">已显示最大范围</span>'}</div>`;
+  }
+
+  function bookmarkContextKey(bookmark) {
+    return bookmarkStableId(bookmark);
+  }
+
+  function renderBookmarkContext(bookmark) {
+    const key = bookmarkContextKey(bookmark);
+    if (!state.expandedBookmarkContexts.has(key)) return '';
+    const range = contextRange(state.bookmarkContextRanges, key);
+    const cached = state.bookmarkContexts.get(key);
+    const context = cached && cached.before === range.before && cached.after === range.after
+      ? renderContext(cached.lines, bookmark)
+      : '<div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div>';
+    return `<div class="bookmark-context">${renderContextControls(range, 'expand-bookmark-context', `data-source="${escapeHtml(bookmark.source || '')}" data-line="${number(bookmark.line_number)}"`)}<div class="context-content">${context}</div></div>`;
+  }
+
+  function widerContext(range) {
+    return {
+      before: Math.min(100, range.before + 5),
+      after: Math.min(100, range.after + 5),
+    };
   }
 
   function card(entry) {
     const expanded = state.expanded.has(number(entry.id));
     const level = entry.level || 'LOG';
     const rawMessage = entry.message || entry.raw || '';
-    const bookmark = bookmarkFor(entry);
+    const range = contextRange(state.contextRanges, number(entry.id));
     return `<article class="log-card${expanded ? ' expanded' : ''}" data-id="${number(entry.id)}">
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="展开 ${escapeHtml(level)} 日志上下文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
@@ -616,7 +653,7 @@
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button></div>
       </div>
-      ${expanded ? `<div class="log-details"><div class="context-label">前后日志上下文</div><div class="context-content">${bookmark?.context?.length ? renderContext(bookmark.context, entry) : '<div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div>'}</div>${renderBookmarkNote(bookmark)}${renderFields(entry.fields)}</div>` : ''}
+      ${expanded ? `<div class="log-details">${renderContextControls(range, 'expand-context', `data-id="${number(entry.id)}"`)}<div class="context-content"><div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div></div>${renderBookmarkNote(bookmarkFor(entry))}${renderFields(entry.fields)}</div>` : ''}
     </article>`;
   }
 
@@ -636,6 +673,11 @@
     const html = results.map(card).join('');
     if (append) elements.list.insertAdjacentHTML('beforeend', html);
     else elements.list.innerHTML = html;
+    for (const entry of results) {
+      if (!state.expanded.has(number(entry.id))) continue;
+      const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
+      if (cardElement) loadContext(entry, cardElement);
+    }
   }
 
   function renderBookmarks() {
@@ -653,7 +695,8 @@
           <div class="bookmark-card-top"><span class="bookmark-location">${escapeHtml(bookmark.source || '日志')} <span>·</span> 第 ${escapeHtml(bookmark.line_number ?? '—')} 行</span><span class="bookmark-time">${escapeHtml(formatTimestamp(bookmark.timestamp))}</span></div>
           <div class="bookmark-message">${highlight(bookmark.message || bookmark.raw || '', query)}</div>
           ${bookmark.note ? `<div class="bookmark-note-text"><span>备注</span><p>${escapeHtml(bookmark.note)}</p></div>` : ''}
-          <div class="bookmark-card-actions"><button type="button" data-action="jump" class="button button-secondary">回到原日志</button><button type="button" data-action="note" class="quiet-action">编辑备注</button><button type="button" data-action="remove" class="quiet-action danger-action">取消收藏</button></div>
+          ${renderBookmarkContext(bookmark)}
+          <div class="bookmark-card-actions"><button type="button" data-action="toggle-bookmark-context" class="button button-secondary" aria-expanded="${state.expandedBookmarkContexts.has(bookmarkContextKey(bookmark))}">${state.expandedBookmarkContexts.has(bookmarkContextKey(bookmark)) ? '收起上下文' : '查看前后上下文'}</button><button type="button" data-action="jump" class="button button-secondary">回到原日志位置</button><button type="button" data-action="note" class="quiet-action">编辑备注</button><button type="button" data-action="remove" class="quiet-action danger-action">取消收藏</button></div>
         </article>`).join('')
       : `<div class="empty-state"><strong>${state.bookmarks.length ? '没有符合条件的线索' : '还没有排查线索'}</strong><span>${state.bookmarks.length ? '调整关键词或文件筛选条件' : '在日志行上点击“收藏”，保存排查线索'}</span></div>`;
   }
@@ -904,6 +947,57 @@
     }
   }
 
+  async function loadBookmarkContext(bookmark) {
+    const key = bookmarkContextKey(bookmark);
+    const version = (state.bookmarkContextVersions.get(key) || 0) + 1;
+    state.bookmarkContextVersions.set(key, version);
+    const range = contextRange(state.bookmarkContextRanges, key);
+    const params = new URLSearchParams({
+      source: bookmark.source || '',
+      line_number: String(bookmark.line_number ?? ''),
+      before: String(range.before),
+      after: String(range.after),
+    });
+    try {
+      const response = await api(`/api/context?${params}`);
+      if (state.bookmarkContextVersions.get(key) !== version
+        || !state.expandedBookmarkContexts.has(key)) return;
+      state.bookmarkContexts.set(key, {
+        before: range.before,
+        after: range.after,
+        lines: asArray(response.results),
+      });
+      const cardElement = elements.bookmarksList.querySelector(`.bookmark-card[data-id="${CSS.escape(key)}"]`);
+      const content = cardElement?.querySelector('.context-content');
+      if (content) content.innerHTML = renderContext(response.results, bookmark);
+    } catch (error) {
+      if (state.bookmarkContextVersions.get(key) !== version) return;
+      const cardElement = elements.bookmarksList.querySelector(`.bookmark-card[data-id="${CSS.escape(key)}"]`);
+      const content = cardElement?.querySelector('.context-content');
+      if (content) content.innerHTML = `<div class="error-banner">上下文载入失败：${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function toggleBookmarkContext(bookmark) {
+    const key = bookmarkContextKey(bookmark);
+    if (state.expandedBookmarkContexts.has(key)) {
+      state.expandedBookmarkContexts.delete(key);
+      state.bookmarkContextVersions.set(key, (state.bookmarkContextVersions.get(key) || 0) + 1);
+    } else {
+      state.expandedBookmarkContexts.add(key);
+    }
+    renderBookmarks();
+    if (state.expandedBookmarkContexts.has(key)) loadBookmarkContext(bookmark);
+  }
+
+  function expandBookmarkContext(bookmark) {
+    const key = bookmarkContextKey(bookmark);
+    state.bookmarkContextRanges.set(key, widerContext(contextRange(state.bookmarkContextRanges, key)));
+    state.bookmarkContexts.delete(key);
+    renderBookmarks();
+    loadBookmarkContext(bookmark);
+  }
+
   async function locateBookmark(bookmark) {
     const params = new URLSearchParams({ source: bookmark.source || '', line_number: String(bookmark.line_number ?? '') });
     const response = await api(`/api/locate?${params}`);
@@ -947,22 +1041,38 @@
   }
 
   async function loadContext(entry, cardElement) {
+    const id = number(entry.id);
+    const version = (state.contextVersions.get(id) || 0) + 1;
+    state.contextVersions.set(id, version);
+    const range = contextRange(state.contextRanges, id);
     const target = cardElement.querySelector('.context-content');
     if (!target) return;
-    const params = new URLSearchParams({ id: String(entry.id), before: '5', after: '5' });
+    const params = new URLSearchParams({ id: String(entry.id), before: String(range.before), after: String(range.after) });
     try {
       const response = await api(`/api/context?${params}`);
-      if (!state.expanded.has(number(entry.id))) return;
+      if (!state.expanded.has(id) || state.contextVersions.get(id) !== version) return;
       target.innerHTML = renderContext(response.results, entry);
     } catch (error) {
+      if (state.contextVersions.get(id) !== version) return;
       target.innerHTML = `<div class="error-banner">上下文载入失败：${escapeHtml(error.message)}</div>${renderContext([], entry)}`;
     }
+  }
+
+  function expandContext(entry, cardElement) {
+    const id = number(entry.id);
+    state.contextRanges.set(id, widerContext(contextRange(state.contextRanges, id)));
+    const toolbar = cardElement.querySelector('.context-toolbar');
+    if (toolbar) toolbar.outerHTML = renderContextControls(contextRange(state.contextRanges, id), 'expand-context', `data-id="${id}"`);
+    const target = cardElement.querySelector('.context-content');
+    if (target) target.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div>';
+    loadContext(entry, cardElement);
   }
 
   function toggleContext(entry, cardElement) {
     const id = number(entry.id);
     if (state.expanded.has(id)) {
       state.expanded.delete(id);
+      state.contextVersions.set(id, (state.contextVersions.get(id) || 0) + 1);
       cardElement.classList.remove('expanded');
       cardElement.querySelector('.log-details')?.remove();
       const row = cardElement.querySelector('.log-row');
@@ -1180,7 +1290,12 @@
     if (actionButton) {
       event.preventDefault();
       event.stopPropagation();
+      const cardElement = actionButton.closest('.log-card');
       const entry = state.results.find((item) => number(item.id) === number(actionButton.dataset.id));
+      if (actionButton.dataset.action === 'expand-context' && cardElement && entry) {
+        expandContext(entry, cardElement);
+        return;
+      }
       if (!entry) return;
       clearError();
       const action = actionButton.dataset.action === 'bookmark'
@@ -1244,7 +1359,11 @@
     if (!bookmark) return;
     clearError();
     try {
-      if (actionButton.dataset.action === 'jump') {
+      if (actionButton.dataset.action === 'toggle-bookmark-context') {
+        toggleBookmarkContext(bookmark);
+      } else if (actionButton.dataset.action === 'expand-bookmark-context') {
+        expandBookmarkContext(bookmark);
+      } else if (actionButton.dataset.action === 'jump') {
         await jumpToBookmark(bookmark);
       } else if (actionButton.dataset.action === 'note') {
         const entry = await locateBookmark(bookmark);

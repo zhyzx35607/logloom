@@ -3,7 +3,9 @@
 //! 该模块只负责解析线索命令和呈现结果，书签的读写由
 //! [`crate::BookmarkStore`] 完成。这样 CLI 与内嵌网页使用同一份数据文件。
 
-use logloom::{Bookmark, BookmarkFilter, BookmarkStore};
+use logloom::{
+    context_window::context_for_line, Bookmark, BookmarkFilter, BookmarkStore, LogStore,
+};
 use std::path::PathBuf;
 
 /// 运行书签查看命令。
@@ -14,6 +16,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     let Some(command) = args.first().map(String::as_str) else {
         return Ok(false);
     };
+    if matches!(command, "context" | "上下文") {
+        run_context(&args[1..])?;
+        return Ok(true);
+    }
     if !matches!(
         command,
         "bookmarks" | "bookmark" | "clues" | "clue" | "线索"
@@ -56,6 +62,105 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
 
     print_text(&bookmarks, path.as_path());
     Ok(true)
+}
+
+#[derive(Default)]
+struct ContextOptions {
+    file: Option<PathBuf>,
+    line: Option<usize>,
+    before: usize,
+    after: usize,
+    help: bool,
+}
+
+fn run_context(args: &[String]) -> Result<(), String> {
+    let options = parse_context_options(args)?;
+    if options.help {
+        print_context_help();
+        return Ok(());
+    }
+
+    let path = options
+        .file
+        .ok_or_else(|| "上下文命令需要 --file 指定日志文件".to_string())?;
+    let line_number = options
+        .line
+        .ok_or_else(|| "上下文命令需要 --line 指定目标行号".to_string())?;
+    if line_number == 0 {
+        return Err("行号从 1 开始".to_string());
+    }
+
+    let mut store = LogStore::new();
+    store
+        .load_path(&path)
+        .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+    let source = path.display().to_string();
+    let context = context_for_line(&store, &source, line_number, options.before, options.after)
+        .ok_or_else(|| format!("文件 {} 中不存在第 {line_number} 行", path.display()))?;
+
+    for entry in context {
+        let marker = if entry.line_number == line_number {
+            ">"
+        } else {
+            " "
+        };
+        println!(
+            "{}:{}: {marker} {}",
+            entry.source, entry.line_number, entry.raw
+        );
+    }
+    Ok(())
+}
+
+fn parse_context_options(args: &[String]) -> Result<ContextOptions, String> {
+    let mut options = ContextOptions {
+        before: 10,
+        after: 10,
+        ..ContextOptions::default()
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--file" | "--文件" => {
+                options.file = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            "--line" | "--行号" => {
+                options.line = Some(parse_context_count(
+                    &next_value(args, &mut index, argument)?,
+                    argument,
+                )?);
+            }
+            "--before" | "--前" => {
+                options.before =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            "--after" | "--后" => {
+                options.after =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            _ => {
+                return Err(format!(
+                    "未知上下文选项：{argument}\n运行 `logloom context --help` 查看用法"
+                ));
+            }
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+fn parse_context_count(value: &str, option: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .map_err(|_| format!("选项 {option} 需要非负整数，收到：{value}"))
+}
+
+fn print_context_help() {
+    println!(
+        "logloom context — 查看指定日志行的前后上下文\n\n用法：\n  logloom context --file <文件> --line <行号> [选项]\n\n选项：\n  --file <文件>      指定日志文件（兼容 --文件）\n  --line <行号>      指定目标行，从 1 开始（兼容 --行号）\n  --before <数量>    显示目标行之前的行数，默认 10（兼容 --前）\n  --after <数量>     显示目标行之后的行数，默认 10（兼容 --后）\n  -h, --help         显示此帮助\n\n示例：\n  logloom context --file ./app.log --line 42 --before 10 --after 10"
+    );
 }
 
 #[derive(Default)]
