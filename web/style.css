@@ -168,6 +168,19 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .result-count { display: flex; align-items: baseline; gap: 6px; color: #8b95a4; font-size: 11px; }
 .result-count strong { color: #263142; font-family: var(--mono); font-size: 13px; font-weight: 600; }
 .result-meta { display: flex; align-items: center; gap: 12px; color: #99a1ad; font-size: 10px; }
+.exception-summary-panel { padding: 11px 12px; margin-bottom: 10px; border: 1px solid #e6eaf0; border-radius: 7px; background: #fff; }
+.exception-summary-heading { display: flex; align-items: center; gap: 9px; min-height: 24px; margin-bottom: 8px; }
+.exception-summary-heading > strong { color: #485568; font-size: 10px; font-weight: 600; }
+.exception-summary-heading > span { color: #9aa3af; font-size: 9px; }
+.exception-summary-heading .quiet-action { min-height: 24px; margin-left: auto; font-size: 9px; }
+.exception-summary-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.exception-summary-chip { display: inline-flex; align-items: center; gap: 6px; max-width: min(100%, 430px); min-height: 29px; padding: 4px 8px; border: 1px solid #e7ebf0; border-radius: 5px; color: #687487; background: #fbfcfd; text-align: left; transition: border-color .15s, color .15s, background .15s; }
+.exception-summary-chip:hover, .exception-summary-chip.selected { border-color: #bacbed; color: #42516a; background: #f5f8ff; }
+.exception-summary-chip.selected { box-shadow: inset 0 0 0 1px #d8e3f8; }
+.exception-summary-type { flex: 0 0 auto; padding: 3px 5px; border-radius: 3px; color: #a34d48; background: #fff0ef; font-family: var(--mono); font-size: 8px; font-weight: 600; }
+.exception-summary-text { overflow: hidden; color: #596577; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.exception-summary-count { flex: 0 0 auto; padding-left: 6px; border-left: 1px solid #e3e7ed; color: #8490a0; font-family: var(--mono); font-size: 8px; white-space: nowrap; }
+.exception-summary-empty { display: block; padding: 4px 1px; color: #9ba4b0; font-size: 9px; }
 .tail-new-count { color: #5d718f; white-space: nowrap; }
 .tail-new-count strong { color: #3569dc; font-family: var(--mono); font-weight: 600; }
 .follow-latest { display: inline-flex; align-items: center; gap: 5px; color: #728096; white-space: nowrap; cursor: pointer; }
@@ -184,6 +197,9 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .level-badge.info { color: #3776bd; background: #edf6ff; }
 .level-badge.debug, .level-badge.trace { color: #697589; background: #f0f2f5; }
 .log-content { min-width: 0; }
+.event-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; color: #344052; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.event-type { padding: 1px 5px; border-radius: 3px; color: #a34d48; background: #fff0ef; font-family: var(--mono); font-size: 8px; font-weight: 600; line-height: 1.6; }
+.event-summary mark { padding: 0 1px; border-radius: 2px; color: #805d13; background: #fff0bd; }
 .log-message { overflow-wrap: anywhere; color: #344052; font-size: 12px; line-height: 1.55; }
 .log-message mark { padding: 0 1px; border-radius: 2px; color: #805d13; background: #fff0bd; }
 .log-subline { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 7px; color: #9ba4b0; font-size: 9px; }
@@ -191,6 +207,8 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .source-separator { color: #d2d7de; }
 .log-time, .log-line { font-family: var(--mono); }
 .log-line { color: #9aa4b1; }
+.event-line-count, .event-occurrence-count { padding: 2px 5px; border-radius: 3px; background: #f1f3f6; font-size: 8px; white-space: nowrap; }
+.event-occurrence-count { color: #a34d48; background: #fff2f0; }
 .log-actions-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .log-actions { display: flex; align-items: center; gap: 3px; padding: 2px; border: 1px solid #edf0f4; border-radius: 5px; background: #fbfcfd; }
 .bookmark-toggle, .bookmark-note { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 25px; padding: 0 6px; border: 0; border-radius: 3px; color: #758195; background: transparent; font-size: 9px; white-space: nowrap; transition: color .15s, background .15s; }
@@ -205,6 +223,18 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .log-card.expanded .chevron { transform: rotate(180deg); }
 .log-details { padding: 11px 15px 13px 104px; border-top: 1px solid #edf0f4; background: #fbfcfd; }
 .context-label { margin-bottom: 6px; color: #8c96a4; font-size: 9px; }
+.event-details { padding-top: 12px; }
+.event-stack { overflow: hidden; padding: 7px 0; border: 1px solid #e8ecf1; border-radius: 5px; background: #fff; }
+.event-stack-line, .event-context-line { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 9px; padding: 2px 8px; color: #455165; font-family: var(--mono); font-size: 10px; line-height: 1.5; }
+.event-stack-line:nth-child(even) { background: #fbfcfd; }
+.event-stack-raw, .event-context-line code { min-width: 0; color: inherit; font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
+.event-neighbors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 10px; }
+.event-neighbor { min-width: 0; padding: 9px; border: 1px solid #e8ecf1; border-radius: 5px; background: #fff; }
+.event-neighbor > strong { display: block; margin-bottom: 6px; color: #7b8798; font-size: 9px; font-weight: 500; }
+.event-context-before, .event-context-after { display: flex; flex-direction: column; gap: 1px; }
+.event-context-line { grid-template-columns: 34px minmax(0, 1fr); padding: 2px 4px; color: #818b99; font-size: 9px; }
+.event-neighbor-empty, .event-neighbor-error { padding: 5px 4px; color: #9ba4b0; font-size: 9px; }
+.event-neighbor-error { color: #b84140; }
 .context-line { display: grid; grid-template-columns: 37px minmax(0, 1fr); gap: 8px; padding: 3px 6px; border-radius: 3px; color: #818b99; font-family: var(--mono); font-size: 10px; line-height: 1.45; }
 .context-line.current { color: #354154; background: #edf3ff; }
 .context-number { color: #a6aeba; text-align: right; }

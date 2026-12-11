@@ -131,6 +131,10 @@
               <div class="result-count"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>
               <div class="result-meta"><span id="result-range">正在建立索引</span><span id="tail-new-count" class="tail-new-count" aria-live="polite" hidden>新增 <strong>0</strong> 行</span><label class="follow-latest"><input id="follow-latest" type="checkbox" checked /><span>跟随最新</span></label><span class="meta-divider"></span><span class="keyboard-hint"><kbd>/</kbd> 聚焦搜索</span></div>
             </div>
+            <section class="exception-summary-panel" aria-label="异常堆栈摘要筛选">
+              <div class="exception-summary-heading"><strong>异常堆栈</strong><span>按异常摘要筛选，查看每次发生位置</span><button id="clear-exception-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
+              <div id="exception-summary-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在识别异常堆栈…</span></div>
+            </section>
             <details id="request-trail-tools" class="request-trail-tools">
               <summary>按请求编号查看跨文件轨迹</summary>
               <form id="request-trail-form" class="request-trail-form">

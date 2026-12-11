@@ -199,6 +199,14 @@ logloom ./worker.log --no-open
 logloom ./worker.log --check
 ```
 
+也可直接在终端按异常摘要查看堆栈事件，并统计每类摘要的出现次数：
+
+```sh
+logloom stacktraces ./worker.log
+logloom stacktraces ./app.log ./worker.log --summary 'ValueError: invalid input'
+logloom stacktraces ./app.log --json
+```
+
 事件统计只针对当前载入的日志来源和筛选条件计算。启用 `--follow` 时，完整堆栈会在其末行到达后作为一条新事件加入列表；正在写入的未闭合堆栈会等待后续行，不会提前截断正文。
 
 ### 按请求编号查看完整轨迹

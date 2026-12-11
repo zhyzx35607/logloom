@@ -750,7 +750,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let summary_filter = query.get("summary").filter(|value| !value.is_empty());
             let source_events = events
                 .iter()
-                .filter(|event| source_filter.map_or(true, |source| event.source == *source))
+                .filter(|event| source_filter.is_none_or(|source| event.source == *source))
                 .collect::<Vec<_>>();
             let counts = event_summary_counts_refs(&source_events);
             let mut summaries = counts
@@ -776,7 +776,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let line_to_id = entry_ids_by_source_line(&state.store);
             let filtered = source_events
                 .iter()
-                .filter(|event| summary_filter.map_or(true, |summary| event.summary == *summary))
+                .filter(|event| summary_filter.is_none_or(|summary| event.summary == *summary))
                 .map(|event| {
                     event_value(
                         event,
@@ -1257,7 +1257,7 @@ fn event_aware_search(
             .copied()
         {
             let event = &events[event_index];
-            if summary_filter.map_or(false, |summary| event.summary != summary)
+            if summary_filter.is_some_and(|summary| event.summary != summary)
                 || !seen_events.insert(event_index)
             {
                 continue;

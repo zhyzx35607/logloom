@@ -70,6 +70,41 @@ grep -Fq '读取 2 条日志' <<< "$check"
 grep -Fq '数据库连接失败' <<< "$check"
 grep -Fq '筛选' <<< "$check"
 
+# 用真实混合日志核对 Python、Java 事件边界、摘要次数和原始物理行号。
+python3 - "$binary" "$PWD/tests/fixtures/stacktrace.log" <<'PY'
+import json
+import subprocess
+import sys
+
+binary, fixture = sys.argv[1:]
+help_text = subprocess.check_output([binary, 'stacktraces', '--help'], text=True)
+assert '用法：' in help_text and '--summary' in help_text and '--json' in help_text, help_text
+result = json.loads(subprocess.check_output([binary, 'stacktraces', fixture, '--json'], text=True))
+assert result['total'] == 3, result
+counts = {row['summary']: row['count'] for row in result['summaries']}
+assert counts == {'ValueError: bad payload': 2,
+                  'java.lang.IllegalStateException: cache unavailable': 1}, counts
+events = result['events']
+assert [(event['kind'], event['start_line'], event['end_line']) for event in events] == [
+    ('python_traceback', 2, 7), ('java_exception', 10, 14), ('python_traceback', 17, 20),
+], events
+original = open(fixture, encoding='utf-8').read().splitlines()
+for event in events:
+    expected = original[event['start_line'] - 1:event['end_line']]
+    assert event['raw'].splitlines() == expected, event
+    assert [line['line_number'] for line in event['lines']] == list(
+        range(event['start_line'], event['end_line'] + 1)), event
+    assert [line['text'] for line in event['lines']] == expected, event
+assert events[0]['summary'] == events[2]['summary'] == 'ValueError: bad payload'
+assert 'raise ValueError("bad payload")' in events[0]['raw'], events[0]
+assert 'Caused by: java.net.SocketTimeoutException: timed out' in events[1]['raw'], events[1]
+filtered = json.loads(subprocess.check_output([
+    binary, 'stacktraces', fixture, '--summary', 'ValueError: bad payload', '--json',
+], text=True))
+assert filtered['total'] == 2 and len(filtered['events']) == 2, filtered
+assert {row['summary']: row['count'] for row in filtered['summaries']} == counts, filtered
+PY
+
 # 用真实临时日志运行 CLI 对比，逐项核对新增、消失、变化、匹配及文件行号。
 comparison_output="$($binary compare "$comparison_before" "$comparison_after" 2>&1)"
 grep -Fq '统计：新增 1 条，消失 1 条，变化 1 条，相同 1 条' <<< "$comparison_output"
@@ -148,7 +183,8 @@ for expected in 'DEBUG: 1 条' 'INFO: 2 条' 'WARN: 1 条' 'ERROR: 3 条' '时�
 done
 
 LOGLOOM_BOOKMARKS="$bookmark_store" LOGLOOM_SAVED_SEARCHES="$saved_search_store" \
-  "$binary" --follow "$api_log" "$worker_log" "$plain_log" "$insights_log" --no-open > "$server_log" 2>&1 &
+  "$binary" --follow "$api_log" "$worker_log" "$plain_log" "$insights_log" \
+  "$PWD/tests/fixtures/stacktrace.log" --no-open > "$server_log" 2>&1 &
 server_pid=$!
 base_url=''
 for _ in $(seq 1 100); do
@@ -321,9 +357,49 @@ finally:
         trail_server.wait(timeout=3)
 
 meta = api('/api/meta')
-assert meta['count'] == 11 and len(meta['sources']) == 4, meta
+assert meta['count'] == 32 and len(meta['sources']) == 5, meta
 initial_sources = {source['name']: source['count'] for source in meta['sources']}
-assert initial_sources == {api_log: 2, worker_log: 1, plain_log: 1, insights_log: 7}, initial_sources
+fixture_log = os.path.join(fixture_dir, 'stacktrace.log')
+assert initial_sources == {
+    api_log: 2, worker_log: 1, plain_log: 1, insights_log: 7, fixture_log: 21,
+}, initial_sources
+
+# HTTP 事件列表需保留异常事件边界、原始行号和按摘要统计的次数。
+events_response = api('/api/events?' + urllib.parse.urlencode({'source': fixture_log}))
+assert events_response['total'] == 3, events_response
+assert {item['summary']: item['count'] for item in events_response['summaries']} == {
+    'ValueError: bad payload': 2,
+    'java.lang.IllegalStateException: cache unavailable': 1,
+}, events_response
+events = events_response['events']
+assert [(event['kind'], event['start_line'], event['end_line']) for event in events] == [
+    ('python_traceback', 2, 7), ('java_exception', 10, 14), ('python_traceback', 17, 20),
+], events
+assert all(event['source'] == fixture_log for event in events), events
+assert [event['occurrence_count'] for event in events] == [2, 1, 2], events
+for event in events:
+    expected = open(fixture_log, encoding='utf-8').read().splitlines()[
+        event['start_line'] - 1:event['end_line']
+    ]
+    assert [line['raw'] for line in event['lines']] == expected, event
+
+# 堆栈内部的函数名搜索必须映射回完整异常事件；上下文接口仍可读前后原始日志。
+stack_search = api('/api/search?' + urllib.parse.urlencode({
+    'source': fixture_log, 'q': 'retry_job',
+}))
+assert stack_search['total'] == 1 and len(stack_search['results']) == 1, stack_search
+stack_result = stack_search['results'][0]
+assert stack_result['line_number'] == 17 and stack_result['occurrence_count'] == 2, stack_result
+assert stack_result['event']['summary'] == 'ValueError: bad payload', stack_result
+assert 'retry_job' in stack_result['event']['raw'] and 'ValueError: bad payload' in stack_result['event']['raw'], stack_result
+context = api('/api/context?' + urllib.parse.urlencode({
+    'source': fixture_log, 'line_number': 17, 'before': 1, 'after': 4,
+}))['results']
+assert [row['line_number'] for row in context] == list(range(16, 22)), context
+original = open(fixture_log, encoding='utf-8').read().splitlines()
+assert all(row['source'] == fixture_log and row['raw'] == original[row['line_number'] - 1]
+           for row in context), context
+assert context[0]['raw'].endswith('retry started') and context[-1]['raw'].endswith('retry aborted'), context
 
 # 级别统计 API 返回当前文件计数和时间峰值；峰值首条 id 可回到原始日志行。
 insight_params = urllib.parse.urlencode({

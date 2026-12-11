@@ -183,7 +183,7 @@ fn parse_java_event(
     start: usize,
 ) -> Option<(MultilineEvent, usize)> {
     let first = lines[start].1.trim();
-    let explicit_root = first.starts_with("Exception in thread ") || first.contains(".");
+    let explicit_root = java_root_exception_type(first).is_some();
     let mut index = start + 1;
     let mut seen_frame = false;
     while index < lines.len() {
@@ -205,8 +205,6 @@ fn parse_java_event(
         break;
     }
 
-    // 无包名的 `NullPointerException: ...` 只有在后面确实有 at 帧时才视为堆栈；
-    // 带包名或 "Exception in thread" 的异常即使没有帧也保留首行。
     if !seen_frame && !explicit_root {
         return None;
     }
@@ -219,7 +217,7 @@ fn parse_java_event(
         })
         .collect::<Vec<_>>();
     let summary = lines[start].1.clone();
-    let error_type = exception_type(&summary).unwrap_or_else(|| summary.trim().to_string());
+    let error_type = java_root_exception_type(&summary).unwrap_or_else(|| summary.trim().to_string());
     Some((
         build_event(
             EventKind::JavaException,
@@ -289,7 +287,7 @@ fn is_java_start(line: &str) -> bool {
     {
         return false;
     }
-    exception_type(trimmed).is_some()
+    java_root_exception_type(trimmed).is_some()
 }
 
 fn is_java_frame(line: &str) -> bool {
@@ -297,7 +295,8 @@ fn is_java_frame(line: &str) -> bool {
 }
 
 fn is_java_nested_summary(line: &str) -> bool {
-    line.starts_with("Caused by:") && exception_type(line).is_some()
+    line.strip_prefix("Caused by:")
+        .is_some_and(|summary| java_exception_type_at_start(summary.trim_start()).is_some())
 }
 
 fn is_java_suppressed(line: &str) -> bool {
@@ -322,6 +321,20 @@ fn exception_type(line: &str) -> Option<String> {
         .captures(line)
         .and_then(|captures| captures.name("type"))
         .map(|capture| capture.as_str().to_string())
+}
+
+fn java_root_exception_type(line: &str) -> Option<String> {
+    if let Some(thread) = line.strip_prefix("Exception in thread ") {
+        let thread = thread.strip_prefix('"')?;
+        let (_, exception) = thread.split_once('"')?;
+        return java_exception_type_at_start(exception.trim_start());
+    }
+    java_exception_type_at_start(line)
+}
+
+fn java_exception_type_at_start(line: &str) -> Option<String> {
+    let exception = exception_type(line)?;
+    line.starts_with(&exception).then_some(exception)
 }
 
 #[cfg(test)]
@@ -412,5 +425,15 @@ mod tests {
         assert_eq!(events[0].end_line, 2);
         assert_eq!(events[1].start_line, 4);
         assert_eq!(events[1].end_line, 5);
+    }
+
+    #[test]
+    fn timestamped_log_containing_exception_name_is_not_a_java_stack() {
+        let lines = vec![
+            "2026-12-11 10:30:00.125 ERROR retry scheduled after DatabaseException: pool busy"
+                .to_string(),
+            "2026-12-11 10:30:01.250 INFO retry completed".to_string(),
+        ];
+        assert!(detect_events(&lines).is_empty());
     }
 }
