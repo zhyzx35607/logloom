@@ -203,12 +203,15 @@ pub fn recommended_granularity<'a>(
 ) -> VolumeTimelineGranularity {
     let mut timestamps = entries
         .into_iter()
-        .filter_map(|entry| entry.timestamp.as_deref().and_then(parse_timestamp));
+        .filter_map(|entry| entry.timestamp.as_deref().and_then(parse_timestamp))
+        .filter(|timestamp| timestamp.is_finite());
     let Some(first) = timestamps.next() else {
         return VolumeTimelineGranularity::Minute;
     };
-    let maximum = timestamps.fold(first, f64::max);
-    if maximum - first <= 6.0 * HOUR_SECONDS {
+    let (minimum, maximum) = timestamps.fold((first, first), |(minimum, maximum), timestamp| {
+        (minimum.min(timestamp), maximum.max(timestamp))
+    });
+    if maximum - minimum <= 6.0 * HOUR_SECONDS {
         VolumeTimelineGranularity::Minute
     } else {
         VolumeTimelineGranularity::Hour
@@ -292,8 +295,8 @@ mod tests {
     #[test]
     fn keeps_empty_hours_and_can_recommend_hour_for_long_ranges() {
         let mut store = LogStore::new();
-        store.append_line("app.log", 1, "2026-12-10T00:01:00Z INFO first");
-        store.append_line("app.log", 2, "2026-12-10T08:01:00Z WARN last");
+        store.append_line("app.log", 1, "2026-12-10T08:01:00Z WARN last");
+        store.append_line("app.log", 2, "2026-12-10T00:01:00Z INFO first");
 
         assert_eq!(
             recommended_granularity(&store.entries),
@@ -309,10 +312,11 @@ mod tests {
     fn parses_timestamp_values_with_existing_parser_rules() {
         let mut store = LogStore::new();
         store.append_line("app.log", 1, "1702209600000 INFO epoch milliseconds");
-        store.append_line("app.log", 2, "json without usable time");
+        store.append_line("app.log", 2, r#"{"timestamp":"not-a-time","level":"info"}"#);
 
         let timeline = build_volume_timeline(&store.entries, VolumeTimelineGranularity::Hour);
         assert_eq!(timeline.timestamped_count, 1);
         assert_eq!(timeline.untimestamped_count, 1);
+        assert_eq!(timeline.untimestamped_ids, vec![1]);
     }
 }

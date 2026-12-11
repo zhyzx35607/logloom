@@ -123,7 +123,15 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .timeline-heading > div, .insights-heading > div, .peaks-heading { min-width: 0; }
 .timeline-heading strong, .insights-heading strong, .peaks-heading strong { display: block; color: #3b4758; font-size: 11px; font-weight: 600; }
 .timeline-heading > div > span, .insights-heading > div > span, .peaks-heading > span { display: block; margin-top: 3px; color: #98a1ae; font-size: 9px; line-height: 1.45; }
-.timeline-chart { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); align-items: end; gap: 5px; height: 108px; padding: 10px 3px 0; }
+.timeline-tools { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
+.timeline-granularity { display: inline-flex; align-items: center; gap: 5px; color: #8791a0; font-size: 9px; white-space: nowrap; }
+.timeline-granularity select { height: 26px; padding: 0 6px; border: 1px solid #e2e7ed; border-radius: 4px; color: #596476; background: #fff; font-size: 9px; }
+.timeline-tools .quiet-button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 4px 7px; border: 1px solid #e2e7ed; border-radius: 4px; color: #657286; background: #fff; font-size: 9px; transition: border-color .15s, color .15s, background .15s; }
+.timeline-tools .quiet-button:hover:not(:disabled) { border-color: #bacbed; color: #3569dc; background: #f8faff; }
+.timeline-tools .quiet-button.active { border-color: #9bb5ed; color: #2f5fc5; background: #edf3ff; }
+.timeline-tools .quiet-button:disabled { cursor: default; opacity: .55; }
+#timeline-untimestamped-count { color: inherit; font-family: var(--mono); }
+.timeline-chart { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); grid-template-rows: 1fr; grid-auto-flow: column; grid-auto-columns: 28px; align-items: end; gap: 5px; height: 108px; padding: 10px 3px 0; overflow-x: auto; scrollbar-width: thin; }
 .timeline-bucket { display: flex; min-width: 0; height: 100%; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; padding: 0; border: 0; color: #a5adba; background: transparent; }
 .timeline-bucket:disabled { cursor: default; }
 .timeline-bucket:not(:disabled):hover .timeline-bar { background: #5e86dd; }
@@ -132,6 +140,10 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .timeline-bar { position: relative; display: block; width: min(100%, 24px); min-height: 0; border-radius: 3px 3px 1px 1px; background: #88a7e9; transition: height .2s, background .15s; }
 .timeline-errors { position: absolute; right: 0; bottom: 0; left: 0; border-radius: inherit; background: #d77e78; }
 .timeline-bucket-label { font-family: var(--mono); font-size: 8px; line-height: 1; }
+.timeline-legend { display: flex; align-items: center; gap: 12px; padding: 1px 3px 7px; color: #8c96a4; font-size: 8px; }
+.timeline-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.timeline-legend-swatch { width: 8px; height: 8px; border-radius: 2px; background: #88a7e9; }
+.timeline-legend-swatch.error { background: #d77e78; }
 .timeline-axis { display: flex; justify-content: space-between; gap: 12px; color: #9ba4b0; font-family: var(--mono); font-size: 8px; }
 .timeline-status { min-height: 13px; margin: 8px 0 0; color: #9ba4b0; font-size: 9px; }
 .timeline-empty, .insights-empty { display: flex; min-height: 42px; align-items: center; justify-content: center; color: #9ba4b0; font-size: 10px; text-align: center; }
@@ -325,7 +337,8 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
   .heading-actions .button { flex: 1; }
   .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .timeline-panel, .level-insights-panel { padding: 11px; }
-  .timeline-chart { gap: 3px; height: 93px; padding-right: 0; padding-left: 0; }
+  .timeline-tools { justify-content: flex-start; }
+  .timeline-chart { grid-template-columns: repeat(12, minmax(14px, 1fr)); grid-auto-columns: 22px; gap: 3px; height: 93px; padding-right: 0; padding-left: 0; }
   .timeline-bar-track { height: 64px; }
   .timeline-bucket-label { font-size: 7px; }
   .level-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -709,34 +709,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
         }
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();
-            let filter = search_filter(&query);
-            let selected_ids = query.get("ids").map(|value| {
-                value
-                    .split(',')
-                    .filter_map(|id| id.parse::<usize>().ok())
-                    .collect::<HashSet<_>>()
-            });
-            let untimestamped_only = query
-                .get("untimestamped")
-                .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes"));
-            let ids = state
-                .store
-                .search(&filter)
-                .into_iter()
-                .filter(|id| {
-                    selected_ids
-                        .as_ref()
-                        .is_none_or(|selected_ids| selected_ids.contains(id))
-                        && (!untimestamped_only
-                            || state.store.entries.get(*id).is_some_and(|entry| {
-                                entry
-                                    .timestamp
-                                    .as_deref()
-                                    .and_then(parse_timestamp)
-                                    .is_none()
-                            }))
-                })
-                .collect::<Vec<_>>();
+            let ids = filtered_search_ids(&state.store, &query);
             let total = ids.len();
             let offset = query
                 .get("offset")
@@ -943,18 +916,21 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .get("after")
                 .and_then(|value| value.parse::<isize>().ok())
                 .unwrap_or(-1);
+            let untimestamped_only = untimestamped_only(&query);
             let state = state.read().unwrap();
             let results = state
                 .store
                 .entries
                 .iter()
-                .filter(|entry| entry.id as isize > after)
+                .filter(|entry| {
+                    entry.id as isize > after && (!untimestamped_only || is_untimestamped(entry))
+                })
                 .collect::<Vec<_>>();
             respond(request, json_response(&json!({"results": results})));
         }
         (Method::Get, "/api/export") => {
             let state = state.read().unwrap();
-            let ids = state.store.search(&search_filter(&query));
+            let ids = filtered_search_ids(&state.store, &query);
             let mut csv =
                 String::from("id,source,line_number,timestamp,level,message,raw,fields\n");
             for id in ids {
@@ -1125,6 +1101,41 @@ fn search_filter(query: &HashMap<String, String>) -> SearchFilter {
     }
 }
 
+fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec<usize> {
+    let selected_ids = query.get("ids").map(|value| {
+        value
+            .split(',')
+            .filter_map(|id| id.parse::<usize>().ok())
+            .collect::<HashSet<_>>()
+    });
+    let untimestamped_only = untimestamped_only(query);
+
+    store
+        .search(&search_filter(query))
+        .into_iter()
+        .filter(|id| {
+            selected_ids
+                .as_ref()
+                .is_none_or(|selected_ids| selected_ids.contains(id))
+                && (!untimestamped_only || store.entries.get(*id).is_some_and(is_untimestamped))
+        })
+        .collect()
+}
+
+fn untimestamped_only(query: &HashMap<String, String>) -> bool {
+    query
+        .get("untimestamped")
+        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes"))
+}
+
+fn is_untimestamped(entry: &LogEntry) -> bool {
+    entry
+        .timestamp
+        .as_deref()
+        .and_then(parse_timestamp)
+        .is_none()
+}
+
 fn timeline_filter(query: &HashMap<String, String>) -> SearchFilter {
     let optional = |key: &str| query.get(key).filter(|value| !value.is_empty()).cloned();
     SearchFilter {
@@ -1155,12 +1166,6 @@ impl<'a> SourceLineIndex<'a> {
             .map(|(position, entry)| (entry.id, position))
             .collect();
         Self { entries, positions }
-    }
-
-    fn get(&self, id: usize) -> Option<&'a LogEntry> {
-        self.positions
-            .get(&id)
-            .map(|position| self.entries[*position])
     }
 
     fn context(&self, id: usize, before: usize, after: usize) -> Vec<&'a LogEntry> {

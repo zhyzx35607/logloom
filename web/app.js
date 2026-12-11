@@ -34,6 +34,8 @@
     timelineBuckets: [],
     timelineSelection: null,
     timelineVersion: 0,
+    timelineUntimestampedCount: 0,
+    untimestampedOnly: false,
     levelInsights: null,
     insightsVersion: 0,
     requestTrailVersion: 0,
@@ -74,7 +76,10 @@
     searchPanel: document.querySelector('#search-panel'),
     timelinePanel: document.querySelector('#timeline-panel'),
     insightsPanel: document.querySelector('#level-insights-panel'),
+    timelineGranularity: document.querySelector('#timeline-granularity'),
     timelineChart: document.querySelector('#timeline-chart'),
+    timelineUntimestamped: document.querySelector('#timeline-untimestamped'),
+    timelineUntimestampedCount: document.querySelector('#timeline-untimestamped-count'),
     timelineStatus: document.querySelector('#timeline-status'),
     timelineStart: document.querySelector('#timeline-start'),
     timelineEnd: document.querySelector('#timeline-end'),
@@ -275,6 +280,8 @@
     elements.to.value = '';
     elements.field.value = '';
     elements.value.value = '';
+    state.untimestampedOnly = false;
+    renderTimelineControls();
     clearTimelineSelection({ clearRange: true });
     setView('logs');
     setSavedSearchStatus(`已恢复“${savedSearch.name}”的搜索条件`);
@@ -400,11 +407,12 @@
     const values = {
       q: elements.query.value.trim(),
       level: elements.level.value,
-      from: state.timelineSelection ? String(state.timelineSelection.from) : localTimeToUtc(elements.from.value),
-      to: state.timelineSelection ? String(state.timelineSelection.to) : localTimeToUtc(elements.to.value, true),
+      from: state.untimestampedOnly ? '' : state.timelineSelection ? String(state.timelineSelection.from) : localTimeToUtc(elements.from.value),
+      to: state.untimestampedOnly ? '' : state.timelineSelection ? String(state.timelineSelection.to) : localTimeToUtc(elements.to.value, true),
       field: elements.field.value.trim(),
       value: elements.value.value.trim(),
       source: elements.source.value,
+      untimestamped: state.untimestampedOnly ? '1' : '',
     };
     for (const [key, value] of Object.entries(values)) {
       if (value) params.set(key, value);
@@ -421,10 +429,22 @@
       value: elements.value.value.trim(),
       source: elements.source.value,
     };
+    if (elements.timelineGranularity.value !== 'auto') {
+      values.granularity = elements.timelineGranularity.value;
+    }
     for (const [key, value] of Object.entries(values)) {
       if (value) params.set(key, value);
     }
     return params;
+  }
+
+  function renderTimelineControls() {
+    elements.timelineUntimestampedCount.textContent = formatCount(state.timelineUntimestampedCount);
+    elements.timelineUntimestamped.disabled = !state.timelineUntimestampedCount && !state.untimestampedOnly;
+    elements.timelineUntimestamped.setAttribute('aria-pressed', String(state.untimestampedOnly));
+    elements.timelineUntimestamped.classList.toggle('active', state.untimestampedOnly);
+    elements.from.disabled = state.untimestampedOnly;
+    elements.to.disabled = state.untimestampedOnly;
   }
 
   function clearTimelineSelection({ clearRange = false } = {}) {
@@ -439,6 +459,7 @@
 
   function renderTimeline() {
     const buckets = state.timelineBuckets;
+    renderTimelineControls();
     elements.timelineReset.hidden = !state.timelineSelection;
     if (!buckets.length) {
       elements.timelineChart.innerHTML = '<div class="timeline-empty">没有可识别的时间戳</div>';
@@ -454,7 +475,10 @@
       const errors = number(bucket.errors);
       const height = count ? Math.max(3, count / maxCount * 100) : 0;
       const errorHeight = count ? errors / count * 100 : 0;
-      const selected = state.timelineSelection?.index === bucket.index;
+      const selectionStart = number(state.timelineSelection?.from);
+      const selected = Boolean(state.timelineSelection)
+        && selectionStart >= number(bucket.start)
+        && selectionStart < number(bucket.end);
       const label = `${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)}：${formatCount(count)} 条日志，异常 ${formatCount(errors)} 条`;
       return `<button class="timeline-bucket${selected ? ' selected' : ''}${errors ? ' has-errors' : ''}" type="button" data-index="${number(bucket.index)}" aria-pressed="${selected}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${count ? '' : ' disabled'}>
         <span class="timeline-bar-track"><span class="timeline-bar" style="height:${height}%"><span class="timeline-errors" style="height:${errorHeight}%"></span></span></span>
@@ -569,6 +593,8 @@
     elements.query.value = '';
     elements.field.value = '';
     elements.value.value = '';
+    state.untimestampedOnly = false;
+    renderTimelineControls();
     state.expanded.clear();
     setView('logs');
     await search();
@@ -587,6 +613,8 @@
     elements.level.value = level === 'UNKNOWN' ? '' : level;
     elements.from.value = localDateTime(peak.start);
     elements.to.value = localDateTime(peak.end);
+    state.untimestampedOnly = false;
+    renderTimelineControls();
     state.timelineSelection = {
       from: number(peak.start),
       to,
@@ -620,10 +648,15 @@
       const response = await api(`/api/timeline?${timelineParams()}`);
       if (version !== state.timelineVersion) return;
       state.timelineBuckets = asArray(response.buckets);
+      state.timelineUntimestampedCount = number(response.untimestamped_count);
       renderTimeline();
       elements.timelineStatus.textContent = state.timelineBuckets.length
-        ? '点击任一有日志的柱状区间，可查看该时段日志并跳转到异常上下文。'
-        : '当前日志没有可用于时间轴的时间戳。';
+        ? state.untimestampedOnly
+          ? '当前正在查看未识别时间戳日志；点击柱状区间可切换到对应的有时间戳日志。'
+          : '点击任一有日志的柱状区间，可查看该时段日志并跳转到异常上下文。'
+        : state.timelineUntimestampedCount
+          ? `当前筛选下没有可绘制的时间戳，另有 ${formatCount(state.timelineUntimestampedCount)} 条未识别时间戳日志。`
+          : '当前筛选下没有可用于时间轴的时间戳。';
     } catch (error) {
       if (version !== state.timelineVersion) return;
       elements.timelineChart.innerHTML = '<div class="timeline-empty">时间轴暂不可用</div>';
@@ -636,6 +669,8 @@
     const isLastBucket = bucket.index === state.timelineBuckets.at(-1)?.index;
     const end = bucket.end > bucket.start && !isLastBucket ? previousFloat(bucket.end) : bucket.end;
     const focusId = bucket.first_error_id ?? bucket.first_id;
+    state.untimestampedOnly = false;
+    renderTimelineControls();
     state.timelineSelection = { index: bucket.index, from: bucket.start, to: end, focusId };
     state.expanded.clear();
     elements.from.value = localDateTime(bucket.start);
@@ -776,6 +811,8 @@
       if (version !== state.requestVersion) return;
       const entry = response.entry;
       setView('logs');
+      state.untimestampedOnly = false;
+      renderTimelineControls();
       state.expanded.add(number(entry.id));
       state.results = [entry];
       state.total = 1;
@@ -1069,6 +1106,8 @@
     if (!entry) return;
     const query = String(entry.message || item.message || '').trim();
     elements.searchForm.reset();
+    state.untimestampedOnly = false;
+    renderTimelineControls();
     elements.query.value = query;
     elements.source.value = source;
     clearTimelineSelection({ clearRange: true });
@@ -1171,6 +1210,8 @@
     const entry = await locateBookmark(bookmark);
     if (version !== state.requestVersion) return;
     setView('logs');
+    state.untimestampedOnly = false;
+    renderTimelineControls();
     state.expanded.add(number(entry.id));
     state.results = [entry];
     state.total = 1;
@@ -1350,6 +1391,7 @@
     if (!state.tailing) return;
     try {
       const params = new URLSearchParams({ after: String(state.lastTailId) });
+      if (state.untimestampedOnly) params.set('untimestamped', '1');
       const response = await api(`/api/tail?${params}`);
       if (!state.tailing) return;
       const incoming = asArray(response.results);
@@ -1499,6 +1541,8 @@
   });
   elements.reset.addEventListener('click', () => {
     elements.searchForm.reset();
+    state.untimestampedOnly = false;
+    renderTimelineControls();
     clearTimelineSelection({ clearRange: true });
     elements.timelineStatus.textContent = '已清除时间范围。';
     search();
@@ -1508,6 +1552,20 @@
     if (!button) return;
     const bucket = state.timelineBuckets.find((item) => number(item.index) === number(button.dataset.index));
     selectTimelineBucket(bucket).catch((error) => showError(`筛选时间段失败：${error.message}`));
+  });
+  elements.timelineGranularity.addEventListener('change', () => {
+    if (state.timelineSelection) {
+      clearTimelineSelection({ clearRange: true });
+      search();
+    } else {
+      loadTimeline();
+    }
+  });
+  elements.timelineUntimestamped.addEventListener('click', () => {
+    state.untimestampedOnly = !state.untimestampedOnly;
+    if (state.untimestampedOnly) clearTimelineSelection({ clearRange: true });
+    renderTimelineControls();
+    search();
   });
   elements.timelineReset.addEventListener('click', () => {
     clearTimelineSelection({ clearRange: true });

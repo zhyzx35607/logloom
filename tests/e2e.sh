@@ -187,6 +187,8 @@ PY
 appender_pid=$!
 
 python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" "$trail_api_log" "$trail_worker_log" "$trail_gateway_log" "$comparison_before" "$comparison_after" <<'PY'
+import csv
+import io
 import json
 import os
 import re
@@ -288,6 +290,32 @@ try:
         assert (undated['source'], undated['line_number'], undated['timestamp']) == (trail_api_log, 3, None), undated
 
     assert cli_trail == api_trail, (cli_trail, api_trail)
+    timeline = json.loads(request_at(trail_root, '/api/timeline?' + urllib.parse.urlencode({
+        'source': trail_api_log, 'granularity': 'hour',
+    })))
+    assert (timeline['granularity'], timeline['timestamped_count'], timeline['untimestamped_count']) == (
+        'hour', 2, 1,
+    ), timeline
+    assert len(timeline['buckets']) == 1 and timeline['buckets'][0]['count'] == 2 \
+        and timeline['buckets'][0]['end'] - timeline['buckets'][0]['start'] == 3600, timeline
+    undated = api_trail['undated_events'][0]
+    undated_search = json.loads(request_at(trail_root, '/api/search?' + urllib.parse.urlencode({
+        'source': trail_api_log, 'untimestamped': '1',
+    })))
+    assert undated_search['total'] == 1 and len(undated_search['results']) == 1, undated_search
+    undated_result = undated_search['results'][0]
+    assert (undated_result['id'], undated_result['source'], undated_result['line_number'],
+            undated_result['timestamp'], undated_result['raw']) == (
+        undated['id'], trail_api_log, 3, None, undated['raw'],
+    ), undated_result
+    export = request_at(trail_root, '/api/export?' + urllib.parse.urlencode({
+        'source': trail_api_log, 'untimestamped': '1',
+    }))
+    exported_rows = list(csv.DictReader(io.StringIO(export)))
+    assert len(exported_rows) == 1 and (
+        exported_rows[0]['id'], exported_rows[0]['source'], exported_rows[0]['line_number'],
+        exported_rows[0]['timestamp'], exported_rows[0]['raw'],
+    ) == (str(undated['id']), trail_api_log, '3', '', undated['raw']), exported_rows
     for event in [*api_trail['events'], *api_trail['undated_events']]:
         location = json.loads(request_at(trail_root, '/api/locate?' + urllib.parse.urlencode({
             'source': event['source'], 'line_number': event['line_number'],
@@ -557,6 +585,15 @@ javascript = get('/app.js')
 assert 'id="timeline-chart"' in html, '网页缺少时间轴概览'
 assert "api(`/api/timeline?${timelineParams()}`)" in javascript and 'timeline-bucket' in javascript, \
     '时间轴未按搜索条件加载可点击区间'
+assert 'id="timeline-granularity"' in html and 'id="timeline-untimestamped"' in html, \
+    '网页缺少时间轴粒度或无时间戳筛选控件'
+for behavior in (
+    'values.granularity = elements.timelineGranularity.value',
+    "untimestamped: state.untimestampedOnly ? '1' : ''",
+    "elements.timelineGranularity.addEventListener('change', () => {",
+    "elements.timelineUntimestamped.addEventListener('click'",
+):
+    assert behavior in javascript, f'时间轴控件未接入：{behavior}'
 timeline_click = re.search(r"elements\.timelineChart\.addEventListener\(['\"]click['\"]", javascript)
 assert timeline_click and 'selectTimelineBucket(bucket)' in javascript[timeline_click.start():timeline_click.start() + 900], \
     '点击时间轴区间没有调用筛选处理'
