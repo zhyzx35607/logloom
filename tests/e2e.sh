@@ -764,12 +764,14 @@ assert any(request_id(group) and group['left_entries'][0]['raw'].endswith('reque
 
 # 执行网页实际的筛选、展开和 Markdown 导出函数，核对筛选结果和清单中的行号、原文数量。
 web_result = json.dumps(comparison, ensure_ascii=False)
+exact_web_result = json.dumps(exact_comparison, ensure_ascii=False)
 subprocess.run(['node', '-e', r''' 
 const fs = require('fs');
 const app = fs.readFileSync(process.argv[1], 'utf8');
 const result = JSON.parse(process.argv[2]);
+const exactResult = JSON.parse(process.argv[3]);
 function sourceOf(name) {
-  const match = app.match(new RegExp(`  function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n  \\}`));
+  const match = app.match(new RegExp(`  (?:async )?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n  \\}`));
   if (!match) throw new Error(`缺少网页函数 ${name}`);
   return match[0];
 }
@@ -781,10 +783,12 @@ const elements = {
   compareKindFilter: { value: '' },
   compareLevelFilter: { value: '' },
   compareExport: { disabled: false },
-  compareResults: { innerHTML: '' },
+  compareResults: { innerHTML: '', setAttribute() {} },
   compareBaseline: { value: result.left_source },
   compareCandidate: { value: result.right_source },
   compareNormalize: { checked: true },
+  compareStatus: { classList: { add() {}, remove() {} }, textContent: '' },
+  compareRun: { disabled: false },
 };
 const asArray = value => Array.isArray(value) ? value : [];
 const number = value => Number(value) || 0;
@@ -794,43 +798,99 @@ const compareEntries = (item, side) => asArray(item[`${side}_entries`]);
 const compareLevel = item => String(item.level || compareEntries(item, 'left')[0]?.level || compareEntries(item, 'right')[0]?.level || '未标记').trim().toUpperCase();
 const filteredCompareRows = Function('elements', 'state', 'compareLevel', `return (${sourceOf('filteredCompareRows')})`)(elements, state, compareLevel);
 const renderCompare = Function('elements', 'state', 'asArray', 'number', 'formatCount', 'escapeHtml', 'compareEntries', 'compareLevel', 'filteredCompareRows', `return (${sourceOf('renderCompare')})`)(elements, state, asArray, number, formatCount, escapeHtml, compareEntries, compareLevel, filteredCompareRows);
-const addedIndex = result.groups.findIndex(group => group.kind === 'added');
-if (addedIndex < 0) throw new Error('缺少新增组');
-elements.compareKindFilter.value = 'added';
-if (filteredCompareRows().length !== 1) throw new Error('变化类型筛选没有筛出新增组');
-elements.compareKindFilter.value = '';
-elements.compareLevelFilter.value = 'ERROR';
-if (filteredCompareRows().length !== 4) throw new Error('级别筛选没有筛出 ERROR 分组');
-elements.compareLevelFilter.value = '';
-state.compareExpanded.add(addedIndex);
-renderCompare();
-const addedGroup = result.groups[addedIndex];
-const addedRaw = addedGroup.right_entries[0].raw;
-if (!elements.compareResults.innerHTML.includes(`${result.right_source}:5`) || !elements.compareResults.innerHTML.includes(addedRaw)) {
-  throw new Error('展开新增组没有显示原文和文件行号');
-}
+const updateCompareLevelOptions = Function('elements', 'compareLevel', 'escapeHtml', `return (${sourceOf('updateCompareLevelOptions')})`)(elements, compareLevel, escapeHtml);
 const exportCompareMarkdown = Function('elements', 'state', 'compareEntries', 'compareLevel', 'filteredCompareRows', 'formatCount', `return (${sourceOf('exportCompareMarkdown')})`)(elements, state, compareEntries, compareLevel, filteredCompareRows, formatCount);
+const runCompare = Function('elements', 'state', 'api', 'asArray', 'number', 'updateCompareLevelOptions', 'renderCompare', 'formatCount', `return (${sourceOf('runCompare')})`)(elements, state, async path => {
+  elements.lastCompareRequest = path;
+  return exactResult;
+}, asArray, number, updateCompareLevelOptions, renderCompare, formatCount);
+const compareClickSource = app.match(/  elements\.compareResults\.addEventListener\('click', (\(event\) => \{[\s\S]*?\n  \})\);/)?.[1];
+if (!compareClickSource) throw new Error('缺少对比结果点击处理器');
+let locatedEntry;
+let locateFallbackSource;
+const handleCompareClick = Function('state', 'number', 'elements', 'compareEntries', 'renderCompare', 'jumpToCompareEntry', `return ${compareClickSource}`)(state, number, elements, compareEntries, renderCompare, (entry, source) => {
+  locatedEntry = entry;
+  locateFallbackSource = source;
+});
+const clickCompareAction = (action, index, extra = {}) => handleCompareClick({
+  target: { closest() { return { dataset: { action, index: String(index), ...extra } }; } },
+});
+
+async function verifyCompareUi() {
+  const addedIndex = result.groups.findIndex(group => group.kind === 'added');
+  if (addedIndex < 0) throw new Error('缺少新增组');
+  elements.compareKindFilter.value = 'added';
+  elements.compareLevelFilter.value = 'ERROR';
+  if (filteredCompareRows().length !== 1) throw new Error('组合变化类型和级别筛选没有筛出唯一新增组');
+  renderCompare();
+  if (!elements.compareResults.innerHTML.includes('class="diff-group added"')
+      || elements.compareResults.innerHTML.includes('class="diff-group removed"')) {
+    throw new Error('组合筛选渲染了不匹配的对比组');
+  }
+
+  elements.compareKindFilter.value = '';
+  elements.compareLevelFilter.value = '';
+  renderCompare();
+  const increasedIndex = result.groups.findIndex(group => group.kind === 'increased');
+  if (increasedIndex < 0) throw new Error('缺少增多组');
+  clickCompareAction('toggle-diff', increasedIndex);
+  const increased = result.groups[increasedIndex];
+  for (const entry of [...increased.left_entries, ...increased.right_entries]) {
+    if (!elements.compareResults.innerHTML.includes(`${entry.source}:${entry.line_number}`)
+        || !elements.compareResults.innerHTML.includes(entry.raw)) {
+      throw new Error(`展开对比组缺少原文位置：${entry.source}:${entry.line_number}`);
+    }
+  }
+  clickCompareAction('diff-search', increasedIndex, { side: 'left', entryIndex: '0' });
+  if (locatedEntry !== increased.left_entries[0] || locateFallbackSource !== result.left_source) {
+    throw new Error('“在日志中查看”没有定位到基准日志原文');
+  }
+
+elements.compareKindFilter.value = 'added';
+elements.compareLevelFilter.value = 'ERROR';
+renderCompare();
 let savedBlob;
 let savedLink;
 const previousURL = global.URL;
 global.URL = { createObjectURL(blob) { savedBlob = blob; return 'blob:test'; }, revokeObjectURL() {} };
-global.document = { createElement() { savedLink = { click() {}, remove() {} }; return savedLink; }, body: { append() {} } };
-elements.compareNormalize.checked = false;
+let clicked = false;
+global.document = { createElement() { savedLink = { click() { clicked = true; }, remove() {} }; return savedLink; }, body: { append() {} } };
 exportCompareMarkdown();
-savedBlob.text().then(markdown => {
-  const entryCount = result.groups.reduce((total, group) => total + group.left_entries.length + group.right_entries.length, 0);
-  if (!markdown.includes(`包含 ${entryCount} 条原始日志`)) throw new Error('Markdown 原文数量不正确');
-  for (const group of result.groups) {
-    for (const entry of [...group.left_entries, ...group.right_entries]) {
-      if (!markdown.includes(`${entry.source}:${entry.line_number}`) || !markdown.includes(entry.raw)) {
-        throw new Error(`Markdown 缺少原文位置：${entry.source}:${entry.line_number}`);
-      }
-    }
-  }
-  if (!markdown.includes('归一化常见动态字段：关闭')) throw new Error('Markdown 没有记录归一化选项');
-  global.URL = previousURL;
-}).catch(error => { console.error(error); process.exitCode = 1; });
-''', os.path.abspath('web/app.js'), web_result], check=True)
+const markdown = await savedBlob.text();
+const addedGroup = result.groups[addedIndex];
+const addedEntry = addedGroup.right_entries[0];
+if (!markdown.includes('当前结果：1 个消息组，包含 1 条原始日志')
+    || !markdown.includes(`${addedEntry.source}:${addedEntry.line_number}`)
+    || !markdown.includes(addedEntry.raw)
+    || markdown.includes('旧版认证失败')) {
+  throw new Error('筛选后的 Markdown 内容或原文数量不正确');
+}
+if (!markdown.includes('归一化常见动态字段：开启') || !clicked || savedLink.download !== 'logloom-compare.md') {
+  throw new Error('Markdown 下载属性或归一化说明不正确');
+}
+
+const normalizeChangeSource = app.match(/  elements\.compareNormalize\.addEventListener\('change', (\(\) => \{[\s\S]*?\n  \})\);/)?.[1];
+if (!normalizeChangeSource) throw new Error('缺少归一化选项变更处理器');
+const handleNormalizeChange = Function('state', 'elements', `return ${normalizeChangeSource}`)(state, elements);
+elements.compareNormalize.checked = false;
+handleNormalizeChange();
+if (!elements.compareExport.disabled || !elements.compareStatus.textContent.includes('请重新比较')) {
+  throw new Error('更改归一化选项后仍允许导出旧结果');
+}
+await runCompare();
+if (!elements.lastCompareRequest.includes('normalize=0') || state.compareResults !== exactResult.groups) {
+  throw new Error('关闭归一化后没有通过 runCompare 请求并应用精确对比结果');
+}
+if (elements.compareExport.disabled) throw new Error('完成精确对比后没有恢复导出');
+if (!elements.compareStatus.textContent.includes('对比完成')) throw new Error('网页没有报告精确对比已完成');
+global.URL = previousURL;
+}
+
+verifyCompareUi().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+''', os.path.abspath('web/app.js'), web_result, exact_web_result], check=True)
 
 # 同一消息从 INFO 升为 ERROR 时，摘要应明确返回两侧级别变化。
 level_baseline = json.loads(request('/api/import', 'POST', {

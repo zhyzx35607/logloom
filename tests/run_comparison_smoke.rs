@@ -16,8 +16,8 @@ impl TempLogs {
             .duration_since(UNIX_EPOCH)
             .expect("系统时间晚于 Unix 纪元")
             .as_nanos();
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            ".logloom-run-comparison-{}-{nonce}",
+        let directory = std::env::temp_dir().join(format!(
+            "logloom-run-comparison-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir(&directory).expect("创建临时日志目录");
