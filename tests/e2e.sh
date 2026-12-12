@@ -38,13 +38,17 @@ printf '%s\n' \
 printf '%s\n' '{"timestamp":"2026-12-11T10:00:00Z","level":"warn","msg":"缓存刷新","service":"worker"}' > "$worker_log"
 printf '%s\n' '[2026-12-10T11:00:00Z] INFO 普通日志时间戳识别' > "$plain_log"
 printf '%s\n' \
-  '{"timestamp":"2026-12-10T08:00:00Z","level":"info","msg":"相同请求完成 1 次"}' \
-  '{"timestamp":"2026-12-10T08:01:00Z","level":"warn","msg":"旧版缓存刷新失败"}' \
-  '{"timestamp":"2026-12-10T08:02:00Z","level":"error","msg":"部署前数据库连接失败"}' > "$comparison_before"
+  '2026-12-10T08:00:00Z ERROR 请求失败 request_id=req-before' \
+  '2026-12-10T08:01:00Z WARN 队列消费异常' \
+  '2026-12-10T08:02:00Z ERROR 缓存连接失败' \
+  '2026-12-10T08:02:00Z ERROR 缓存连接失败' \
+  '2026-12-10T08:03:00Z ERROR 旧版认证失败' > "$comparison_before"
 printf '%s\n' \
-  '{"timestamp":"2026-12-11T09:00:00Z","level":"INFO","msg":"相同请求完成 2 次"}' \
-  '{"timestamp":"2026-12-11T09:01:00Z","level":"error","msg":"新增队列消费异常"}' \
-  '{"timestamp":"2026-12-10T08:02:00Z","level":"error","msg":"部署后数据库连接失败"}' > "$comparison_after"
+  '2026-12-11T09:00:00Z ERROR 请求失败 request_id=req-after' \
+  '2026-12-10T08:01:00Z WARN 队列消费异常' \
+  '2026-12-10T08:01:00Z WARN 队列消费异常' \
+  '2026-12-10T08:02:00Z ERROR 缓存连接失败' \
+  '2026-12-10T08:04:00Z ERROR 新版认证失败' > "$comparison_after"
 printf '%s\n' \
   '{"timestamp":"2026-12-10T11:00:00Z","level":"debug","msg":"级别统计调试记录"}' \
   '{"timestamp":"2026-12-10T12:10:00Z","level":"info","msg":"级别统计信息记录一"}' \
@@ -113,17 +117,19 @@ PY
 
 # 用真实临时日志运行 CLI 对比，逐项核对新增、消失、变化、匹配及文件行号。
 comparison_output="$($binary compare "$comparison_before" "$comparison_after" 2>&1)"
-grep -Fq '统计：新增 1 条，消失 1 条，变化 1 条，相同 1 条' <<< "$comparison_output"
-grep -Fq '新增（仅部署后）（1 条）' <<< "$comparison_output"
-grep -Fq '消失（仅部署前）（1 条）' <<< "$comparison_output"
-grep -Fq '变化（1 条）' <<< "$comparison_output"
-grep -Fq '相同（1 条）' <<< "$comparison_output"
+grep -Fq '消息组统计：新增 1，消失 1，次数增多 1，次数减少 1，未变化 1' <<< "$comparison_output"
+grep -Fq '新增（仅右侧）（1 个消息组）' <<< "$comparison_output"
+grep -Fq '消失（仅左侧）（1 个消息组）' <<< "$comparison_output"
+grep -Fq '次数增多（1 个消息组）' <<< "$comparison_output"
+grep -Fq '次数减少（1 个消息组）' <<< "$comparison_output"
 grep -Fq "$comparison_after:2 | $(sed -n '2p' "$comparison_after")" <<< "$comparison_output"
 grep -Fq "$comparison_before:2 | $(sed -n '2p' "$comparison_before")" <<< "$comparison_output"
 grep -Fq "$comparison_before:3 | $(sed -n '3p' "$comparison_before")" <<< "$comparison_output"
 grep -Fq "$comparison_after:3 | $(sed -n '3p' "$comparison_after")" <<< "$comparison_output"
-grep -Fq "$comparison_before:1 | $(sed -n '1p' "$comparison_before")" <<< "$comparison_output"
-grep -Fq "$comparison_after:1 | $(sed -n '1p' "$comparison_after")" <<< "$comparison_output"
+grep -Fq "$comparison_before:4 | $(sed -n '4p' "$comparison_before")" <<< "$comparison_output"
+grep -Fq "$comparison_after:4 | $(sed -n '4p' "$comparison_after")" <<< "$comparison_output"
+grep -Fq "$comparison_before:5 | $(sed -n '5p' "$comparison_before")" <<< "$comparison_output"
+grep -Fq "$comparison_after:5 | $(sed -n '5p' "$comparison_after")" <<< "$comparison_output"
 
 # 中文起止时间选项应保留范围内日志，并排除开始时间之前的记录。
 time_filtered="$("$binary" "$api_log" --起始时间 2026-12-10T09:30:00Z --结束时间 2026-12-10T10:00:00Z 2>&1)"
@@ -683,7 +689,7 @@ candidate = import_log('release-failure.jsonl')
 imported_meta = api('/api/meta')
 assert {source['name'] for source in imported_meta['sources']} >= {baseline, candidate}, imported_meta
 
-# 使用与 CLI 相同的两份临时日志走网页导入和比较入口，核对逐行差异与可回看的上下文。
+# 使用与 CLI 相同的两份临时日志走网页导入和归组比较入口。
 def import_comparison_file(path, source_name):
     with open(path, encoding='utf-8') as log_file:
         content = log_file.read()
@@ -691,7 +697,7 @@ def import_comparison_file(path, source_name):
         'name': source_name,
         'content': content,
     }))
-    assert result['count'] == 3, result
+    assert result['count'] == 5, result
     return result['source']
 
 web_baseline = import_comparison_file(comparison_before, 'comparison-before-from-cli.jsonl')
@@ -699,29 +705,114 @@ web_candidate = import_comparison_file(comparison_after, 'comparison-after-from-
 comparison = api('/api/compare?' + urllib.parse.urlencode({
     'baseline': web_baseline, 'candidate': web_candidate,
 }))
-assert (comparison['added'], comparison['removed'], comparison['matching'], comparison['changed']) == (1, 1, 1, 1), comparison
-rows_by_kind = {row['kind']: row for row in comparison['rows']}
-assert set(rows_by_kind) == {'added', 'removed', 'matching', 'changed'}, comparison
-assert rows_by_kind['added']['left'] is None, rows_by_kind['added']
-assert rows_by_kind['added']['right']['source'] == web_candidate, rows_by_kind['added']
-assert rows_by_kind['added']['right']['line_number'] == 2, rows_by_kind['added']
-assert '新增队列消费异常' in rows_by_kind['added']['right']['raw'], rows_by_kind['added']
-assert {entry['line_number'] for entry in rows_by_kind['added']['right_context']} == {1, 2, 3}, rows_by_kind['added']
-assert rows_by_kind['removed']['right'] is None, rows_by_kind['removed']
-assert rows_by_kind['removed']['left']['source'] == web_baseline, rows_by_kind['removed']
-assert rows_by_kind['removed']['left']['line_number'] == 2, rows_by_kind['removed']
-assert '旧版缓存刷新失败' in rows_by_kind['removed']['left']['raw'], rows_by_kind['removed']
-assert {entry['line_number'] for entry in rows_by_kind['removed']['left_context']} == {1, 2, 3}, rows_by_kind['removed']
-assert rows_by_kind['changed']['left']['line_number'] == 3, rows_by_kind['changed']
-assert rows_by_kind['changed']['right']['line_number'] == 3, rows_by_kind['changed']
-assert '部署前数据库连接失败' in rows_by_kind['changed']['left']['raw'], rows_by_kind['changed']
-assert '部署后数据库连接失败' in rows_by_kind['changed']['right']['raw'], rows_by_kind['changed']
-assert {entry['line_number'] for entry in rows_by_kind['changed']['left_context']} == {1, 2, 3}, rows_by_kind['changed']
-assert {entry['line_number'] for entry in rows_by_kind['changed']['right_context']} == {1, 2, 3}, rows_by_kind['changed']
-assert rows_by_kind['matching']['left']['line_number'] == 1, rows_by_kind['matching']
-assert rows_by_kind['matching']['right']['line_number'] == 1, rows_by_kind['matching']
-assert '相同请求完成 1 次' in rows_by_kind['matching']['left']['raw'], rows_by_kind['matching']
-assert '相同请求完成 2 次' in rows_by_kind['matching']['right']['raw'], rows_by_kind['matching']
+assert comparison['counts'] == {
+    'added': 1, 'removed': 1, 'increased': 1, 'decreased': 1, 'unchanged': 1,
+}, comparison
+groups_by_kind = {group['kind']: group for group in comparison['groups']}
+assert set(groups_by_kind) == {'added', 'removed', 'increased', 'decreased', 'unchanged'}, comparison
+
+def assert_web_entry(group, side, line_number, source, raw):
+    entry = next(entry for entry in group[f'{side}_entries']
+                 if entry['line_number'] == line_number)
+    assert (entry['source'], entry['line_number'], entry['raw']) == (source, line_number, raw), entry
+
+assert_web_entry(groups_by_kind['added'], 'right', 5, web_candidate, '2026-12-10T08:04:00Z ERROR 新版认证失败')
+assert_web_entry(groups_by_kind['removed'], 'left', 5, web_baseline, '2026-12-10T08:03:00Z ERROR 旧版认证失败')
+assert groups_by_kind['increased']['left_count'] == 1 and groups_by_kind['increased']['right_count'] == 2, groups_by_kind['increased']
+assert_web_entry(groups_by_kind['increased'], 'left', 2, web_baseline, '2026-12-10T08:01:00Z WARN 队列消费异常')
+assert_web_entry(groups_by_kind['increased'], 'right', 3, web_candidate, '2026-12-10T08:01:00Z WARN 队列消费异常')
+assert groups_by_kind['decreased']['left_count'] == 2 and groups_by_kind['decreased']['right_count'] == 1, groups_by_kind['decreased']
+assert_web_entry(groups_by_kind['decreased'], 'left', 4, web_baseline, '2026-12-10T08:02:00Z ERROR 缓存连接失败')
+assert_web_entry(groups_by_kind['decreased'], 'right', 4, web_candidate, '2026-12-10T08:02:00Z ERROR 缓存连接失败')
+assert groups_by_kind['unchanged']['left_count'] == groups_by_kind['unchanged']['right_count'] == 1, groups_by_kind['unchanged']
+assert_web_entry(groups_by_kind['unchanged'], 'left', 1, web_baseline, '2026-12-10T08:00:00Z ERROR 请求失败 request_id=req-before')
+assert_web_entry(groups_by_kind['unchanged'], 'right', 1, web_candidate, '2026-12-11T09:00:00Z ERROR 请求失败 request_id=req-after')
+
+# 关闭动态归一化后，请求编号不同的两行应拆成新增和消失组，原文位置仍可追查。
+exact_comparison = api('/api/compare?' + urllib.parse.urlencode({
+    'baseline': web_baseline, 'candidate': web_candidate, 'normalize': '0',
+}))
+assert exact_comparison['counts'] == {
+    'added': 2, 'removed': 2, 'increased': 1, 'decreased': 1, 'unchanged': 0,
+}, exact_comparison
+exact_by_kind = {kind: [group for group in exact_comparison['groups'] if group['kind'] == kind]
+                 for kind in ('added', 'removed')}
+request_id = lambda group: any('request_id=req-' in entry['raw'] for side in ('left', 'right')
+                               for entry in group[f'{side}_entries'])
+assert any(request_id(group) and group['right_entries'][0]['raw'].endswith('request_id=req-after')
+           for group in exact_by_kind['added']), exact_by_kind
+assert any(request_id(group) and group['left_entries'][0]['raw'].endswith('request_id=req-before')
+           for group in exact_by_kind['removed']), exact_by_kind
+
+# 执行网页实际的筛选、展开和 Markdown 导出函数，核对筛选结果和清单中的行号、原文数量。
+web_result = json.dumps(comparison, ensure_ascii=False)
+subprocess.run(['node', '-e', r''' 
+const fs = require('fs');
+const app = fs.readFileSync(process.argv[1], 'utf8');
+const result = JSON.parse(process.argv[2]);
+function sourceOf(name) {
+  const match = app.match(new RegExp(`  function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n  \\}`));
+  if (!match) throw new Error(`缺少网页函数 ${name}`);
+  return match[0];
+}
+const state = {
+  compareResults: result.groups,
+  compareExpanded: new Set(),
+};
+const elements = {
+  compareKindFilter: { value: '' },
+  compareLevelFilter: { value: '' },
+  compareExport: { disabled: false },
+  compareResults: { innerHTML: '' },
+  compareBaseline: { value: result.left_source },
+  compareCandidate: { value: result.right_source },
+  compareNormalize: { checked: true },
+};
+const asArray = value => Array.isArray(value) ? value : [];
+const number = value => Number(value) || 0;
+const formatCount = value => String(value);
+const escapeHtml = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const compareEntries = (item, side) => asArray(item[`${side}_entries`]);
+const compareLevel = item => String(item.level || compareEntries(item, 'left')[0]?.level || compareEntries(item, 'right')[0]?.level || '未标记').trim().toUpperCase();
+const filteredCompareRows = Function('elements', 'state', 'compareLevel', `return (${sourceOf('filteredCompareRows')})`)(elements, state, compareLevel);
+const renderCompare = Function('elements', 'state', 'asArray', 'number', 'formatCount', 'escapeHtml', 'compareEntries', 'compareLevel', 'filteredCompareRows', `return (${sourceOf('renderCompare')})`)(elements, state, asArray, number, formatCount, escapeHtml, compareEntries, compareLevel, filteredCompareRows);
+const addedIndex = result.groups.findIndex(group => group.kind === 'added');
+if (addedIndex < 0) throw new Error('缺少新增组');
+elements.compareKindFilter.value = 'added';
+if (filteredCompareRows().length !== 1) throw new Error('变化类型筛选没有筛出新增组');
+elements.compareKindFilter.value = '';
+elements.compareLevelFilter.value = 'ERROR';
+if (filteredCompareRows().length !== 3) throw new Error('级别筛选没有筛出 ERROR 分组');
+elements.compareLevelFilter.value = '';
+state.compareExpanded.add(addedIndex);
+renderCompare();
+const addedGroup = result.groups[addedIndex];
+const addedRaw = addedGroup.right_entries[0].raw;
+if (!elements.compareResults.innerHTML.includes(`${result.right_source}:5`) || !elements.compareResults.innerHTML.includes(addedRaw)) {
+  throw new Error('展开新增组没有显示原文和文件行号');
+}
+const exportCompareMarkdown = Function('elements', 'state', 'compareEntries', 'compareLevel', 'filteredCompareRows', 'formatCount', `return (${sourceOf('exportCompareMarkdown')})`)(elements, state, compareEntries, compareLevel, filteredCompareRows, formatCount);
+let savedBlob;
+let savedLink;
+const previousURL = global.URL;
+global.URL = { createObjectURL(blob) { savedBlob = blob; return 'blob:test'; }, revokeObjectURL() {} };
+global.document = { createElement() { savedLink = { click() {}, remove() {} }; return savedLink; }, body: { append() {} } };
+elements.compareNormalize.checked = false;
+exportCompareMarkdown();
+savedBlob.text().then(markdown => {
+  const entryCount = result.groups.reduce((total, group) => total + group.left_entries.length + group.right_entries.length, 0);
+  if (!markdown.includes(`包含 ${entryCount} 条原始日志`)) throw new Error('Markdown 原文数量不正确');
+  for (const group of result.groups) {
+    for (const entry of [...group.left_entries, ...group.right_entries]) {
+      if (!markdown.includes(`${entry.source}:${entry.line_number}`) || !markdown.includes(entry.raw)) {
+        throw new Error(`Markdown 缺少原文位置：${entry.source}:${entry.line_number}`);
+      }
+    }
+  }
+  if (!markdown.includes('归一化常见动态字段：关闭')) throw new Error('Markdown 没有记录归一化选项');
+  global.URL = previousURL;
+}).catch(error => { console.error(error); process.exitCode = 1; });
+''', os.path.abspath('web/app.js'), web_result], check=True)
 
 # 同一消息从 INFO 升为 ERROR 时，摘要应明确返回两侧级别变化。
 level_baseline = json.loads(request('/api/import', 'POST', {
@@ -735,8 +826,10 @@ level_candidate = json.loads(request('/api/import', 'POST', {
 level_results = api('/api/compare?' + urllib.parse.urlencode({
     'baseline': level_baseline, 'candidate': level_candidate,
 }))
-assert (level_results['added'], level_results['removed'], level_results['changed']) == (1, 1, 0), level_results
-assert {row['kind'] for row in level_results['rows']} == {'added', 'removed'}, level_results
+assert level_results['counts'] == {
+    'added': 1, 'removed': 1, 'increased': 0, 'decreased': 0, 'unchanged': 0,
+}, level_results
+assert {group['kind'] for group in level_results['groups']} == {'added', 'removed'}, level_results
 
 html = get('/')
 javascript = get('/app.js')

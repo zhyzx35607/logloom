@@ -1,9 +1,9 @@
 use logloom::{
-    compare_log_sources,
     context_window::context_for_line,
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
+    run_comparison::compare_entries_with_sources,
     time_navigation::parse_timestamp,
     Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter,
     VolumeTimelineGranularity,
@@ -711,6 +711,9 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .get("candidate")
                 .map(String::as_str)
                 .unwrap_or_default();
+            let normalize_dynamic = query
+                .get("normalize")
+                .is_none_or(|value| value != "0" && !value.eq_ignore_ascii_case("false"));
             let state = state.read().unwrap();
             if baseline == candidate
                 || !state.sources.iter().any(|source| source == baseline)
@@ -724,29 +727,40 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 return;
             }
 
-            let baseline_lines = SourceLineIndex::new(&state.store, baseline);
-            let candidate_lines = SourceLineIndex::new(&state.store, candidate);
-            let comparison = compare_log_sources(&state.store, baseline, candidate);
-            let rows = comparison
-                .rows
-                .into_iter()
-                .map(|row| {
-                    let left_context = row
-                        .left
-                        .as_ref()
-                        .map_or_else(Vec::new, |entry| baseline_lines.context(entry.id, 3, 3));
-                    let right_context = row
-                        .right
-                        .as_ref()
-                        .map_or_else(Vec::new, |entry| candidate_lines.context(entry.id, 3, 3));
+            let left_entries = state
+                .store
+                .entries
+                .iter()
+                .filter(|entry| entry.source == baseline)
+                .cloned()
+                .collect::<Vec<_>>();
+            let right_entries = state
+                .store
+                .entries
+                .iter()
+                .filter(|entry| entry.source == candidate)
+                .cloned()
+                .collect::<Vec<_>>();
+            let comparison = compare_entries_with_sources(
+                &left_entries,
+                &right_entries,
+                baseline,
+                candidate,
+                normalize_dynamic,
+            );
+            let groups = comparison
+                .groups
+                .iter()
+                .map(|group| {
                     json!({
-                        "kind": row.kind,
-                        "normalized_key": row.normalized_key,
-                        "timestamp": row.timestamp,
-                        "left": row.left,
-                        "right": row.right,
-                        "left_context": left_context,
-                        "right_context": right_context,
+                        "kind": group.kind,
+                        "level": group.level,
+                        "message": group.message,
+                        "normalized_message": group.normalized_message,
+                        "left_count": group.left_count,
+                        "right_count": group.right_count,
+                        "left_entries": group.left_entries,
+                        "right_entries": group.right_entries,
                     })
                 })
                 .collect::<Vec<_>>();
@@ -755,11 +769,8 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 json_response(&json!({
                     "left_source": comparison.left_source,
                     "right_source": comparison.right_source,
-                    "added": comparison.added,
-                    "removed": comparison.removed,
-                    "matching": comparison.matching,
-                    "changed": comparison.changed,
-                    "rows": rows,
+                    "counts": comparison.counts,
+                    "groups": groups,
                 })),
             );
         }
@@ -1421,39 +1432,6 @@ fn event_aware_search(
         }
     }
     (results.len(), results)
-}
-
-struct SourceLineIndex<'a> {
-    entries: Vec<&'a LogEntry>,
-    positions: HashMap<usize, usize>,
-}
-
-impl<'a> SourceLineIndex<'a> {
-    fn new(store: &'a LogStore, source: &str) -> Self {
-        let entries = store
-            .entries
-            .iter()
-            .filter(|entry| entry.source == source)
-            .collect::<Vec<_>>();
-        let positions = entries
-            .iter()
-            .enumerate()
-            .map(|(position, entry)| (entry.id, position))
-            .collect();
-        Self { entries, positions }
-    }
-
-    fn context(&self, id: usize, before: usize, after: usize) -> Vec<&'a LogEntry> {
-        let Some(position) = self.positions.get(&id).copied() else {
-            return Vec::new();
-        };
-        let start = position.saturating_sub(before);
-        let end = position
-            .saturating_add(after)
-            .saturating_add(1)
-            .min(self.entries.len());
-        self.entries[start..end].to_vec()
-    }
 }
 
 fn parse_query(query: &str) -> HashMap<String, String> {

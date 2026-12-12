@@ -5,15 +5,15 @@
 
 use logloom::{
     context_window::context_for_line,
-    log_comparison::{
-        compare_files_with_normalization, ComparisonKind, ComparisonResult, ComparisonRow,
-    },
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_timeline::{
         build_request_timeline, build_request_timeline_for, RequestIdentifier,
         RequestIdentifierKind,
     },
     request_trail::build_request_trail,
+    run_comparison::{
+        compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
+    },
     Bookmark, BookmarkFilter, BookmarkStore, LogStore, SavedSearch, SavedSearchStore,
 };
 use serde_json::json;
@@ -266,58 +266,61 @@ fn run_compare(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn print_compare_result(result: &ComparisonResult) {
+fn print_compare_result(result: &RunComparison) {
     println!(
-        "日志对比：{}（部署前） ↔ {}（部署后）",
+        "日志对比：{}（左侧） ↔ {}（右侧）",
         result.left_source, result.right_source
     );
     println!(
-        "统计：新增 {} 条，消失 {} 条，变化 {} 条，相同 {} 条",
-        result.added, result.removed, result.changed, result.matching
+        "消息组统计：新增 {}，消失 {}，次数增多 {}，次数减少 {}，未变化 {}",
+        result.counts.added,
+        result.counts.removed,
+        result.counts.increased,
+        result.counts.decreased,
+        result.counts.unchanged
     );
-    print_compare_section("新增（仅部署后）", &result.rows, ComparisonKind::Added);
-    print_compare_section("消失（仅部署前）", &result.rows, ComparisonKind::Removed);
-    print_compare_section("变化", &result.rows, ComparisonKind::Changed);
-    print_compare_section("相同", &result.rows, ComparisonKind::Matching);
+    print_compare_section("新增（仅右侧）", &result.groups, ChangeKind::Added);
+    print_compare_section("消失（仅左侧）", &result.groups, ChangeKind::Removed);
+    print_compare_section("次数增多", &result.groups, ChangeKind::Increased);
+    print_compare_section("次数减少", &result.groups, ChangeKind::Decreased);
 }
 
-fn print_compare_section(title: &str, rows: &[ComparisonRow], kind: ComparisonKind) {
-    let matching_rows = rows
+fn print_compare_section(title: &str, groups: &[RunComparisonGroup], kind: ChangeKind) {
+    let matching_groups = groups
         .iter()
-        .filter(|row| row.kind == kind)
+        .filter(|group| group.kind == kind)
         .collect::<Vec<_>>();
-    println!("\n{title}（{} 条）", matching_rows.len());
-    if matching_rows.is_empty() {
+    println!("\n{title}（{} 个消息组）", matching_groups.len());
+    if matching_groups.is_empty() {
         println!("  无");
         return;
     }
-    for row in matching_rows {
-        let left = row
-            .left
-            .as_ref()
-            .map(|entry| format!("{}:{} | {}", entry.source, entry.line_number, entry.raw));
-        let right = row
-            .right
-            .as_ref()
-            .map(|entry| format!("{}:{} | {}", entry.source, entry.line_number, entry.raw));
-        match (left, right) {
-            (Some(left), Some(right)) => {
-                println!("  部署前：{left}");
-                println!("  部署后：{right}");
-            }
-            (Some(left), None) => println!("  部署前：{left}"),
-            (None, Some(right)) => println!("  部署后：{right}"),
-            (None, None) => {}
+    for group in matching_groups {
+        println!(
+            "  [{}] {}（左侧 {} 次 → 右侧 {} 次）",
+            group.level.as_deref().unwrap_or("未知级别"),
+            group.message,
+            group.left_count,
+            group.right_count
+        );
+        for entry in &group.left_entries {
+            println!(
+                "    左侧 {}:{} | {}",
+                entry.source, entry.line_number, entry.raw
+            );
         }
-        if let Some(timestamp) = &row.timestamp {
-            println!("  时间：{timestamp}");
+        for entry in &group.right_entries {
+            println!(
+                "    右侧 {}:{} | {}",
+                entry.source, entry.line_number, entry.raw
+            );
         }
     }
 }
 
 fn print_compare_help() {
     println!(
-        "logloom compare — 并排比较部署前后的两份日志\n\n用法：\n  logloom compare <部署前日志> <部署后日志> [--no-normalize] [--json]\n  logloom diff <部署前日志> <部署后日志> [--no-normalize] [--json]\n\n说明：\n  默认忽略消息中的时间、数字、大小写和多余空白差异，并按级别与规范化内容配对。同一时间戳内优先按内容配对，剩余记录按原顺序标为变化；其他相同行按内容配对，未配对行标为新增或消失。每条结果都包含两侧文件及原始行号。\n  --no-normalize      按原始级别和消息内容比较，不折叠格式差异\n  --json              输出机器可读的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom compare ./before.log ./after.log --no-normalize --json\n  logloom 日志对比 before.log after.log --json"
+        "logloom compare — 按级别和消息归组比较两次运行\n\n用法：\n  logloom compare <左侧日志> <右侧日志> [--no-normalize] [--json]\n  logloom diff <左侧日志> <右侧日志> [--no-normalize] [--json]\n\n说明：\n  左侧作为基线，右侧作为新运行。归组时会折叠多余空白并忽略大小写。默认还会归一化常见日期时间以及 request_id、trace_id、correlation_id 等编号值，这些规则只用于归组，展示内容仍保留原文。结果按日志级别和消息统计新增、消失、次数增多或减少的组，并列出两侧原始文件、行号和日志行。\n  --no-normalize      关闭时间戳和常见编号值的动态归一化\n  --json              输出含统计、原文和位置的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom compare ./before.log ./after.log --no-normalize --json\n  logloom 日志对比 before.log after.log --no-normalize"
     );
 }
 

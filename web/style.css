@@ -317,7 +317,10 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .compare-import { position: relative; min-height: 36px; flex: 0 0 auto; overflow: hidden; font-size: 10px; white-space: nowrap; }
 .compare-import input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .compare-arrow { align-self: center; padding: 0 1px 7px; color: #a4adba; font-size: 19px; }
-.compare-hint { margin: 9px 2px 0; color: #8b95a4; font-size: 10px; }
+.compare-options { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 13px; padding: 9px 2px 0; }
+.compare-normalize { display: inline-flex; align-items: center; gap: 6px; color: #596476; font-size: 10px; white-space: nowrap; }
+.compare-normalize input { width: 13px; height: 13px; margin: 0; accent-color: #3569dc; }
+.compare-hint { margin: 0; color: #8b95a4; font-size: 10px; }
 .compare-status { min-height: 38px; padding: 12px 2px 7px; color: #7d8999; font-size: 11px; }
 .compare-status.error { color: #b84140; }
 .compare-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 10px 12px; margin-bottom: 12px; border: 1px solid #e6eaf0; border-radius: 6px; color: #788394; background: #fff; font-size: 10px; }
@@ -337,7 +340,18 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .diff-status { display: inline-flex; align-items: center; justify-content: center; min-height: 21px; padding: 0 6px; border-radius: 4px; color: #a7423e; background: #fff0ef; font-size: 9px; white-space: nowrap; }
 .diff-card.removed .diff-status { color: #a66b14; background: #fff6e4; }
 .diff-card.changed .diff-status { color: #3569dc; background: #edf3ff; }
+.diff-card.increased .diff-status { color: #a7423e; background: #fff0ef; }
+.diff-card.decreased .diff-status, .diff-card.unchanged .diff-status { color: #687589; background: #f0f2f5; }
+.diff-card.increased .diff-counts strong { color: #b84140; }
 .diff-message { overflow-wrap: anywhere; color: #344052; font-family: var(--mono); font-size: 11px; line-height: 1.55; white-space: pre-wrap; }
+.diff-group-message { display: block; color: #344052; font-family: var(--mono); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.diff-group-counts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; color: #8791a0; font-family: var(--sans); font-size: 9px; }
+.diff-group-counts strong { color: #596476; font-family: var(--mono); font-size: 10px; font-weight: 600; }
+.diff-raw-list { display: flex; flex-direction: column; gap: 6px; }
+.diff-raw-entry { padding: 8px 9px; border: 1px solid #e8ecf1; border-radius: 5px; background: #fff; }
+.diff-raw-location { display: block; margin-bottom: 5px; color: #8791a0; font-family: var(--mono); font-size: 9px; }
+.diff-raw-entry pre { padding: 0; margin: 0; color: #344052; font-family: var(--mono); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.diff-raw-empty { padding: 10px 7px; border: 1px dashed #e1e6ec; border-radius: 4px; color: #a0a8b3; font-size: 9px; text-align: center; }
 .diff-counts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; color: #8791a0; font-size: 9px; white-space: nowrap; }
 .diff-counts strong { color: #5d6879; font-family: var(--mono); font-size: 10px; font-weight: 600; }
 .diff-context { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 11px 12px 12px; border-top: 1px solid #edf0f4; background: #fbfcfd; }
