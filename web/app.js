@@ -2006,6 +2006,7 @@
   elements.compareExport.addEventListener('click', exportCompareMarkdown);
   elements.compareNormalize.addEventListener('change', () => {
     if (state.compareResults.length) {
+      elements.compareExport.disabled = true;
       elements.compareStatus.textContent = '归一化选项已更新，请重新比较以应用。';
     }
   });
