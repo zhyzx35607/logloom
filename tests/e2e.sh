@@ -12,7 +12,7 @@ if [[ ! -x "$binary" ]]; then
 fi
 binary="$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")"
 
-temporary_dir="$(mktemp -d "$PWD/.logloom-e2e.XXXXXX")"
+temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/logloom-e2e.XXXXXX")"
 server_pid=''
 appender_pid=''
 cleanup() {
@@ -651,16 +651,29 @@ for level, count in live_counts.items():
 
 # 实时追加的日志同样可收藏并从文件、关键词筛选。CLI 独立进程读取到同一份落盘线索。
 request('/api/bookmarks', 'POST', {'id': initial_count + 2, 'note': '实时故障线索'})
+request('/api/bookmarks', 'POST', {'id': initial_count + 1, 'note': 'worker 延迟线索'})
 bookmarks = api('/api/bookmarks')['results']
-assert len(bookmarks) == 2, bookmarks
+assert len(bookmarks) == 3, bookmarks
 live_bookmark = next(item for item in bookmarks if item['line_number'] == 4)
 assert live_bookmark['source'] == api_log and live_bookmark['timestamp'], live_bookmark
 assert live_bookmark['message'] == '实时故障数据库连接失败', live_bookmark
 assert live_bookmark['note'] == '实时故障线索' and live_bookmark['context'], live_bookmark
+worker_bookmark = next(item for item in bookmarks if item['source'] == worker_log)
+assert worker_bookmark['line_number'] == 2 and worker_bookmark['level'] == 'WARN', worker_bookmark
+assert worker_bookmark['note'] == 'worker 延迟线索', worker_bookmark
 filtered_bookmarks = api('/api/bookmarks?' + urllib.parse.urlencode({'source': api_log, 'q': '实时故障线索'}))['results']
 assert len(filtered_bookmarks) == 1 and filtered_bookmarks[0]['line_number'] == 4, filtered_bookmarks
+source_bookmarks = api('/api/bookmarks?' + urllib.parse.urlencode({'source': worker_log}))
+assert source_bookmarks['total'] == 1 and source_bookmarks['results'][0]['note'] == 'worker 延迟线索', source_bookmarks
+note_bookmarks = api('/api/bookmarks?' + urllib.parse.urlencode({'q': 'worker 延迟线索'}))
+assert note_bookmarks['total'] == 1 and note_bookmarks['results'][0]['source'] == worker_log, note_bookmarks
+error_bookmarks = api('/api/bookmarks?' + urllib.parse.urlencode({'level': 'ERROR'}))
+assert error_bookmarks['total'] == 2, error_bookmarks
+assert {(item['source'], item['line_number']) for item in error_bookmarks['results']} == {
+    (api_log, 2), (api_log, 4),
+}, error_bookmarks
 
-for bookmark in (ordinary, live_bookmark):
+for bookmark in (ordinary, live_bookmark, worker_bookmark):
     located = api('/api/locate?' + urllib.parse.urlencode({
         'source': bookmark['source'], 'line_number': bookmark['line_number'],
     }))['entry']
@@ -676,7 +689,9 @@ assert cli_bookmarks[0]['context'] and cli_bookmarks[0]['note'] == '实时故障
 
 request('/api/bookmarks?id=1', 'DELETE')
 remaining = api('/api/bookmarks')['results']
-assert len(remaining) == 1 and remaining[0]['line_number'] == 4, remaining
+assert {(item['source'], item['line_number']) for item in remaining} == {
+    (api_log, 4), (worker_log, 2),
+}, remaining
 
 # 上传两份 JSONL 样例日志，供后续的保存搜索和重启检查使用。
 def import_log(name):
@@ -926,7 +941,7 @@ restart_env['LOGLOOM_BOOKMARKS'] = bookmark_store
 restart_env['LOGLOOM_SAVED_SEARCHES'] = saved_search_store
 with open(restarted_server_log, 'w', encoding='utf-8') as output:
     restarted_server = subprocess.Popen(
-        [binary, candidate, '--no-open'],
+        [binary, candidate, api_log, worker_log, '--no-open'],
         cwd=fixture_dir,
         env=restart_env,
         stdout=output,
@@ -946,6 +961,24 @@ try:
             raise AssertionError(f'重启后的日志工作台提前退出：\n{startup_log}')
         time.sleep(0.1)
     assert restarted_url, '等待重启后的日志工作台启动超时'
+
+    restarted_bookmarks = json.loads(urllib.request.urlopen(
+        restarted_url + 'api/bookmarks', timeout=3,
+    ).read().decode())['results']
+    assert {(item['source'], item['line_number'], item['note']) for item in restarted_bookmarks} == {
+        (api_log, 4, '实时故障线索'), (worker_log, 2, 'worker 延迟线索'),
+    }, restarted_bookmarks
+    restarted_bookmark = next(item for item in restarted_bookmarks if item['source'] == api_log)
+    located_bookmark = json.loads(urllib.request.urlopen(
+        restarted_url + 'api/locate?' + urllib.parse.urlencode({
+            'source': restarted_bookmark['source'],
+            'line_number': restarted_bookmark['line_number'],
+        }), timeout=3,
+    ).read().decode())['entry']
+    expected_raw = open(api_log, encoding='utf-8').read().splitlines()[restarted_bookmark['line_number'] - 1]
+    assert (located_bookmark['source'], located_bookmark['line_number'], located_bookmark['raw']) == (
+        api_log, 4, expected_raw,
+    ), located_bookmark
 
     restarted_saved = json.loads(urllib.request.urlopen(
         restarted_url + 'api/saved-searches', timeout=3,

@@ -63,7 +63,7 @@ docker logs -f my-service 2>&1 | logloom -
 logloom --follow ./app.log ./worker.log
 ```
 
-在工作台内可组合关键词、级别、时间、来源和 JSON 字段筛选；点击结果、时间峰值或收藏线索，可查看原始日志上下文。
+在工作台内可组合关键词、级别、时间、来源和 JSON 字段筛选；点击结果、时间峰值或收藏线索，可查看原始日志上下文。追踪期间可暂停页面更新，工作台仍会接收并缓存新日志；恢复后可回看新增内容，也可选择是否自动跟随最新日志。
 
 ### 命令行快速排查
 
@@ -94,12 +94,15 @@ JSONL 文件可直接在工作台中使用搜索栏进行全文和字段筛选�
 
 ### 收藏线索与已保存搜索
 
-在工作台中可为日志行添加收藏和备注，线索会保留来源、行号及附近内容。默认保存在当前目录的 `.logloom-bookmarks.json`，也可设置 `LOGLOOM_BOOKMARKS` 指定共享存储位置：
+在普通日志列表或实时追踪中，可收藏关键日志行、添加或修改中文备注，也可取消收藏。每条线索会保留来源、行号、时间、原始内容及附近日志快照；工作台可按日志级别或来源筛选，也可搜索文件名、日志内容和备注，并跳回原日志位置查看上下文。
+
+线索默认保存在当前目录的 `.logloom-bookmarks.json`，重启后仍会保留；也可设置 `LOGLOOM_BOOKMARKS` 指定共享存储位置，工作台与 CLI 会读取同一份线索数据。CLI 支持按文件、级别和关键词筛选：
 
 ```sh
 LOGLOOM_BOOKMARKS="$HOME/.local/share/logloom/bookmarks.json" logloom ./app.log
 logloom bookmarks
 logloom bookmarks --file ./app.log --query 数据库
+logloom bookmarks --level ERROR
 logloom bookmarks --json
 ```
 
