@@ -806,6 +806,6 @@ fn print_text(bookmarks: &[&Bookmark], path: &std::path::Path) {
 
 fn print_help() {
     println!(
-        "logloom bookmarks — 查看排查线索\n\n用法：\n  logloom bookmarks [选项]\n  logloom clues [选项]\n\n选项：\n  --file <文件>       仅显示指定日志文件的书签\n  --source <文件>     --file 的同义写法\n  -q, --query <词>    按文件、日志内容或备注关键词筛选\n  --id <ID>            只显示指定书签（ID 为 文件::行号）\n  --json              以 JSON 输出，便于脚本处理\n  --store <文件>      指定书签存储文件，默认使用 LOGLOOM_BOOKMARKS\n  -h, --help          显示此帮助\n\n示例：\n  logloom bookmarks\n  logloom bookmarks --file ./app.log --query 数据库\n  logloom bookmarks --id './app.log::42'"
+        "logloom bookmarks — 查看排查线索\n\n用法：\n  logloom bookmarks [选项]\n  logloom clues [选项]\n\n选项：\n  --file <文件>       仅显示指定日志文件的书签\n  --source <文件>     --file 的同义写法\n  -q, --query <词>    按文件、日志内容或备注关键词筛选\n  --id <ID>            只显示指定书签（ID 为 文件::行号）\n  --json              以 JSON 输出，便于脚本处理\n  --store <文件>      指定书签存储文件，默认使用 LOGLOOM_BOOKMARKS，或当前工作目录下的 .logloom-bookmarks.json\n  -h, --help          显示此帮助\n\n示例：\n  logloom bookmarks\n  logloom bookmarks --file ./app.log --query 数据库\n  logloom bookmarks --id './app.log::42'"
     );
 }
