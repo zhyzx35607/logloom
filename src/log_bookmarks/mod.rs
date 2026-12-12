@@ -103,6 +103,7 @@ impl Bookmark {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BookmarkFilter {
     pub source: Option<String>,
+    pub level: Option<String>,
     pub query: String,
 }
 
@@ -202,6 +203,15 @@ impl BookmarkStore {
                     .is_some_and(|source| bookmark.source != source)
                 {
                     return false;
+                }
+                if let Some(level) = filter.level.as_deref() {
+                    if !bookmark
+                        .level
+                        .as_deref()
+                        .is_some_and(|bookmark_level| bookmark_level.eq_ignore_ascii_case(level))
+                    {
+                        return false;
+                    }
                 }
                 if query.is_empty() {
                     return true;
@@ -328,6 +338,7 @@ mod tests {
             loaded
                 .query(&BookmarkFilter {
                     source: Some("api.log".to_string()),
+                    level: None,
                     query: "数据库".to_string(),
                 })
                 .len(),
@@ -378,5 +389,96 @@ mod tests {
         };
         store.upsert(bookmark).unwrap();
         assert_eq!(store.all().len(), 1);
+    }
+
+    #[test]
+    fn filters_bookmarks_by_level_case_insensitively() {
+        let mut store = BookmarkStore::in_memory();
+        for bookmark in [
+            Bookmark {
+                id: bookmark_id("api.log", 1),
+                source: "api.log".to_string(),
+                line_number: 1,
+                timestamp: None,
+                level: Some("ERROR".to_string()),
+                message: "request failed".to_string(),
+                raw: "ERROR request failed".to_string(),
+                note: "check connection".to_string(),
+                context: Vec::new(),
+                updated_at: 1,
+            },
+            Bookmark {
+                id: bookmark_id("worker.log", 2),
+                source: "worker.log".to_string(),
+                line_number: 2,
+                timestamp: None,
+                level: Some("Warn".to_string()),
+                message: "retrying".to_string(),
+                raw: "Warn retrying".to_string(),
+                note: String::new(),
+                context: Vec::new(),
+                updated_at: 1,
+            },
+            Bookmark {
+                id: bookmark_id("worker.log", 3),
+                source: "worker.log".to_string(),
+                line_number: 3,
+                timestamp: None,
+                level: None,
+                message: "level missing".to_string(),
+                raw: "level missing".to_string(),
+                note: String::new(),
+                context: Vec::new(),
+                updated_at: 1,
+            },
+        ] {
+            store.upsert(bookmark).unwrap();
+        }
+
+        let matching = store.query(&BookmarkFilter {
+            source: None,
+            level: Some("error".to_string()),
+            query: String::new(),
+        });
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].id, bookmark_id("api.log", 1));
+
+        let missing_level = store.query(&BookmarkFilter {
+            source: None,
+            level: Some("DEBUG".to_string()),
+            query: String::new(),
+        });
+        assert!(missing_level.is_empty());
+    }
+
+    #[test]
+    fn query_still_matches_note_content_and_source() {
+        let mut store = BookmarkStore::in_memory();
+        let bookmark = Bookmark {
+            id: bookmark_id("special-file.log", 4),
+            source: "special-file.log".to_string(),
+            line_number: 4,
+            timestamp: None,
+            level: Some("ERROR".to_string()),
+            message: "request failed".to_string(),
+            raw: "stacktrace-token".to_string(),
+            note: "manual-note-token".to_string(),
+            context: Vec::new(),
+            updated_at: 1,
+        };
+        store.upsert(bookmark).unwrap();
+
+        for query in ["manual-note-token", "stacktrace-token", "special-file.log"] {
+            assert_eq!(
+                store
+                    .query(&BookmarkFilter {
+                        source: None,
+                        level: None,
+                        query: query.to_string(),
+                    })
+                    .len(),
+                1
+            );
+        }
     }
 }

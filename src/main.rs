@@ -1122,6 +1122,10 @@ fn serve_request(mut request: Request, state: &SharedState) {
                     .get("source")
                     .filter(|value| !value.is_empty())
                     .cloned(),
+                level: query
+                    .get("level")
+                    .filter(|value| !value.is_empty())
+                    .cloned(),
                 query: query.get("q").cloned().unwrap_or_default(),
             };
             let results = state.bookmarks.query(&filter);

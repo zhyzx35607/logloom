@@ -106,6 +106,7 @@
     bookmarkTotal: document.querySelector('#bookmark-total'),
     bookmarkQuery: document.querySelector('#bookmark-query'),
     bookmarkSource: document.querySelector('#bookmark-source'),
+    bookmarkLevel: document.querySelector('#bookmark-level'),
     bookmarkReset: document.querySelector('#bookmark-reset'),
     bookmarkCount: document.querySelector('#bookmark-count'),
     bookmarkUpdated: document.querySelector('#bookmark-updated'),
@@ -1135,12 +1136,25 @@
     }
   }
 
+  function bookmarkLevel(bookmark) {
+    return String(bookmark.level || '').trim().toUpperCase() || '未标记';
+  }
+
   function renderBookmarks() {
     const query = elements.bookmarkQuery.value.trim().toLowerCase();
     const source = elements.bookmarkSource.value;
+    const selectedLevel = elements.bookmarkLevel.value;
+    const levels = [...new Set(state.bookmarks.map(bookmarkLevel))]
+      .sort((left, right) => left.localeCompare(right, 'zh-CN'));
+    elements.bookmarkLevel.innerHTML = '<option value="">全部级别</option>'
+      + levels.map((level) => `<option value="${escapeHtml(level)}">${escapeHtml(level)}</option>`).join('');
+    if (levels.includes(selectedLevel)) elements.bookmarkLevel.value = selectedLevel;
+    const level = elements.bookmarkLevel.value;
     const bookmarks = state.bookmarks.filter((bookmark) => {
       const text = `${bookmark.note || ''} ${bookmark.message || ''} ${bookmark.raw || ''} ${bookmark.source || ''}`.toLowerCase();
-      return (!source || bookmark.source === source) && (!query || text.includes(query));
+      return (!source || bookmark.source === source)
+        && (!level || bookmarkLevel(bookmark) === level)
+        && (!query || text.includes(query));
     });
     elements.bookmarkCount.textContent = formatCount(bookmarks.length);
     elements.bookmarkTotal.textContent = formatCount(state.bookmarks.length);
@@ -2042,9 +2056,11 @@
   });
   elements.bookmarkQuery.addEventListener('input', renderBookmarks);
   elements.bookmarkSource.addEventListener('change', renderBookmarks);
+  elements.bookmarkLevel.addEventListener('change', renderBookmarks);
   elements.bookmarkReset.addEventListener('click', () => {
     elements.bookmarkQuery.value = '';
     elements.bookmarkSource.value = '';
+    elements.bookmarkLevel.value = '';
     renderBookmarks();
   });
   elements.bookmarksList.addEventListener('click', async (event) => {

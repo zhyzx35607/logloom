@@ -71,6 +71,7 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
 
     let filter = BookmarkFilter {
         source: options.source,
+        level: options.level,
         query: options.query.unwrap_or_default(),
     };
     let mut bookmarks = store.query(&filter);
@@ -713,6 +714,7 @@ fn print_context_help() {
 #[derive(Default)]
 struct Options {
     source: Option<String>,
+    level: Option<String>,
     query: Option<String>,
     id: Option<String>,
     store_path: Option<PathBuf>,
@@ -733,6 +735,9 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             }
             "--source" | "--file" => {
                 options.source = Some(next_value(args, &mut index, argument)?);
+            }
+            "--level" | "--级别" => {
+                options.level = Some(next_value(args, &mut index, argument)?);
             }
             "--id" | "--show" => {
                 options.id = Some(next_value(args, &mut index, argument)?);
@@ -806,6 +811,26 @@ fn print_text(bookmarks: &[&Bookmark], path: &std::path::Path) {
 
 fn print_help() {
     println!(
-        "logloom bookmarks — 查看排查线索\n\n用法：\n  logloom bookmarks [选项]\n  logloom clues [选项]\n\n选项：\n  --file <文件>       仅显示指定日志文件的书签\n  --source <文件>     --file 的同义写法\n  -q, --query <词>    按文件、日志内容或备注关键词筛选\n  --id <ID>            只显示指定书签（ID 为 文件::行号）\n  --json              以 JSON 输出，便于脚本处理\n  --store <文件>      指定书签存储文件，默认使用 LOGLOOM_BOOKMARKS，或当前工作目录下的 .logloom-bookmarks.json\n  -h, --help          显示此帮助\n\n示例：\n  logloom bookmarks\n  logloom bookmarks --file ./app.log --query 数据库\n  logloom bookmarks --id './app.log::42'"
+        "logloom bookmarks — 查看排查线索\n\n用法：\n  logloom bookmarks [选项]\n  logloom clues [选项]\n\n选项：\n  --file <文件>       仅显示指定日志文件的书签\n  --source <文件>     --file 的同义写法\n  --level <级别>      仅显示指定日志级别的书签（兼容 --级别）\n  -q, --query <词>    按文件、日志内容或备注关键词筛选\n  --id <ID>            只显示指定书签（ID 为 文件::行号）\n  --json              以 JSON 输出，便于脚本处理\n  --store <文件>      指定书签存储文件，默认使用 LOGLOOM_BOOKMARKS，或当前工作目录下的 .logloom-bookmarks.json\n  -h, --help          显示此帮助\n\n示例：\n  logloom bookmarks\n  logloom bookmarks --file ./app.log --query 数据库\n  logloom bookmarks --level ERROR\n  logloom bookmarks --级别 ERROR\n  logloom bookmarks --id './app.log::42'"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_options;
+
+    #[test]
+    fn parses_bookmark_level_options_in_english_and_chinese() {
+        let english = vec!["--level".to_string(), "ERROR".to_string()];
+        let chinese = vec!["--级别".to_string(), "WARN".to_string()];
+
+        assert_eq!(
+            parse_options(&english).unwrap().level.as_deref(),
+            Some("ERROR")
+        );
+        assert_eq!(
+            parse_options(&chinese).unwrap().level.as_deref(),
+            Some("WARN")
+        );
+    }
 }

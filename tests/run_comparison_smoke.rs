@@ -81,7 +81,7 @@ fn cli_compares_real_logs_and_can_disable_dynamic_field_normalization() {
         "2026-12-11T11:00:02Z ERROR 请求失败 request_id=req-203",
         "2026-12-11T11:00:03Z ERROR 新出现的错误",
         "2026-12-11T11:00:04Z WARN 缓存降级 request_id=req-399",
-        "2026-12-11T11:00:05Z INFO 稳定的成功记录",
+        "2026-12-10T10:00:05Z INFO 稳定的成功记录",
     ];
     logs.write(&left, &right);
 
