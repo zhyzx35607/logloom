@@ -3,16 +3,19 @@ name: CI
 on:
   push:
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   rust:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: 格式检查
         run: cargo fmt --check
       - name: 测试

@@ -1913,6 +1913,7 @@
     state.untimestampedOnly = false;
     renderTimelineControls();
     setExceptionSummary('', { runSearch: false });
+    loadExceptionSummaries();
     clearTimelineSelection({ clearRange: true });
     elements.timelineStatus.textContent = '已清除时间范围。';
     search();

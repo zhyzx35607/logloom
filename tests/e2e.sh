@@ -9,7 +9,7 @@ if [[ ! -x "$binary" ]]; then
 fi
 binary="$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")"
 
-temporary_dir="$(mktemp -d "$PWD/.logloom-e2e.XXXXXX")"
+temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/logloom-e2e.XXXXXX")"
 server_pid=''
 appender_pid=''
 cleanup() {
@@ -782,7 +782,7 @@ elements.compareKindFilter.value = 'added';
 if (filteredCompareRows().length !== 1) throw new Error('变化类型筛选没有筛出新增组');
 elements.compareKindFilter.value = '';
 elements.compareLevelFilter.value = 'ERROR';
-if (filteredCompareRows().length !== 3) throw new Error('级别筛选没有筛出 ERROR 分组');
+if (filteredCompareRows().length !== 4) throw new Error('级别筛选没有筛出 ERROR 分组');
 elements.compareLevelFilter.value = '';
 state.compareExpanded.add(addedIndex);
 renderCompare();

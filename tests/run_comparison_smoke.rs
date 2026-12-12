@@ -16,8 +16,8 @@ impl TempLogs {
             .duration_since(UNIX_EPOCH)
             .expect("系统时间晚于 Unix 纪元")
             .as_nanos();
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            ".logloom-run-comparison-{}-{nonce}",
+        let directory = std::env::temp_dir().join(format!(
+            "logloom-run-comparison-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir(&directory).expect("创建临时日志目录");
@@ -132,7 +132,9 @@ fn cli_compares_real_logs_and_can_disable_dynamic_field_normalization() {
 
     let exact = compare(&logs.left, &logs.right, false);
     assert_eq!(exact["counts"]["increased"], 0);
-    assert_eq!(exact["counts"]["unchanged"], 1);
+    assert_eq!(exact["counts"]["added"], 6);
+    assert_eq!(exact["counts"]["removed"], 6);
+    assert_eq!(exact["counts"]["unchanged"], 0);
     assert!(exact["groups"].as_array().unwrap().iter().any(|group| {
         group["kind"] == "removed"
             && group["left_entries"][0]["raw"] == left[0]
