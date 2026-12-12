@@ -27,6 +27,14 @@ pub struct RequestTrail {
     pub events: Vec<RequestEvent>,
     /// 缺少可识别时间的事件单独列出，不参与时间排序。
     pub undated_events: Vec<RequestEvent>,
+    pub observed_time_span: Option<ObservedTimeSpan>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ObservedTimeSpan {
+    pub start: String,
+    pub end: String,
+    pub duration_seconds: f64,
 }
 
 /// 从已加载的日志中提取指定编号的请求轨迹。
@@ -39,16 +47,22 @@ pub fn build_request_trail(
     text_pattern: Option<&str>,
 ) -> Result<RequestTrail, regex::Error> {
     let pattern = text_pattern.map(Regex::new).transpose()?;
+    let entries = store
+        .entries
+        .iter()
+        .filter(|entry| matches_request_id(entry, request_id, pattern.as_ref()));
+    Ok(build_request_trail_from_entries(request_id, entries))
+}
+
+pub(crate) fn build_request_trail_from_entries<'a>(
+    request_id: &str,
+    entries: impl IntoIterator<Item = &'a LogEntry>,
+) -> RequestTrail {
     let mut dated_events = Vec::new();
     let mut undated_events = Vec::new();
 
-    for entry in &store.entries {
-        if !matches_request_id(entry, request_id, pattern.as_ref()) {
-            continue;
-        }
-
-        let timestamp = entry.timestamp.as_deref();
-        let parsed_time = timestamp.and_then(parse_timestamp);
+    for entry in entries {
+        let parsed_time = entry.timestamp.as_deref().and_then(parse_timestamp);
         let event = RequestEvent {
             id: entry.id,
             source: entry.source.clone(),
@@ -69,22 +83,35 @@ pub fn build_request_trail(
     }
 
     dated_events.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let observed_time_span = dated_events.first().zip(dated_events.last()).map(
+        |((start_time, start_event), (end_time, end_event))| ObservedTimeSpan {
+            start: start_event.timestamp.clone().unwrap_or_default(),
+            end: end_event.timestamp.clone().unwrap_or_default(),
+            duration_seconds: round_seconds(end_time - start_time),
+        },
+    );
+
     let mut previous_time: Option<f64> = None;
     let events = dated_events
         .into_iter()
         .map(|(timestamp, mut event)| {
-            event.interval_seconds = previous_time
-                .map(|previous| ((timestamp - previous) * 1_000_000.0).round() / 1_000_000.0);
+            event.interval_seconds =
+                previous_time.map(|previous| round_seconds(timestamp - previous));
             previous_time = Some(timestamp);
             event
         })
         .collect();
 
-    Ok(RequestTrail {
+    RequestTrail {
         request_id: request_id.to_string(),
         events,
         undated_events,
-    })
+        observed_time_span,
+    }
+}
+
+fn round_seconds(seconds: f64) -> f64 {
+    (seconds * 1_000_000.0).round() / 1_000_000.0
 }
 
 fn matches_request_id(entry: &LogEntry, request_id: &str, pattern: Option<&Regex>) -> bool {
@@ -150,6 +177,14 @@ mod tests {
         );
         assert_eq!(trail.events[0].interval_seconds, None);
         assert_eq!(trail.events[1].interval_seconds, Some(2.0));
+        assert_eq!(
+            trail.observed_time_span,
+            Some(super::ObservedTimeSpan {
+                start: "2026-12-10T10:00:01Z".to_string(),
+                end: "2026-12-10T10:00:03Z".to_string(),
+                duration_seconds: 2.0,
+            })
+        );
         assert_eq!(trail.undated_events.len(), 1);
         assert_eq!(trail.undated_events[0].source, "queue.log");
     }

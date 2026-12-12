@@ -6,6 +6,7 @@
 use logloom::{
     context_window::context_for_line,
     multiline_events::{detect_numbered_events, MultilineEvent},
+    request_threads::build_request_thread,
     request_timeline::{
         build_request_timeline, build_request_timeline_for, RequestIdentifier,
         RequestIdentifierKind,
@@ -18,7 +19,7 @@ use logloom::{
 };
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 运行书签查看命令。
 ///
@@ -34,6 +35,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "compare" | "diff" | "日志对比" | "比较") {
         run_compare(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "request" | "请求") {
+        run_request(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "request-trail" | "trail" | "请求轨迹") {
@@ -322,6 +327,153 @@ fn print_compare_section(title: &str, groups: &[RunComparisonGroup], kind: Chang
 fn print_compare_help() {
     println!(
         "logloom compare — 按级别和消息归组比较两次运行\n\n用法：\n  logloom compare <左侧日志> <右侧日志> [--no-normalize] [--json]\n  logloom diff <左侧日志> <右侧日志> [--no-normalize] [--json]\n\n说明：\n  左侧作为基线，右侧作为新运行。归组时会折叠多余空白并忽略大小写。默认还会归一化常见日期时间以及 request_id、trace_id、correlation_id 等编号值，这些规则只用于归组，展示内容仍保留原文。结果按日志级别和消息统计新增、消失、次数增多或减少的组，并列出两侧原始文件、行号和日志行。\n  --no-normalize      关闭时间戳和常见编号值的动态归一化\n  --json              输出含统计、原文和位置的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom compare ./before.log ./after.log --no-normalize --json\n  logloom 日志对比 before.log after.log --no-normalize"
+    );
+}
+
+fn run_request(args: &[String]) -> Result<(), String> {
+    let mut field = None;
+    let mut value = None;
+    let mut paths = Vec::new();
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => help = true,
+            "--field" | "--字段" => {
+                if field.is_some() {
+                    return Err("选项 --field 只能指定一次".to_string());
+                }
+                field = Some(next_value(args, &mut index, argument)?);
+            }
+            "--value" | "--值" => {
+                if value.is_some() {
+                    return Err("选项 --value 只能指定一次".to_string());
+                }
+                value = Some(next_value(args, &mut index, argument)?);
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知请求选项：{value}\n运行 `logloom request --help` 查看用法"
+                ));
+            }
+            path => paths.push(PathBuf::from(path)),
+        }
+        index += 1;
+    }
+    if help {
+        print_request_help();
+        return Ok(());
+    }
+
+    let field = field.ok_or_else(|| {
+        "请求命令需要 --field 指定字段；运行 `logloom request --help` 查看用法".to_string()
+    })?;
+    let value = value.ok_or_else(|| {
+        "请求命令需要 --value 指定编号；运行 `logloom request --help` 查看用法".to_string()
+    })?;
+    if field.trim().is_empty() {
+        return Err("--field 的字段名不能为空".to_string());
+    }
+    if value.trim().is_empty() {
+        return Err("--value 的编号不能为空".to_string());
+    }
+    if paths.is_empty() {
+        return Err(
+            "请求命令至少需要一个日志文件或目录；运行 `logloom request --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let mut files = Vec::new();
+    for path in &paths {
+        collect_request_files(path, &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("指定目录中没有找到日志文件".to_string());
+    }
+
+    let mut store = LogStore::new();
+    for path in &files {
+        store
+            .load_path(path)
+            .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+    }
+    let trail = build_request_thread(&store, &field, &value);
+    print_request(&field, &trail);
+    Ok(())
+}
+
+fn collect_request_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("读取路径 {} 失败：{error}", path.display()))?;
+    if metadata.is_file() {
+        files.push(path.to_path_buf());
+        return Ok(());
+    }
+    if !metadata.is_dir() {
+        return Err(format!("路径既不是普通文件也不是目录：{}", path.display()));
+    }
+
+    let entries = std::fs::read_dir(path)
+        .map_err(|error| format!("读取目录 {} 失败：{error}", path.display()))?;
+    let mut entries = entries
+        .map(|entry| entry.map_err(|error| format!("读取目录 {} 失败：{error}", path.display())))
+        .collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+
+    for entry in entries {
+        let entry_path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("读取路径 {} 失败：{error}", entry_path.display()))?;
+        if file_type.is_dir() {
+            collect_request_files(&entry_path, files)?;
+        } else if file_type.is_file()
+            || (file_type.is_symlink()
+                && std::fs::metadata(&entry_path).is_ok_and(|metadata| metadata.is_file()))
+        {
+            files.push(entry_path);
+        }
+    }
+    Ok(())
+}
+
+fn print_request(field: &str, trail: &logloom::request_trail::RequestTrail) {
+    println!("请求字段：{field} = {}", trail.request_id);
+    if let Some(span) = &trail.observed_time_span {
+        println!(
+            "观测时间跨度：{} 至 {}（{:.3} 秒）",
+            span.start, span.end, span.duration_seconds
+        );
+    } else {
+        println!("观测时间跨度：不可用（匹配记录不足或没有可识别时间）");
+    }
+    let total = trail.events.len() + trail.undated_events.len();
+    println!("匹配记录：{total} 条");
+    for event in &trail.events {
+        print_request_event(event);
+    }
+    for event in &trail.undated_events {
+        print_request_event(event);
+    }
+    if total == 0 {
+        println!("没有找到字段和值都精确匹配的记录");
+    }
+}
+
+fn print_request_event(event: &logloom::request_trail::RequestEvent) {
+    println!("\n来源：{}:{}", event.source, event.line_number);
+    println!("时间：{}", event.timestamp.as_deref().unwrap_or("未知"));
+    println!("级别：{}", event.level.as_deref().unwrap_or("未知"));
+    println!("消息：{}", event.message);
+    println!("原始日志位置：{}:{}", event.source, event.line_number);
+    println!("原始日志：{}", event.raw);
+}
+
+fn print_request_help() {
+    println!(
+        "logloom request — 按字段和值精确查找请求记录\n\n用法：\n  logloom request --field <字段> --value <编号> <日志文件或目录...>\n  logloom 请求 --字段 <字段> --值 <编号> <日志文件或目录...>\n\n说明：\n  递归读取目录中的日志文件，按字段和值精确匹配 JSON 字段或文本键值。结果展示来源位置、时间、级别、消息和原始日志；时间跨度只根据可识别时间的匹配记录计算。\n\n示例：\n  logloom request --field request_id --value req-42 ./logs\n  logloom request --field trace_id --value trace-17 ./api.log ./worker-logs"
     );
 }
 
