@@ -132,7 +132,7 @@ fn cli_compares_real_logs_and_can_disable_dynamic_field_normalization() {
 
     let exact = compare(&logs.left, &logs.right, false);
     assert_eq!(exact["counts"]["increased"], 0);
-    assert_eq!(exact["counts"]["unchanged"], 1);
+    assert_eq!(exact["counts"]["unchanged"], 0);
     assert!(exact["groups"].as_array().unwrap().iter().any(|group| {
         group["kind"] == "removed"
             && group["left_entries"][0]["raw"] == left[0]
@@ -142,5 +142,15 @@ fn cli_compares_real_logs_and_can_disable_dynamic_field_normalization() {
         group["kind"] == "added"
             && group["right_entries"][0]["raw"] == right[0]
             && group["right_entries"][0]["line_number"] == 1
+    }));
+    assert!(exact["groups"].as_array().unwrap().iter().any(|group| {
+        group["kind"] == "removed"
+            && group["left_entries"][0]["raw"] == left[5]
+            && group["left_entries"][0]["line_number"] == 6
+    }));
+    assert!(exact["groups"].as_array().unwrap().iter().any(|group| {
+        group["kind"] == "added"
+            && group["right_entries"][0]["raw"] == right[5]
+            && group["right_entries"][0]["line_number"] == 6
     }));
 }
