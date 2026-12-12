@@ -3,6 +3,9 @@ set -euo pipefail
 
 target_dir="${CARGO_TARGET_DIR:-target}"
 binary="${1:-$target_dir/debug/logloom}"
+if [[ "$binary" == target/* && "$target_dir" != target ]]; then
+  binary="$target_dir/${binary#target/}"
+fi
 if [[ ! -x "$binary" ]]; then
   cargo build --quiet --bin logloom
   [[ $# -gt 0 ]] || binary="$target_dir/debug/logloom"
@@ -782,7 +785,7 @@ elements.compareKindFilter.value = 'added';
 if (filteredCompareRows().length !== 1) throw new Error('变化类型筛选没有筛出新增组');
 elements.compareKindFilter.value = '';
 elements.compareLevelFilter.value = 'ERROR';
-if (filteredCompareRows().length !== 3) throw new Error('级别筛选没有筛出 ERROR 分组');
+if (filteredCompareRows().length !== 4) throw new Error('级别筛选没有筛出 ERROR 分组');
 elements.compareLevelFilter.value = '';
 state.compareExpanded.add(addedIndex);
 renderCompare();

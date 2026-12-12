@@ -295,15 +295,17 @@ fn detect_level(raw: &str) -> Option<String> {
         "TRACE", "DEBUG", "INFO", "WARN", "WARNING", "ERROR", "FATAL", "CRITICAL",
     ]
     .iter()
-    .find(|level| {
-        upper.match_indices(**level).any(|(index, _)| {
+    .filter_map(|level| {
+        upper.match_indices(*level).find_map(|(index, _)| {
             let before = upper[..index].chars().next_back();
             let after = upper[index + level.len()..].chars().next();
-            before.is_none_or(|ch| !ch.is_ascii_alphanumeric())
-                && after.is_none_or(|ch| !ch.is_ascii_alphanumeric())
+            (before.is_none_or(|ch| !ch.is_ascii_alphanumeric())
+                && after.is_none_or(|ch| !ch.is_ascii_alphanumeric()))
+            .then_some((index, *level))
         })
     })
-    .map(|level| level.to_string())
+    .min_by_key(|(index, _)| *index)
+    .map(|(_, level)| level.to_string())
 }
 
 #[cfg(test)]
@@ -349,5 +351,15 @@ mod tests {
         // 行首的 Unix 时间戳仍可使用完整的秒数范围。
         store.append_line("epoch.log", 1, "41 INFO early epoch timestamp");
         assert_eq!(store.entries[22].timestamp.as_deref(), Some("41"));
+    }
+
+    #[test]
+    fn plain_text_level_uses_the_first_level_marker() {
+        let mut store = LogStore::new();
+        store.append_line("app.log", 1, "ERROR request contained TRACE text");
+        store.append_line("app.log", 2, "INFO request later reported ERROR");
+
+        assert_eq!(store.entries[0].level.as_deref(), Some("ERROR"));
+        assert_eq!(store.entries[1].level.as_deref(), Some("INFO"));
     }
 }
