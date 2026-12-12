@@ -851,7 +851,7 @@
   }
 
   function renderRequestIdentifierLinks(fields, rawText) {
-    return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
+    return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" data-request-trail-kind="${escapeHtml(key)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
   }
 
   function formatRequestInterval(value) {
@@ -888,15 +888,19 @@
     const events = asArray(trail.events);
     const undated = asArray(trail.undated_events);
     const total = events.length + undated.length;
+    const observedSpan = trail.observed_time_span;
+    const observedSpanSummary = observedSpan
+      ? `<div class="request-trail-group"><h3>观测时间跨度：${escapeHtml(formatRequestInterval(observedSpan.duration_seconds))}</h3><span>从 ${escapeHtml(formatTimestamp(observedSpan.start))} 到 ${escapeHtml(formatTimestamp(observedSpan.end))}；仅表示首末可识别日志时间戳之间的范围，并非请求准确耗时。</span></div>`
+      : '';
     elements.requestTrailStatus.textContent = total
       ? `编号 ${trail.request_id}：找到 ${formatCount(total)} 条日志事件`
       : `编号 ${trail.request_id}：没有找到匹配日志`;
     elements.requestTrailEvents.innerHTML = total
-      ? `${events.length ? `<div class="request-trail-group"><h3>按可识别时间排列</h3>${events.map((event) => renderRequestTrailEvent(event)).join('')}</div>` : ''}${undated.length ? `<div class="request-trail-group"><h3>缺少可识别时间 · 未参与排序</h3>${undated.map((event) => renderRequestTrailEvent(event, true)).join('')}</div>` : ''}`
+      ? `${observedSpanSummary}${events.length ? `<div class="request-trail-group"><h3>按可识别时间排列</h3>${events.map((event) => renderRequestTrailEvent(event)).join('')}</div>` : ''}${undated.length ? `<div class="request-trail-group"><h3>缺少可识别时间 · 未参与排序</h3>${undated.map((event) => renderRequestTrailEvent(event, true)).join('')}</div>` : ''}`
       : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号或文本提取正则</span></div>';
   }
 
-  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true } = {}) {
+  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true, kind = '' } = {}) {
     const id = String(requestId || '').trim();
     if (!id) return;
     elements.requestTrailId.value = id;
@@ -908,6 +912,7 @@
     const version = ++state.requestTrailVersion;
     const params = new URLSearchParams({ id });
     if (usePattern && elements.requestTrailPattern.value.trim()) params.set('pattern', elements.requestTrailPattern.value.trim());
+    if (kind === 'request_id' || kind === 'trace_id') params.set('kind', kind);
     try {
       const trail = await api(`/api/request-trail?${params}`);
       if (version !== state.requestTrailVersion) return;
@@ -1884,7 +1889,7 @@
     if (!link) return;
     event.preventDefault();
     event.stopPropagation();
-    loadRequestTrail(link.dataset.requestTrail, { usePattern: false });
+    loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind });
   }, true);
   elements.requestTrailEvents.addEventListener('click', (event) => {
     const button = event.target.closest('.request-trail-jump');

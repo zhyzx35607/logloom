@@ -111,7 +111,7 @@ logloom saved-searches run '数据库连接失败' ./app.log
 LOGLOOM_SAVED_SEARCHES="$HOME/.local/share/logloom/searches.json" logloom ./app.log
 ```
 
-### 异常堆栈与请求轨迹
+### 异常堆栈与请求排查
 
 工作台会将常见 Python Traceback 和 Java 异常堆栈作为完整事件呈现，同时保留原始行号。可按摘要过滤、查看次数，或在 CLI 中导出事件：
 
@@ -121,7 +121,15 @@ logloom stacktraces ./app.log --summary 'ValueError: invalid input'
 logloom stacktraces ./app.log --json
 ```
 
-请求轨迹会从 JSON 字段或常见文本键值（如 `request_id=req-42`、`trace_id=req-42`）中查找编号，并合并多个文件内的匹配记录。带可识别时间戳的事件按时间排列；无时间记录会单独显示，不推断先后关系：
+按指定字段和值精确查找请求记录，适合递归排查目录中的多份日志。字段可来自 JSON 字段或文本键值；只有字段名和值都完全匹配才会命中，例如 `req-001` 不会匹配 `req-0010`，也不会命中仅在消息正文中提到该编号的记录。输出包含来源文件和原始行号，可据此回到对应日志位置：
+
+```sh
+logloom request --field request_id --value req-001 ./日志目录
+```
+
+可识别时间戳的匹配记录会按时间排列，缺少可识别时间戳的记录单独显示。输出的观测时间跨度只是已匹配日志中最早与最晚可识别时间戳之差，不代表请求的准确处理耗时，也不应替代日志中的业务耗时字段。
+
+若要从 JSON 字段或常见文本键值（如 `request_id=req-42`、`trace_id=req-42`）自动识别编号并串联多个文件中的请求轨迹，可使用 `request-trail`。带可识别时间戳的事件按时间排列；无时间记录会单独显示，不推断先后关系：
 
 ```sh
 logloom ./api.log ./worker.log

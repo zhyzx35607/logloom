@@ -12,7 +12,7 @@ if [[ ! -x "$binary" ]]; then
 fi
 binary="$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")"
 
-temporary_dir="$(mktemp -d "$PWD/.logloom-e2e.XXXXXX")"
+temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/logloom-e2e.XXXXXX")"
 server_pid=''
 appender_pid=''
 cleanup() {
@@ -35,6 +35,10 @@ bookmark_store="$temporary_dir/bookmarks.json"
 saved_search_store="$temporary_dir/saved-searches.json"
 comparison_before="$temporary_dir/comparison-before.jsonl"
 comparison_after="$temporary_dir/comparison-after.jsonl"
+request_dir="$temporary_dir/request-logs"
+mkdir -p "$request_dir"
+request_api_log="$request_dir/api.jsonl"
+request_worker_log="$request_dir/worker.log"
 printf '%s\n' \
   '{"timestamp":"2026-12-10T09:00:00Z","level":"info","msg":"api 启动","service":"api"}' \
   '{"timestamp":"2026-12-10T10:00:00Z","level":"error","msg":"数据库连接失败","service":"api"}' > "$api_log"
@@ -61,6 +65,15 @@ printf '%s\n' \
   '{"timestamp":"2026-12-10T12:50:00Z","level":"info","msg":"级别统计信息记录二"}' \
   '{"timestamp":"2026-12-10T13:00:00Z","level":"error","msg":"级别统计末尾错误"}' > "$insights_log"
 printf '%s\n' \
+  '{"timestamp":"2026-12-12T10:00:04Z","level":"ERROR","request_id":"req-0010","msg":"子串干扰 api"}' \
+  '{"timestamp":"2026-12-12T10:00:03Z","level":"INFO","request_id":"req-001","msg":"api 响应"}' \
+  '{"timestamp":"2026-12-12T10:00:01Z","level":"ERROR","request_id":"req-001","msg":"数据库连接失败"}' \
+  '{"timestamp":"2026-12-12T10:00:05Z","level":"ERROR","request_id":"req-0010","msg":"子串干扰 api 后续"}' > "$request_api_log"
+printf '%s\n' \
+  '2026-12-12T10:00:02Z WARN request_id=req-001 worker 接收' \
+  '2026-12-12T10:00:00Z INFO request_id=req-002 其他请求' \
+  '2026-12-12T10:00:04Z ERROR request_id=req-001 worker 处理失败' > "$request_worker_log"
+printf '%s\n' \
   '{"timestamp":"2026-12-12T10:00:03Z","level":"INFO","request_id":"req-42","msg":"api 响应"}' \
   '{"timestamp":"2026-12-12T10:00:02Z","level":"INFO","request_id":"other-8","msg":"其他请求"}' \
   '{"request_id":"req-42","level":"WARN","msg":"api 缺少时间"}' > "$trail_api_log"
@@ -72,6 +85,9 @@ printf '%s\n' \
   '[2026-12-12T10:00:04Z] INFO trace=txt-9 自定义文本编号' > "$trail_gateway_log"
 
 # 核实原有一次性读取、JSON 字段筛选和文本行时间戳识别仍然可用。
+main_help="$("$binary" --help 2>&1)"
+grep -Fq 'logloom request --field <字段> --value <值>' <<< "$main_help"
+grep -Fq 'request          按字段和值精确查找跨文件请求记录' <<< "$main_help"
 check="$("$binary" "$api_log" --check 2>&1)"
 grep -Fq '读取 2 条日志' <<< "$check"
 grep -Fq '数据库连接失败' <<< "$check"
@@ -133,6 +149,39 @@ grep -Fq "$comparison_before:4 | $(sed -n '4p' "$comparison_before")" <<< "$comp
 grep -Fq "$comparison_after:4 | $(sed -n '4p' "$comparison_after")" <<< "$comparison_output"
 grep -Fq "$comparison_before:5 | $(sed -n '5p' "$comparison_before")" <<< "$comparison_output"
 grep -Fq "$comparison_after:5 | $(sed -n '5p' "$comparison_after")" <<< "$comparison_output"
+
+# 使用真实 CLI 递归查询目录，核对精确字段值、跨文件时间排序和原始来源行。
+python3 - "$binary" "$request_dir" "$request_api_log" "$request_worker_log" <<'PY'
+import subprocess
+import sys
+
+binary, request_dir, api_log, worker_log = sys.argv[1:]
+output = subprocess.check_output([
+    binary, 'request', '--field', 'request_id', '--value', 'req-001', request_dir,
+], text=True)
+assert '请求字段：request_id = req-001' in output, output
+assert '匹配记录：4 条' in output, output
+
+api_lines = open(api_log, encoding='utf-8').read().splitlines()
+worker_lines = open(worker_log, encoding='utf-8').read().splitlines()
+expected = [
+    (api_log, 3, '2026-12-12T10:00:01Z', 'ERROR', api_lines[2]),
+    (worker_log, 1, '2026-12-12T10:00:02Z', 'WARN', worker_lines[0]),
+    (api_log, 2, '2026-12-12T10:00:03Z', 'INFO', api_lines[1]),
+    (worker_log, 3, '2026-12-12T10:00:04Z', 'ERROR', worker_lines[2]),
+]
+actual = []
+for section in output.split('\n来源：')[1:]:
+    lines = section.splitlines()
+    source, line_number = lines[0].rsplit(':', 1)
+    timestamp = lines[1].split('：', 1)[1]
+    level = lines[2].split('：', 1)[1]
+    original_location = lines[4].split('：', 1)[1]
+    raw = lines[5].split('：', 1)[1]
+    assert original_location == f'{source}:{line_number}', section
+    actual.append((source, int(line_number), timestamp, level, raw))
+assert actual == expected, (actual, expected, output)
+PY
 
 # 中文起止时间选项应保留范围内日志，并排除开始时间之前的记录。
 time_filtered="$("$binary" "$api_log" --起始时间 2026-12-10T09:30:00Z --结束时间 2026-12-10T10:00:00Z 2>&1)"
@@ -449,7 +498,7 @@ try:
     fixture_page = request_at(fixture_root, '/')
     fixture_script = request_at(fixture_root, '/app.js')
     assert 'id="request-trail-form"' in fixture_page, fixture_page
-    assert 'request-trail-link' in fixture_script and 'loadRequestTrail(link.dataset.requestTrail, { usePattern: false })' in fixture_script, fixture_script
+    assert 'request-trail-link' in fixture_script and 'loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind })' in fixture_script, fixture_script
     fixture_web = json.loads(request_at(fixture_root, '/api/request-trail?' + urllib.parse.urlencode({'id': 'checkout-17'})))
     assert fixture_web == fixture_trail_cli, (fixture_web, fixture_trail_cli)
     for event in fixture_web['events']:

@@ -1,6 +1,6 @@
 //! 按请求标识汇总多个日志来源中的事件。
 
-use crate::{time_navigation::parse_timestamp, LogEntry, LogStore};
+use crate::{request_trail::build_request_trail_from_entries, LogEntry, LogStore};
 use regex::Regex;
 use serde::Serialize;
 use std::str::FromStr;
@@ -92,67 +92,12 @@ fn build_timeline(
     request_id: &str,
     kind: Option<&RequestIdentifierKind>,
 ) -> RequestTimeline {
-    let mut dated_events = Vec::new();
-    let mut undated_events = Vec::new();
-
-    for entry in &store.entries {
-        let identifiers = extract_request_identifiers(entry);
-        let matches = identifiers.iter().any(|identifier| {
+    let entries = store.entries.iter().filter(|entry| {
+        extract_request_identifiers(entry).iter().any(|identifier| {
             identifier.value == request_id && kind.is_none_or(|kind| &identifier.kind == kind)
-        });
-        if !matches {
-            continue;
-        }
-
-        if let Some(timestamp) = entry.timestamp.as_deref().and_then(parse_timestamp) {
-            dated_events.push((timestamp, entry));
-        } else {
-            undated_events.push(entry);
-        }
-    }
-
-    dated_events.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let mut previous_time: Option<f64> = None;
-    let events = dated_events
-        .into_iter()
-        .map(|(timestamp, entry)| {
-            let mut event = RequestEvent {
-                id: entry.id,
-                source: entry.source.clone(),
-                line_number: entry.line_number,
-                timestamp: entry.timestamp.clone(),
-                level: entry.level.clone(),
-                message: entry.message.clone(),
-                raw: entry.raw.clone(),
-                fields: entry.fields.clone(),
-                interval_seconds: None,
-            };
-            event.interval_seconds = previous_time
-                .map(|previous| ((timestamp - previous) * 1_000_000.0).round() / 1_000_000.0);
-            previous_time = Some(timestamp);
-            event
         })
-        .collect();
-    let undated_events = undated_events
-        .into_iter()
-        .map(|entry| RequestEvent {
-            id: entry.id,
-            source: entry.source.clone(),
-            line_number: entry.line_number,
-            timestamp: entry.timestamp.clone(),
-            level: entry.level.clone(),
-            message: entry.message.clone(),
-            raw: entry.raw.clone(),
-            fields: entry.fields.clone(),
-            interval_seconds: None,
-        })
-        .collect();
-
-    RequestTimeline {
-        request_id: request_id.to_string(),
-        events,
-        undated_events,
-    }
+    });
+    build_request_trail_from_entries(request_id, entries)
 }
 
 fn identifier_kind(name: &str) -> Option<RequestIdentifierKind> {
@@ -281,6 +226,14 @@ mod tests {
         assert_eq!(timeline.events[0].interval_seconds, None);
         assert_eq!(timeline.events[1].interval_seconds, Some(2.0));
         assert_eq!(timeline.events[2].interval_seconds, Some(2.0));
+        assert_eq!(
+            timeline.observed_time_span,
+            Some(crate::request_trail::ObservedTimeSpan {
+                start: "2026-12-10T10:00:01Z".to_string(),
+                end: "2026-12-10T10:00:05Z".to_string(),
+                duration_seconds: 4.0,
+            })
+        );
         assert_eq!(timeline.undated_events.len(), 1);
         assert_eq!(timeline.undated_events[0].source, "queue.log");
         assert_eq!(timeline.undated_events[0].interval_seconds, None);
