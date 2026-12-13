@@ -9,7 +9,7 @@ Logloom 是一款本地优先的日志排查工作台。无需把日志上传到
 - **持续追踪**：跟随文件新增内容或接入标准输入；暂停浏览时仍会缓存新日志。
 - **保留线索**：收藏日志行并添加备注，后续可从工作台或 CLI 检索。
 - **比较与串联**：对比两次运行的日志差异；也可在网页中点击 `request_id` 或 `trace_id` 查看跨文件请求时间线，并跳回原始日志位置。
-- **识别异常**：聚合 Python Traceback 和常见 Java 堆栈，查看摘要、次数与原始行号。
+- **识别异常**：按消息模式聚合 ERROR、FATAL、CRITICAL 日志，并汇总 Python Traceback 和常见 Java 堆栈。
 - **导出诊断**：按时间范围筛选多份日志，并导出带前后文的 Markdown 诊断报告。
 - **本地运行**：网页服务绑定本机回环地址，日志在本机读取和处理。
 
@@ -137,6 +137,30 @@ logloom stacktraces ./worker.log
 logloom stacktraces ./app.log --summary 'ValueError: invalid input'
 logloom stacktraces ./app.log --json
 ```
+
+### 错误日志分组
+
+运行 `logloom ./app.log` 打开工作台，在结果区域的“错误日志”面板中查看分组。分组仅汇总当前已载入日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按级别与规范化后的消息归并，并按出现次数从多到少排列。选择来源可限定分组范围；点击某个分组可筛选对应日志，再次点击当前分组或点击“清除筛选”可取消分组筛选。关键词、级别、时间和字段等其他筛选条件会与所选分组共同作用于结果。
+
+规范化会移除可识别的时间戳、统一大小写和空白，并将可识别的请求编号替换为 `<request_id>`；普通业务数字（例如重试次数）会保留，避免把不同错误合并。分组展示该组首次出现的消息作为示例，并标出首次出现的来源、行号和时间。相同消息模式不一定代表相同故障根因，也不会替代对原始日志的检查。结果可查看来源和行号，并展开上下文检查原始日志。
+
+查看某条错误的前后原文后，点击“返回错误分组”即可回到原来的分组筛选、展开状态和阅读位置。返回期间若切换来源或修改关键词、级别、时间、字段等筛选条件，旧阅读位置会失效，避免跳回不再对应的分组位置。
+
+![错误日志分组面板](examples/error_groups/screenshots/error-groups.png)
+
+![错误分组对应的原始日志上下文](examples/error_groups/screenshots/error-groups-context.png)
+
+在仓库根目录运行以下命令，可构建 release 版本并对真实网页工作台执行 smoke 检查，同时生成本文引用的网页截图。需要 Rust 工具链（含 Cargo）、Python 3、Playwright for Python 和 Playwright Chromium：
+
+```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
+cargo build --release --bin logloom
+python3 scripts/smoke_error_groups.py --screenshots-dir examples/error_groups/screenshots
+python3 scripts/smoke_group_navigation.py
+```
+
+错误分组烟雾测试会启动 release 版工作台并用 Chromium 验证错误分组排序与计数、首次出现位置、来源筛选、分组结果定位、时间筛选和原始日志上下文；分组导航烟雾测试使用临时多屏日志验证查看原文后返回时恢复筛选、展开状态、目标分组和阅读位置，并确认切换来源或修改筛选后不会恢复旧位置。全部通过后会输出逐项 `PASS` 结果；错误分组脚本只在指定截图目录写入真实网页截图，分组导航脚本会自动清理临时日志。
 
 按指定字段和值精确查找请求记录，适合递归排查目录中的多份日志。字段可来自 JSON 字段或文本键值；只有字段名和值都完全匹配才会命中，例如 `req-001` 不会匹配 `req-0010`，也不会命中仅在消息正文中提到该编号的记录。输出包含来源文件和原始行号，可据此回到对应日志位置：
 

@@ -1,0 +1,6 @@
+{"timestamp":"2026-12-10T10:08:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10009"}
+{"timestamp":"2026-12-10T10:09:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10010"}
+{"timestamp":"2026-12-10T10:10:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10011"}
+{"timestamp":"2026-12-10T10:11:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10012"}
+{"timestamp":"2026-12-10T11:02:00Z","level":"FATAL","message":"Worker startup failed after retries attempt 33"}
+{"timestamp":"2026-12-10T12:05:00Z","level":"CRITICAL","message":"Certificate signature mismatch"}

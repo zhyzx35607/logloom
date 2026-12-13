@@ -1,0 +1,11 @@
+{"timestamp":"2026-12-10T09:59:00Z","level":"INFO","message":"api fixture ready"}
+{"timestamp":"2026-12-10T10:00:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10001"}
+{"timestamp":"2026-12-10T10:01:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10002"}
+{"timestamp":"2026-12-10T10:02:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10003"}
+{"timestamp":"2026-12-10T10:03:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10004"}
+{"timestamp":"2026-12-10T10:04:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10005"}
+{"timestamp":"2026-12-10T10:05:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10006"}
+{"timestamp":"2026-12-10T10:06:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10007"}
+{"timestamp":"2026-12-10T10:07:00Z","level":"ERROR","message":"Database connection pool exhausted for request 10008"}
+{"timestamp":"2026-12-10T11:00:00Z","level":"FATAL","message":"Worker startup failed after retries attempt 31"}
+{"timestamp":"2026-12-10T11:01:00Z","level":"FATAL","message":"Worker startup failed after retries attempt 32"}
