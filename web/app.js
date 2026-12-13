@@ -61,6 +61,8 @@
     to: document.querySelector('#to-filter'),
     field: document.querySelector('#field-filter'),
     value: document.querySelector('#value-filter'),
+    exportBefore: document.querySelector('#export-before'),
+    exportAfter: document.querySelector('#export-after'),
     reset: document.querySelector('#reset-button'),
     saveSearch: document.querySelector('#save-search-button'),
     savedSearchList: document.querySelector('#saved-search-list'),
@@ -1873,8 +1875,14 @@
 
   function exportResults() {
     const params = queryParams();
-    params.set('format', 'csv');
-    window.location.href = `/api/export?${params}`;
+    for (const [key, input] of [['before', elements.exportBefore], ['after', elements.exportAfter]]) {
+      const max = Number(input.max);
+      const value = Number(input.value);
+      const lines = Number.isFinite(value) ? Math.floor(Math.min(max, Math.max(0, value))) : 0;
+      input.value = String(lines);
+      params.set(key, String(lines));
+    }
+    window.location.href = `/api/diagnostic-export?${params}`;
   }
 
   let searchTimer;

@@ -10,6 +10,7 @@ Logloom 是一款本地优先的日志排查工作台。无需把日志上传到
 - **保留线索**：收藏日志行并添加备注，后续可从工作台或 CLI 检索。
 - **比较与串联**：对比两次运行的日志差异，或按请求编号汇总跨文件轨迹。
 - **识别异常**：聚合 Python Traceback 和常见 Java 堆栈，查看摘要、次数与原始行号。
+- **导出诊断**：按时间范围筛选多份日志，并导出带前后文的 Markdown 诊断报告。
 - **本地运行**：网页服务绑定本机回环地址，日志在本机读取和处理。
 
 ## 安装与快速开始
@@ -89,6 +90,19 @@ logloom context --file ./app.log --line 42 --before 10 --after 10
 logloom stacktraces ./app.log
 logloom bookmarks --file ./app.log --query 数据库
 ```
+
+### 导出诊断报告
+
+命令行可按时间范围和其他条件筛选多份日志，并将每条命中记录连同前后文导出为 Markdown 报告：
+
+```sh
+logloom diagnostic-export ./api.jsonl ./worker.log --output ./incident.md \
+  --query '数据库连接失败' --level ERROR \
+  --from '2026-12-10T09:00:00Z' --to '2026-12-10T09:05:00Z' \
+  --before 5 --after 2
+```
+
+`--output` 指定 Markdown 文件路径；可用 `--query`、`--level`、`--from` 和 `--to` 组合筛选。时间支持日期、ISO 8601 时间或 Unix 时间戳。`--before` 与 `--after` 分别设置每条命中日志附带的上下文行数，默认各 3 行；省略筛选条件时会导出全部匹配日志。报告包含筛选条件、匹配数量、来源、原始行号及日志内容。文件参数也可使用 `-` 从标准输入读取。
 
 JSONL 文件可直接在工作台中使用搜索栏进行全文和字段筛选。常见 JSON 字段包括时间、级别、消息和请求编号；具体取值取决于日志格式。
 
