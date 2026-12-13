@@ -140,15 +140,46 @@ def entry_raw(entry):
     return entry.get("raw") or entry.get("message") or ""
 
 
-def require_group(groups, kind, level="ERROR"):
+def require_group(groups, kind, message, left_count, right_count, delta, level="ERROR"):
     matches = [
         (index, group)
-        for index, group in enumerate(groups)
-        if group.get("kind") == kind and str(group.get("level", "")).upper() == level
+        for index, group in groups
+        if group.get("kind") == kind
+        and group.get("message") == message
+        and str(group.get("level", "")).upper() == level
     ]
-    if not matches:
-        raise AssertionError(f"comparison response has no {level} {kind} group")
-    return matches[0]
+    if len(matches) != 1:
+        raise AssertionError(f"expected one {level} {kind} group for {message!r}; found {len(matches)}")
+    index, group = matches[0]
+    expected = {"left_count": left_count, "right_count": right_count, "delta": delta}
+    differences = {
+        field: (group.get(field), expected_value)
+        for field, expected_value in expected.items()
+        if group.get(field) != expected_value
+    }
+    if differences:
+        raise AssertionError(f"unexpected counts for {level} {kind} group {message!r}: {differences}")
+    return index, group
+
+
+def assert_group_entries(group, left_messages, right_messages):
+    for side, expected in (("left", left_messages), ("right", right_messages)):
+        entries = group.get(f"{side}_entries", [])
+        actual = [entry.get("message") for entry in entries]
+        if actual != expected:
+            raise AssertionError(f"unexpected {side} original messages: expected {expected!r}, found {actual!r}")
+        if any(expected_message not in entry_raw(entry) for entry, expected_message in zip(entries, expected)):
+            raise AssertionError(f"{side} original log line does not contain its expected message")
+
+
+def assert_group_counts(card, left_count, right_count, delta):
+    counts = card.locator(".diff-group-counts")
+    delta_label = f"+{delta}" if delta > 0 else str(delta)
+    from playwright.sync_api import expect
+
+    expect(counts).to_contain_text(f"基准 {left_count} 条")
+    expect(counts).to_contain_text(f"对比 {right_count} 条")
+    expect(counts).to_contain_text(f"变化 {delta_label} 条")
 
 
 def assert_card_entries(page, group_index, group):
@@ -231,21 +262,16 @@ def run_browser(base_url, logs, screenshot_path, timeout):
                 for index, group in enumerate(comparison.get("groups", []))
                 if str(group.get("level", "")).upper() == "ERROR"
             ]
-            increased_matches = [
-                (index, group)
-                for index, group in error_groups
-                if group.get("kind") == "increased"
-                and group.get("left_count") == 2
-                and group.get("right_count") == 5
-                and group.get("delta") == 3
-            ]
-            if len(increased_matches) != 1:
-                raise AssertionError(f"expected one ERROR group with count 2→5 and delta +3; found {len(increased_matches)}")
-
-            increased_index, increased_group = increased_matches[0]
+            increased_index, increased_group = require_group(
+                error_groups, "increased", "数据库连接池耗尽", 2, 5, 3
+            )
+            assert_group_entries(
+                increased_group,
+                ["数据库连接池耗尽", "数据库连接池耗尽"],
+                ["数据库连接池耗尽"] * 5,
+            )
             increased_card = assert_card_entries(page, increased_index, increased_group)
-            expect(increased_card.locator(".diff-group-counts")).to_contain_text("基准 2 条")
-            expect(increased_card.locator(".diff-group-counts")).to_contain_text("对比 5 条")
+            assert_group_counts(increased_card, 2, 5, 3)
 
             baseline_entry = increased_group["left_entries"][0]
             baseline_raw = increased_card.locator(".diff-context-side").nth(0).locator(".diff-raw-entry").first
@@ -291,10 +317,19 @@ def run_browser(base_url, logs, screenshot_path, timeout):
                 timeout=timeout_ms,
             )
 
-            added_index, added_group = require_group(comparison.get("groups", []), "added")
-            removed_index, removed_group = require_group(comparison.get("groups", []), "removed")
-            assert_card_entries(page, added_index, added_group)
-            assert_card_entries(page, removed_index, removed_group)
+            added_index, added_group = require_group(
+                error_groups, "added", "任务队列容量不足", 0, 1, 1
+            )
+            assert_group_entries(added_group, [], ["任务队列容量不足"])
+            added_card = assert_card_entries(page, added_index, added_group)
+            assert_group_counts(added_card, 0, 1, 1)
+
+            removed_index, removed_group = require_group(
+                error_groups, "removed", "旧版签名校验失败", 1, 0, -1
+            )
+            assert_group_entries(removed_group, ["旧版签名校验失败"], [])
+            removed_card = assert_card_entries(page, removed_index, removed_group)
+            assert_group_counts(removed_card, 1, 0, -1)
 
             if console_errors or page_errors or server_errors:
                 raise AssertionError(

@@ -211,7 +211,7 @@ logloom compare ./release-before.log ./release-after.log --no-normalize --json
 cargo run --release -- ./examples/error-comparison/release-before.jsonl ./examples/error-comparison/release-after.jsonl --no-open
 ```
 
-在工作台打开“日志对比”，选择错误对比模式，将 `release-before.jsonl` 设为基准日志、`release-after.jsonl` 设为当前日志，然后开始对比。预期看到三类错误变化：`数据库连接池耗尽` 从 2 次增至 5 次（增加 3 次）；`任务队列容量不足` 仅在发布后出现（新增）；`旧版签名校验失败` 仅在基准日志中出现（消失）。展开分组可查看两侧原文。这里比较的是日志记录次数，不是发生率；没有请求总量时不会推断发生率。示例中的日志完整载入后才会纳入比较。
+在工作台打开“日志对比”，选择错误对比模式，将 `release-before.jsonl` 设为基准日志、`release-after.jsonl` 设为当前日志，然后开始对比。预期看到三类错误变化：`数据库连接池耗尽` 从基准 2 次增至当前 5 次（增加 3 次）；`任务队列容量不足` 从 0 次增至 1 次（新增）；`旧版签名校验失败` 从基准 1 次降至当前 0 次（消失）。展开分组可查看两侧原文；不存在的一侧显示“此侧没有对应日志”。这里比较的是日志记录次数，不是发生率；没有请求总量时不会推断发生率。示例中的日志完整载入后才会纳入比较。
 
 也可用 CLI 快速确认消息分组：
 
