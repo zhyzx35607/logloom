@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-10T10:16:00.120Z","level":"INFO","request_id":"demo-order-205","message":"开始支付授权","provider":"sample-provider"}
+{"timestamp":"2026-12-10T10:16:00.220Z","level":"ERROR","request_id":"demo-order-205","message":"模拟上游超时，授权失败","error_code":"DEMO_TIMEOUT"}
+{"timestamp":"无法解析的时间","level":"WARN","request_id":"demo-order-205","message":"补偿任务已排队，时间戳格式未知"}
+{"timestamp":"2026-12-10T10:16:00.230Z","level":"INFO","request_id":"demo-order-2050","message":"另一个独立请求：编号与 demo-order-205 前缀相似"}

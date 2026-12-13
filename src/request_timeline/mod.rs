@@ -193,6 +193,43 @@ mod tests {
     }
 
     #[test]
+    fn matches_exact_values_by_identifier_kind_without_scanning_json_messages() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.jsonl",
+            1,
+            r#"{"request_id":"r-7","message":"request_id=r-70"}"#,
+        );
+        store.append_line("api.jsonl", 2, r#"{"request_id":"r-70"}"#);
+        store.append_line("worker.log", 1, "INFO request_id=r-70");
+        store.append_line("trace.log", 1, "INFO trace_id=r-7");
+        store.append_line("notes.jsonl", 1, r#"{"message":"request_id=r-7"}"#);
+
+        let request_timeline = build_request_timeline_for(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::RequestId,
+                value: "r-7".to_string(),
+            },
+        );
+        let trace_timeline = build_request_timeline_for(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::TraceId,
+                value: "r-7".to_string(),
+            },
+        );
+        let untyped_timeline = build_request_timeline(&store, "r-7");
+
+        assert_eq!(request_timeline.undated_events.len(), 1);
+        assert_eq!(request_timeline.undated_events[0].source, "api.jsonl");
+        assert!(trace_timeline.events.is_empty());
+        assert_eq!(trace_timeline.undated_events.len(), 1);
+        assert_eq!(trace_timeline.undated_events[0].source, "trace.log");
+        assert_eq!(untyped_timeline.undated_events.len(), 2);
+    }
+
+    #[test]
     fn sorts_events_calculates_known_intervals_and_separates_undated_records() {
         let mut store = LogStore::new();
         store.append_line(

@@ -8,7 +8,7 @@ Logloom 是一款本地优先的日志排查工作台。无需把日志上传到
 - **掌握现场**：查看级别统计与时间分布，展开命中行前后文并跳回原始位置。
 - **持续追踪**：跟随文件新增内容或接入标准输入；暂停浏览时仍会缓存新日志。
 - **保留线索**：收藏日志行并添加备注，后续可从工作台或 CLI 检索。
-- **比较与串联**：对比两次运行的日志差异，或按请求编号汇总跨文件轨迹。
+- **比较与串联**：对比两次运行的日志差异；也可在网页中点击 `request_id` 或 `trace_id` 查看跨文件请求时间线，并跳回原始日志位置。
 - **识别异常**：聚合 Python Traceback 和常见 Java 堆栈，查看摘要、次数与原始行号。
 - **导出诊断**：按时间范围筛选多份日志，并导出带前后文的 Markdown 诊断报告。
 - **本地运行**：网页服务绑定本机回环地址，日志在本机读取和处理。
@@ -155,6 +155,25 @@ logloom request-trail req-42 ./api.log ./worker.log --json
 ```
 
 对非标准文本编号，可通过 `logloom request-trail --help` 查看 `--pattern` 参数。
+
+#### 网页请求时间线演示
+
+在普通日志结果中，`request_id`、`trace_id` 等已识别编号会显示为可点击标签。点击标签后，工作台会从所有已载入来源中精确查找该编号，按可识别时间排列事件，并显示来源文件、原始行号和日志原文。点击某个事件的“查看原日志上下文”，即可回到对应日志位置查看前后文。编号按完整值匹配，因此 `demo-order-101` 不会误收 `demo-order-1010`；正文里偶然提到编号但没有标识字段的日志也不会被当作该请求。
+
+仓库提供三份纯虚构、已脱敏的日志，覆盖正常请求、跨服务失败、相似编号干扰和无法解析的时间戳。先在仓库根目录构建 release 二进制，再运行演示脚本：
+
+```sh
+cargo build --release
+python3 examples/request_timeline/run_demo.py
+```
+
+脚本使用 Python 标准库启动真实的 release 二进制（默认位于 `target/release/logloom`；设置了 `CARGO_TARGET_DIR` 时会使用对应目录），一次载入 `gateway.jsonl`、`orders.log` 和 `payments.jsonl`，并由 Logloom 尝试打开浏览器；无需安装 Python 依赖。打开工作台后，在日志列表中点击 `request_id=demo-order-101` 查看正常请求，或点击 `request_id=demo-order-205` 查看网关、订单和支付服务间的失败轨迹。相似编号 `demo-order-1010`、`demo-order-2050` 不会混入对应时间线；支付日志中无法解析的时间戳会列在“缺少可识别时间”分组，不参与排序。最后点击轨迹事件的“查看原日志上下文”，即可定位到来源文件的原始行及其上下文。若浏览器未自动打开，请使用终端中 Logloom 打印的本地地址。
+
+演示日志路径也可直接传给工作台：
+
+```sh
+target/release/logloom examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
+```
 
 ### 时间范围、级别与上下文
 

@@ -886,11 +886,11 @@
   }
 
   function renderRequestTrail(trail) {
-    state.requestTrail = trail;
-    elements.requestTrailExport.hidden = false;
     const events = asArray(trail.events);
     const undated = asArray(trail.undated_events);
     const total = events.length + undated.length;
+    state.requestTrail = total ? trail : null;
+    elements.requestTrailExport.hidden = total === 0;
     const observedSpan = trail.observed_time_span;
     const observedSpanSummary = observedSpan
       ? `<div class="request-trail-group"><h3>观测时间跨度：${escapeHtml(formatRequestInterval(observedSpan.duration_seconds))}</h3><span>从 ${escapeHtml(formatTimestamp(observedSpan.start))} 到 ${escapeHtml(formatTimestamp(observedSpan.end))}；仅表示首末可识别日志时间戳之间的范围，并非请求准确耗时。</span></div>`
