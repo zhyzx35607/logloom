@@ -1,5 +1,6 @@
 use logloom::{
     context_window::context_for_line,
+    diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
@@ -1110,6 +1111,93 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 Header::from_bytes(
                     "Content-Disposition",
                     "attachment; filename=logloom-results.csv",
+                )
+                .unwrap(),
+            );
+            respond(request, response);
+        }
+        (Method::Get, "/api/diagnostic-export") => {
+            let parse_context =
+                |key: &str| query.get(key).map_or(Ok(5), |value| value.parse::<usize>());
+            let (before, after) = match (parse_context("before"), parse_context("after")) {
+                (Ok(before), Ok(after)) if before <= 100 && after <= 100 => (before, after),
+                _ => {
+                    respond(
+                        request,
+                        Response::from_string("前后文窗口必须是 0 到 100 之间的整数")
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+
+            let state = state.read().unwrap();
+            let filter = search_filter(&query);
+            let summary_filter = query.get("summary").filter(|value| !value.is_empty());
+            let selected_ids = query.get("ids").map(|value| {
+                value
+                    .split(',')
+                    .filter_map(|id| id.parse::<usize>().ok())
+                    .collect::<HashSet<_>>()
+            });
+            let allowed_event_ids = summary_filter.map(|summary| {
+                let (_, results) = event_aware_search(&state.store, &filter, Some(summary));
+                results
+                    .iter()
+                    .flat_map(|result| {
+                        let mut ids = Vec::new();
+                        if let Some(id) = result
+                            .get("id")
+                            .and_then(serde_json::Value::as_u64)
+                            .and_then(|id| usize::try_from(id).ok())
+                        {
+                            ids.push(id);
+                        }
+                        if let Some(lines) = result
+                            .get("event")
+                            .and_then(|event| event.get("lines"))
+                            .and_then(serde_json::Value::as_array)
+                        {
+                            ids.extend(lines.iter().filter_map(|line| {
+                                line.get("id")
+                                    .and_then(serde_json::Value::as_u64)
+                                    .and_then(|id| usize::try_from(id).ok())
+                            }));
+                        }
+                        ids
+                    })
+                    .collect::<HashSet<_>>()
+            });
+            let only_untimestamped = untimestamped_only(&query);
+            let matching_ids = state
+                .store
+                .search(&filter)
+                .into_iter()
+                .filter(|id| {
+                    selected_ids
+                        .as_ref()
+                        .is_none_or(|selected| selected.contains(id))
+                        && allowed_event_ids
+                            .as_ref()
+                            .is_none_or(|allowed| allowed.contains(id))
+                        && (!only_untimestamped
+                            || state.store.entries.get(*id).is_some_and(is_untimestamped))
+                })
+                .collect::<Vec<_>>();
+            let mut export = build_diagnostic_export_from_ids(
+                &state.store,
+                &filter,
+                matching_ids,
+                before,
+                after,
+            );
+            export.conditions.summary = summary_filter.cloned();
+            export.conditions.untimestamped_only = only_untimestamped;
+            let markdown = render_markdown(&export);
+            let response = text_response(markdown, "text/markdown; charset=utf-8").with_header(
+                Header::from_bytes(
+                    "Content-Disposition",
+                    "attachment; filename=logloom-diagnostic.md",
                 )
                 .unwrap(),
             );

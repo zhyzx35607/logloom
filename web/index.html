@@ -62,9 +62,9 @@
               <button id="compare-button" class="button button-secondary" type="button" title="并排比较两份日志">
                 <span aria-hidden="true">⇄</span> 日志对比
               </button>
-              <button id="export-button" class="button button-secondary" type="button" title="导出当前搜索结果">
+              <button id="export-button" class="button button-secondary" type="button" title="按当前筛选条件下载 Markdown 诊断片段">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.75v9.5m0 0 3.25-3.25M10 12.25 6.75 9M4 13.75v2.5c0 .55.45 1 1 1h10c.55 0 1-.45 1-1v-2.5" /></svg>
-                导出结果
+                导出诊断片段
               </button>
               <button id="tail-button" class="button button-tail" type="button" aria-pressed="false">
                 <span class="tail-icon" aria-hidden="true"><i></i></span><span>开始实时追踪</span>
@@ -90,6 +90,11 @@
                 <button id="reset-button" class="reset-button" type="button">重置筛选</button>
               </div>
             </form>
+            <div class="diagnostic-export-settings" aria-label="诊断片段导出窗口">
+              <div class="diagnostic-export-heading"><strong>导出窗口</strong><span>每条匹配日志附带的上下文，不影响当前筛选</span></div>
+              <label class="export-window-control" for="export-before"><span>前文</span><input id="export-before" type="number" min="0" max="100" step="1" value="5" inputmode="numeric" /><span>行</span></label>
+              <label class="export-window-control" for="export-after"><span>后文</span><input id="export-after" type="number" min="0" max="100" step="1" value="5" inputmode="numeric" /><span>行</span></label>
+            </div>
             <section class="saved-searches" aria-label="已保存的搜索">
               <div class="saved-searches-heading">
                 <strong>常用搜索</strong>
@@ -142,7 +147,7 @@
 
           <section id="results-section" class="results-section" aria-label="日志搜索结果">
             <div class="results-toolbar">
-              <div class="result-count"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>
+              <div class="result-count" aria-live="polite"><strong id="result-count">—</strong><span id="result-caption">条日志</span></div>
               <div class="result-meta"><span id="result-range">正在建立索引</span><span id="tail-new-count" class="tail-new-count" aria-live="polite" hidden>新增 <strong>0</strong> 行</span><label class="follow-latest"><input id="follow-latest" type="checkbox" checked /><span>跟随最新</span></label><span class="meta-divider"></span><span class="keyboard-hint"><kbd>/</kbd> 聚焦搜索</span></div>
             </div>
             <section class="exception-summary-panel" aria-label="异常堆栈摘要筛选">

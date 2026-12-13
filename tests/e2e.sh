@@ -25,6 +25,11 @@ trap cleanup EXIT
 api_log="$temporary_dir/api.log"
 worker_log="$temporary_dir/worker.log"
 plain_log="$temporary_dir/plain.log"
+diagnostic_json_log="$temporary_dir/diagnostic.jsonl"
+diagnostic_text_log="$temporary_dir/diagnostic-text.log"
+diagnostic_export="$temporary_dir/diagnostic-export.md"
+diagnostic_export_repeat="$temporary_dir/diagnostic-export-repeat.md"
+pagination_log="$temporary_dir/pagination.jsonl"
 insights_log="$temporary_dir/level-insights.log"
 trail_api_log="$temporary_dir/request-api.log"
 trail_worker_log="$temporary_dir/request-worker.log"
@@ -44,6 +49,27 @@ printf '%s\n' \
   '{"timestamp":"2026-12-10T10:00:00Z","level":"error","msg":"数据库连接失败","service":"api"}' > "$api_log"
 printf '%s\n' '{"timestamp":"2026-12-11T10:00:00Z","level":"warn","msg":"缓存刷新","service":"worker"}' > "$worker_log"
 printf '%s\n' '[2026-12-10T11:00:00Z] INFO 普通日志时间戳识别' > "$plain_log"
+printf '%s\n' \
+  '{"timestamp":"2026-12-12T09:59:59Z","level":"INFO","msg":"json 上下文前"}' \
+  '{"timestamp":"2026-12-12T10:00:01Z","level":"ERROR","msg":"诊断故障 json 命中"}' \
+  '{"timestamp":"2026-12-12T10:00:02Z","level":"INFO","msg":"json 上下文后"}' > "$diagnostic_json_log"
+printf '%s\n' \
+  '2026-12-12T09:59:59Z INFO text 上下文前' \
+  '2026-12-12T10:00:03Z ERROR 诊断故障 text 命中' \
+  '2026-12-12T10:00:04Z INFO text 上下文后' > "$diagnostic_text_log"
+python3 - "$pagination_log" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], 'w', encoding='utf-8') as log_file:
+    for index in range(123):
+        row = {
+            'timestamp': f'2026-12-12T10:00:{index % 60:02d}Z',
+            'level': 'INFO',
+            'msg': f'pagination-probe unique-row-{index:03d}',
+        }
+        log_file.write(json.dumps(row, ensure_ascii=False) + '\n')
+PY
 printf '%s\n' \
   '2026-12-10T08:00:00Z ERROR 请求失败 request_id=req-before' \
   '2026-12-10T08:01:00Z WARN 队列消费异常' \
@@ -92,6 +118,46 @@ check="$("$binary" "$api_log" --check 2>&1)"
 grep -Fq '读取 2 条日志' <<< "$check"
 grep -Fq '数据库连接失败' <<< "$check"
 grep -Fq '筛选' <<< "$check"
+
+# 真实 JSONL 与文本日志组合导出筛选条件、命中行和逐来源上下文。
+diagnostic_result="$("$binary" diagnostic-export "$diagnostic_json_log" "$diagnostic_text_log" \
+  --output "$diagnostic_export" --query '诊断故障' --level ERROR \
+  --from 2026-12-12T10:00:00Z --to 2026-12-12T10:00:03Z --before 1 --after 1 2>&1)"
+grep -Fq '命中 2 条' <<< "$diagnostic_result"
+python3 - "$diagnostic_export" "$diagnostic_json_log" "$diagnostic_text_log" <<'PY'
+import sys
+
+report_path, json_log, text_log = sys.argv[1:]
+with open(report_path, encoding='utf-8') as report_file:
+    report = report_file.read()
+assert '- Query: `诊断故障`' in report, report
+assert '- Level: `ERROR`' in report, report
+assert '- From: `2026-12-12T10:00:00Z`' in report, report
+assert '- To: `2026-12-12T10:00:03Z`' in report, report
+assert '- Matched lines: 2' in report, report
+assert '- Context window: 1 before, 1 after' in report, report
+assert f'`{json_log}`' in report and f'`{text_log}`' in report, report
+assert report.count('### MATCH —') == 2, report
+assert report.count('### CONTEXT —') == 4, report
+for entry in ('json 命中', 'json 上下文前', 'json 上下文后',
+              'text 命中', 'text 上下文前', 'text 上下文后'):
+    assert entry in report, (entry, report)
+PY
+
+# 相同输入和筛选条件应生成逐字一致的报告。
+"$binary" diagnostic-export "$diagnostic_json_log" "$diagnostic_text_log" \
+  --output "$diagnostic_export_repeat" --query '诊断故障' --level ERROR \
+  --from 2026-12-12T10:00:00Z --to 2026-12-12T10:00:03Z --before 1 --after 1 >/dev/null
+cmp "$diagnostic_export" "$diagnostic_export_repeat"
+
+# 新进程重新加载报告，并从上下文命令复现其导出内容。
+reloaded_export="$("$binary" "$diagnostic_export" --check 2>&1)"
+grep -Fq '检查通过：读取' <<< "$reloaded_export"
+reloaded_context="$("$binary" context --file "$diagnostic_export" --line 1 --before 0 --after 100 2>&1)"
+for expected in 'Matched lines: 2' '### MATCH —' '### CONTEXT —' \
+  'json 命中' 'json 上下文前' 'json 上下文后' 'text 命中' 'text 上下文前' 'text 上下文后'; do
+  grep -Fq "$expected" <<< "$reloaded_context"
+done
 
 # 用真实混合日志核对 Python、Java 事件边界、摘要次数和原始物理行号。
 python3 - "$binary" "$PWD/tests/fixtures/stacktrace.log" <<'PY'
@@ -286,7 +352,7 @@ for path, row in rows:
 PY
 appender_pid=$!
 
-python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" "$trail_api_log" "$trail_worker_log" "$trail_gateway_log" "$comparison_before" "$comparison_after" <<'PY'
+python3 - "$base_url" "$api_log" "$worker_log" "$plain_log" "$insights_log" "$append_trigger" "$bookmark_store" "$saved_search_store" "$binary" "$PWD/tests/fixtures" "$server_pid" "$temporary_dir/restarted-server.log" "$trail_api_log" "$trail_worker_log" "$trail_gateway_log" "$comparison_before" "$comparison_after" "$diagnostic_json_log" "$diagnostic_text_log" "$pagination_log" <<'PY'
 import csv
 import io
 import json
@@ -300,7 +366,7 @@ from datetime import datetime, timezone
 import urllib.parse
 import urllib.request
 
-base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, saved_search_store, binary, fixture_dir, server_pid, restarted_server_log, trail_api_log, trail_worker_log, trail_gateway_log, comparison_before, comparison_after = sys.argv[1:]
+base_url, api_log, worker_log, plain_log, insights_log, append_trigger, bookmark_store, saved_search_store, binary, fixture_dir, server_pid, restarted_server_log, trail_api_log, trail_worker_log, trail_gateway_log, comparison_before, comparison_after, diagnostic_json_log, diagnostic_text_log, pagination_log = sys.argv[1:]
 root = base_url.split('?', 1)[0].rstrip('/')
 
 def request_at(server_root, path, method='GET', body=None):
@@ -515,6 +581,92 @@ finally:
     except subprocess.TimeoutExpired:
         fixture_server.kill()
         fixture_server.wait(timeout=3)
+
+pagination_server_log = os.path.join(os.path.dirname(append_trigger), 'pagination-server.log')
+pagination_env = os.environ.copy()
+pagination_env['LOGLOOM_BOOKMARKS'] = os.path.join(os.path.dirname(append_trigger), 'pagination-bookmarks.json')
+pagination_env['LOGLOOM_SAVED_SEARCHES'] = os.path.join(os.path.dirname(append_trigger), 'pagination-searches.json')
+with open(pagination_server_log, 'w', encoding='utf-8') as output:
+    pagination_server = subprocess.Popen(
+        [binary, diagnostic_json_log, diagnostic_text_log, pagination_log, '--no-open'],
+        env=pagination_env,
+        stdout=output,
+        stderr=subprocess.STDOUT,
+    )
+try:
+    pagination_url = ''
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        with open(pagination_server_log, encoding='utf-8') as output:
+            startup_log = output.read()
+        match = re.search(r'http://127\.0\.0\.1:[0-9]+/', startup_log)
+        if match:
+            pagination_url = match.group(0)
+            break
+        if pagination_server.poll() is not None:
+            raise AssertionError(f'分页测试工作台提前退出：\n{startup_log}')
+        time.sleep(0.1)
+    assert pagination_url, '等待分页测试工作台启动超时'
+    pagination_root = pagination_url.rstrip('/')
+    pagination_page = request_at(pagination_root, '/')
+    pagination_script = request_at(pagination_root, '/app.js')
+    unique_row = 'pagination-probe unique-row-000'
+    assert unique_row not in pagination_page and unique_row not in pagination_script, \
+        '网页资源内嵌了完整日志内容'
+    assert 'const PAGE_SIZE = 50;' in pagination_script, pagination_script
+    assert 'params.set(\'limit\', String(PAGE_SIZE))' in pagination_script, pagination_script
+    assert 'params.set(\'offset\', String(append ? state.offset : 0))' in pagination_script, pagination_script
+
+    def search_page(offset):
+        params = urllib.parse.urlencode({
+            'q': 'pagination-probe', 'source': pagination_log,
+            'limit': 50, 'offset': offset,
+        })
+        return json.loads(request_at(pagination_root, '/api/search?' + params))
+
+    first_page = search_page(0)
+    second_page = search_page(50)
+    third_page = search_page(100)
+    for result_page in (first_page, second_page, third_page):
+        assert result_page['total'] == 123, result_page
+    assert [item['line_number'] for item in first_page['results']] == list(range(1, 51)), first_page
+    assert [item['line_number'] for item in second_page['results']] == list(range(51, 101)), second_page
+    assert [item['line_number'] for item in third_page['results']] == list(range(101, 124)), third_page
+    assert all(item['source'] == pagination_log for result_page in (
+        first_page, second_page, third_page,
+    ) for item in result_page['results']), '分页结果包含其他来源日志'
+    assert all(unique_row not in item['raw'] for item in first_page['results'][1:]), first_page
+    assert first_page['results'][0]['raw'].find(unique_row) >= 0, first_page
+
+    export_params = urllib.parse.urlencode({
+        'q': '诊断故障', 'level': 'ERROR',
+        'from': '2026-12-12T10:00:00Z', 'to': '2026-12-12T10:00:03Z',
+        'before': 1, 'after': 1,
+    })
+    with urllib.request.urlopen(
+        pagination_root + '/api/diagnostic-export?' + export_params, timeout=3,
+    ) as response:
+        assert response.status == 200, response.status
+        assert response.headers.get_content_type() == 'text/markdown', response.headers
+        assert 'attachment' in response.headers.get('Content-Disposition', '').lower(), response.headers
+        http_export = response.read().decode('utf-8')
+    assert http_export.startswith('# Diagnostic Export\n'), http_export
+    assert '- Query: `诊断故障`' in http_export, http_export
+    assert '- Matched lines: 2' in http_export, http_export
+    assert '- Context window: 1 before, 1 after' in http_export, http_export
+    assert http_export.count('### MATCH —') == 2, http_export
+    assert http_export.count('### CONTEXT —') == 4, http_export
+    for expected in ('json 命中', 'json 上下文前', 'json 上下文后',
+                     'text 命中', 'text 上下文前', 'text 上下文后'):
+        assert expected in http_export, (expected, http_export)
+    assert unique_row not in http_export, '导出包含筛选范围外的分页日志'
+finally:
+    pagination_server.terminate()
+    try:
+        pagination_server.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        pagination_server.kill()
+        pagination_server.wait(timeout=3)
 
 meta = api('/api/meta')
 assert meta['count'] == 32 and len(meta['sources']) == 5, meta
@@ -1127,5 +1279,5 @@ finally:
         restarted_server.kill()
         restarted_server.wait(timeout=3)
 
-print('真实程序端到端检查通过：常用搜索已持久化并在重启后的 Web 与 CLI 中正确执行，实时日志、书签、上下文和示例日志对比均正常。')
+print('真实程序端到端检查通过：诊断导出筛选 2 条并保留前后文，重开和重复导出一致；123 条日志按 50/50/23 分页且网页资源未内嵌日志全文；常用搜索、实时日志、书签、上下文及日志对比均正常。')
 PY

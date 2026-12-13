@@ -5,6 +5,7 @@
 
 use logloom::{
     context_window::context_for_line,
+    diagnostic_exports::{build_diagnostic_export, render_markdown},
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
     request_timeline::{
@@ -15,7 +16,7 @@ use logloom::{
     run_comparison::{
         compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
     },
-    Bookmark, BookmarkFilter, BookmarkStore, LogStore, SavedSearch, SavedSearchStore,
+    Bookmark, BookmarkFilter, BookmarkStore, LogStore, SavedSearch, SavedSearchStore, SearchFilter,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -47,6 +48,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "context" | "上下文") {
         run_context(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "diagnostic-export" | "导出诊断") {
+        run_diagnostic_export(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "saved-searches" | "saved-search" | "常用搜索") {
@@ -863,6 +868,161 @@ fn print_context_help() {
     );
 }
 
+#[derive(Debug)]
+struct DiagnosticExportOptions {
+    files: Vec<String>,
+    output: Option<PathBuf>,
+    query: String,
+    level: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    before: usize,
+    after: usize,
+    help: bool,
+}
+
+fn run_diagnostic_export(args: &[String]) -> Result<(), String> {
+    let options = parse_diagnostic_export_options(args)?;
+    if options.help {
+        print_diagnostic_export_help();
+        return Ok(());
+    }
+
+    let output = options.output.ok_or_else(|| {
+        "诊断导出需要 --output 指定 Markdown 文件；运行 `logloom diagnostic-export --help` 查看用法"
+            .to_string()
+    })?;
+    if options.files.is_empty() {
+        return Err(
+            "诊断导出至少需要一个日志文件；运行 `logloom diagnostic-export --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let filter = SearchFilter {
+        query: options.query,
+        level: options.level,
+        from: options.from,
+        to: options.to,
+        ..SearchFilter::default()
+    };
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(std::path::Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let export = build_diagnostic_export(&store, &filter, options.before, options.after);
+    let hit_count = export.matched_count;
+    let markdown = render_markdown(&export);
+    std::fs::write(&output, markdown)
+        .map_err(|error| format!("写入诊断导出文件 {} 失败：{error}", output.display()))?;
+    println!(
+        "诊断导出完成：命中 {hit_count} 条，输出到 {}",
+        output.display()
+    );
+    Ok(())
+}
+
+fn parse_diagnostic_export_options(args: &[String]) -> Result<DiagnosticExportOptions, String> {
+    let mut options = DiagnosticExportOptions {
+        files: Vec::new(),
+        output: None,
+        query: String::new(),
+        level: None,
+        from: None,
+        to: None,
+        before: 3,
+        after: 3,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--output" | "-o" => {
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            "--query" | "-q" => {
+                options.query = next_value(args, &mut index, argument)?;
+            }
+            "--level" | "--级别" => {
+                let level = next_value(args, &mut index, argument)?;
+                if level.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(level);
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "--before" | "--前" => {
+                options.before =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            "--after" | "--后" => {
+                options.after =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知诊断导出选项：{value}\n运行 `logloom diagnostic-export --help` 查看用法"
+                ));
+            }
+            value => options.files.push(value.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
+    Ok(options)
+}
+
+fn print_diagnostic_export_help() {
+    println!(
+        "logloom diagnostic-export — 导出可分享的 Markdown 诊断报告\n\n用法：\n  logloom diagnostic-export <日志文件...> --output <路径> [选项]\n\n选项：\n  --output <路径>     指定 Markdown 输出文件（兼容 -o）\n  --query <关键词>    只导出匹配关键词的日志（兼容 -q）\n  --level <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选\n  --from <时间>       筛选此时间及之后的日志\n  --to <时间>         筛选此时间及之前的日志\n  --before <N>        每条命中日志包含此前上下文行数，默认 3\n  --after <N>         每条命中日志包含此后上下文行数，默认 3\n  -h, --help          显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。\n\n示例：\n  logloom diagnostic-export ./app.log ./worker.log --output ./incident.md --query '连接超时' --level ERROR --before 5 --after 2"
+    );
+}
+
 #[derive(Default)]
 struct Options {
     source: Option<String>,
@@ -969,7 +1129,7 @@ fn print_help() {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_options;
+    use super::{parse_diagnostic_export_options, parse_options};
 
     #[test]
     fn parses_bookmark_level_options_in_english_and_chinese() {
@@ -984,5 +1144,62 @@ mod tests {
             parse_options(&chinese).unwrap().level.as_deref(),
             Some("WARN")
         );
+    }
+
+    #[test]
+    fn parses_diagnostic_export_filters_and_context_window() {
+        let args = [
+            "api.log",
+            "worker.log",
+            "--output",
+            "incident.md",
+            "--query",
+            "connection timeout",
+            "--level",
+            "ERROR",
+            "--from",
+            "2026-12-10",
+            "--to",
+            "2026-12-10T23:59:59Z",
+            "--before",
+            "5",
+            "--after",
+            "2",
+        ]
+        .map(str::to_string);
+
+        let options = parse_diagnostic_export_options(&args).unwrap();
+        assert_eq!(options.files, ["api.log", "worker.log"]);
+        assert_eq!(
+            options.output.unwrap(),
+            std::path::PathBuf::from("incident.md")
+        );
+        assert_eq!(options.query, "connection timeout");
+        assert_eq!(options.level.as_deref(), Some("ERROR"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-10"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-10T23:59:59Z"));
+        assert_eq!((options.before, options.after), (5, 2));
+    }
+
+    #[test]
+    fn diagnostic_export_parser_rejects_invalid_ranges_and_context_counts() {
+        let invalid_range = [
+            "api.log",
+            "--output",
+            "incident.md",
+            "--from",
+            "2026-12-11",
+            "--to",
+            "2026-12-10",
+        ]
+        .map(str::to_string);
+        assert!(parse_diagnostic_export_options(&invalid_range)
+            .unwrap_err()
+            .contains("--from 不能晚于 --to"));
+
+        let invalid_context = ["api.log", "--before", "-1"].map(str::to_string);
+        assert!(parse_diagnostic_export_options(&invalid_context)
+            .unwrap_err()
+            .contains("需要非负整数"));
     }
 }

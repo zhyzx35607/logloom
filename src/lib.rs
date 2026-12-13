@@ -6,6 +6,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 pub mod context_window;
+pub mod diagnostic_exports;
 pub mod log_bookmarks;
 pub mod log_comparison;
 pub mod log_diff;

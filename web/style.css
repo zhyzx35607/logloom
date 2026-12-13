@@ -99,6 +99,13 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .filter-control input:focus, .filter-control select:focus { border-color: #8caef6; }
 .reset-button { height: 32px; padding: 0 5px; border: 0; color: #718096; background: transparent; font-size: 10px; white-space: nowrap; }
 .reset-button:hover { color: #3569dc; }
+.diagnostic-export-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 13px; padding-top: 11px; margin-top: 11px; border-top: 1px solid #edf0f4; }
+.diagnostic-export-heading { display: flex; flex-direction: column; gap: 3px; margin-right: 3px; }
+.diagnostic-export-heading strong { color: #657184; font-size: 10px; font-weight: 600; }
+.diagnostic-export-heading span { color: #98a1ae; font-size: 9px; }
+.export-window-control { display: inline-flex; align-items: center; gap: 6px; color: #8791a0; font-size: 9px; }
+.export-window-control input { width: 58px; height: 29px; padding: 0 7px; border: 1px solid #e2e7ed; border-radius: 5px; outline: none; color: #596476; background: #fff; font-size: 10px; }
+.export-window-control input:focus { border-color: #8caef6; }
 .saved-searches { padding-top: 12px; margin-top: 12px; border-top: 1px solid #edf0f4; }
 .saved-searches-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .saved-searches-heading > strong { color: #657184; font-size: 10px; font-weight: 600; }
