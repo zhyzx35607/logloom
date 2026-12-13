@@ -9,7 +9,7 @@ Logloom 是一款本地优先的日志排查工作台。无需把日志上传到
 - **持续追踪**：跟随文件新增内容或接入标准输入；暂停浏览时仍会缓存新日志。
 - **保留线索**：收藏日志行并添加备注，后续可从工作台或 CLI 检索。
 - **比较与串联**：对比两次运行的日志差异，或按请求编号汇总跨文件轨迹。
-- **识别异常**：聚合 Python Traceback 和常见 Java 堆栈，查看摘要、次数与原始行号。
+- **识别异常**：按消息模式聚合 ERROR、FATAL、CRITICAL 日志，并汇总 Python Traceback 和常见 Java 堆栈。
 - **本地运行**：网页服务绑定本机回环地址，日志在本机读取和处理。
 
 ## 安装与快速开始
@@ -123,6 +123,27 @@ logloom stacktraces ./worker.log
 logloom stacktraces ./app.log --summary 'ValueError: invalid input'
 logloom stacktraces ./app.log --json
 ```
+
+### 错误日志分组
+
+运行 `logloom ./app.log` 打开工作台，在结果区域的“错误日志”面板中查看分组。分组仅汇总当前已载入日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按级别与规范化后的消息归并，并按出现次数从多到少排列。选择来源可限定分组范围；点击某个分组可筛选对应日志，再次点击当前分组或点击“清除筛选”可取消分组筛选。关键词、级别、时间和字段等其他筛选条件会与所选分组共同作用于结果。
+
+规范化会移除可识别的时间戳、统一大小写和空白，并将连续 ASCII 数字替换为 `<num>`；分组展示该组首次出现的消息作为示例。相同消息模式不一定代表相同故障根因，也不会替代对原始日志的检查。结果可查看来源和行号，并展开上下文检查原始日志。
+
+![错误日志分组面板](examples/error_groups/screenshots/error-groups.png)
+
+![错误分组对应的原始日志上下文](examples/error_groups/screenshots/error-groups-context.png)
+
+在仓库根目录运行以下命令，可构建 release 版本并对真实网页工作台执行 smoke 检查。需要 Rust 工具链（含 Cargo）、Python 3、Playwright for Python 和 Playwright Chromium：
+
+```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
+cargo build --release --bin logloom
+python3 scripts/smoke_error_groups.py
+```
+
+需要生成本文引用的截图时，运行 `smoke_assets`；脚本成功后可查看上方引用的图片。运行前不要假定这些截图文件已存在。
 
 按指定字段和值精确查找请求记录，适合递归排查目录中的多份日志。字段可来自 JSON 字段或文本键值；只有字段名和值都完全匹配才会命中，例如 `req-001` 不会匹配 `req-0010`，也不会命中仅在消息正文中提到该编号的记录。输出包含来源文件和原始行号，可据此回到对应日志位置：
 

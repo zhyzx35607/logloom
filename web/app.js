@@ -19,6 +19,9 @@
     errorGroups: [],
     errorGroup: initialErrorGroup,
     errorGroupVersion: 0,
+    expandedErrorGroups: new Set(),
+    errorGroupContextVersion: 0,
+    errorGroupContextScrollY: 0,
     expanded: new Set(),
     eventContextVersions: new Map(),
     contextRanges: new Map(),
@@ -84,6 +87,7 @@
     clearExceptionFilter: document.querySelector('#clear-exception-filter'),
     errorGroupList: document.querySelector('#error-group-list'),
     clearErrorGroupFilter: document.querySelector('#clear-error-group-filter'),
+    errorGroupContext: document.querySelector('#error-group-context'),
     list: document.querySelector('#results-list'),
     more: document.querySelector('#load-more'),
     error: document.querySelector('#error-banner'),
@@ -508,22 +512,42 @@
   function renderErrorGroups() {
     elements.clearErrorGroupFilter.hidden = !state.errorGroup;
     elements.errorGroupList.innerHTML = state.errorGroups.length
-      ? state.errorGroups.map((item) => {
+      ? state.errorGroups.map((item, groupIndex) => {
         const level = String(item.level || 'ERROR');
         const message = String(item.message || item.normalized_message || '空消息');
         const normalizedMessage = String(item.normalized_message || '');
+        const groupKey = JSON.stringify([level, normalizedMessage]);
+        const expanded = state.expandedErrorGroups.has(groupKey);
         const active = state.errorGroup?.level === level && state.errorGroup?.message === normalizedMessage;
-        return `<button class="exception-summary-chip${active ? ' selected' : ''}" type="button" data-error-group-level="${escapeHtml(level)}" data-error-group-message="${escapeHtml(normalizedMessage)}" aria-pressed="${active}" title="筛选 ${escapeHtml(level)} · ${escapeHtml(normalizedMessage)}">
-          <span class="exception-summary-type">${escapeHtml(level)}</span><span class="exception-summary-text">${escapeHtml(message)}</span><span class="exception-summary-count">${formatCount(item.count)} 次</span>
-        </button>`;
+        const entries = asArray(item.entries);
+        const entryList = entries.length
+          ? entries.map((entry, entryIndex) => {
+            const raw = entry.raw || entry.message || '';
+            return `<article class="error-group-entry">
+              <div class="error-group-entry-meta"><span>${escapeHtml(entry.source || '日志')}</span><span>第 ${escapeHtml(entry.line_number ?? '未知')} 行</span><span>${escapeHtml(formatTimestamp(entry.timestamp))}</span></div>
+              <code>${escapeHtml(raw) || '&#8203;'}</code>
+              <button class="quiet-action" type="button" data-error-group-context="${groupIndex}" data-error-group-entry="${entryIndex}">查看前后原文</button>
+            </article>`;
+          }).join('')
+          : '<span class="exception-summary-empty">该分组没有可展示的原始记录</span>';
+        return `<article class="error-group-card${active ? ' selected' : ''}">
+          <div class="error-group-card-heading">
+            <button class="error-group-toggle" type="button" data-error-group-toggle="${escapeHtml(groupKey)}" aria-expanded="${expanded}">
+              <span class="exception-summary-type">${escapeHtml(level)}</span><span class="error-group-message">${escapeHtml(message)}</span><span class="exception-summary-count">${formatCount(item.count)} 次</span><span class="error-group-chevron" aria-hidden="true">⌄</span>
+            </button>
+            <button class="quiet-action error-group-filter${active ? ' selected' : ''}" type="button" data-error-group-filter="${groupIndex}" aria-pressed="${active}">${active ? '清除组筛选' : '筛选此组'}</button>
+          </div>
+          ${expanded ? `<div class="error-group-entries">${entryList}</div>` : ''}
+        </article>`;
       }).join('')
       : '<span class="exception-summary-empty">当前日志中没有 ERROR、FATAL 或 CRITICAL 记录</span>';
   }
 
   async function loadErrorGroups() {
     const version = ++state.errorGroupVersion;
-    const params = new URLSearchParams();
-    if (elements.source.value) params.set('source', elements.source.value);
+    const params = queryParams();
+    params.delete('error_level');
+    params.delete('error_message');
     try {
       const response = await api(`/api/error-groups?${params}`);
       if (version !== state.errorGroupVersion) return;
@@ -535,6 +559,42 @@
       elements.clearErrorGroupFilter.hidden = !state.errorGroup;
       elements.errorGroupList.innerHTML = `<span class="exception-summary-empty">错误日志分组暂不可用：${escapeHtml(error.message)}</span>`;
     }
+  }
+
+  function renderErrorGroupContext(entry, context, errorMessage = '') {
+    elements.errorGroupContext.innerHTML = `<div class="error-group-context-heading">
+      <button class="button button-secondary" type="button" data-error-group-context-back>← 返回错误分组</button>
+      <div><strong>${escapeHtml(entry.level || 'ERROR')} · 原始日志上下文</strong><span>${escapeHtml(entry.source || '日志')} · 第 ${escapeHtml(entry.line_number ?? '未知')} 行 · ${escapeHtml(formatTimestamp(entry.timestamp))}</span></div>
+    </div>
+    ${errorMessage ? `<div class="error-group-context-error">上下文载入失败：${escapeHtml(errorMessage)}</div>` : ''}
+    <div class="error-group-context-lines">${renderContext(context, entry)}</div>`;
+  }
+
+  async function openErrorGroupContext(entry) {
+    state.errorGroupContextScrollY = window.scrollY;
+    const version = ++state.errorGroupContextVersion;
+    elements.errorGroupList.hidden = true;
+    elements.errorGroupContext.hidden = false;
+    elements.errorGroupContext.innerHTML = `<div class="error-group-context-heading">
+      <button class="button button-secondary" type="button" data-error-group-context-back>← 返回错误分组</button>
+      <div><strong>${escapeHtml(entry.level || 'ERROR')} · 原始日志上下文</strong><span>${escapeHtml(entry.source || '日志')} · 第 ${escapeHtml(entry.line_number ?? '未知')} 行 · ${escapeHtml(formatTimestamp(entry.timestamp))}</span></div>
+    </div><div class="loading-state"><span class="spinner"></span><span>正在载入前后原文…</span></div>`;
+    try {
+      const params = new URLSearchParams({ id: String(entry.id), before: '5', after: '5' });
+      const response = await api(`/api/context?${params}`);
+      if (version !== state.errorGroupContextVersion || elements.errorGroupContext.hidden) return;
+      renderErrorGroupContext(entry, response.results);
+    } catch (error) {
+      if (version !== state.errorGroupContextVersion || elements.errorGroupContext.hidden) return;
+      renderErrorGroupContext(entry, [], error.message);
+    }
+  }
+
+  function closeErrorGroupContext() {
+    state.errorGroupContextVersion += 1;
+    elements.errorGroupContext.hidden = true;
+    elements.errorGroupList.hidden = false;
+    window.scrollTo(0, state.errorGroupContextScrollY);
   }
 
   function setErrorGroup(group, { runSearch = true } = {}) {

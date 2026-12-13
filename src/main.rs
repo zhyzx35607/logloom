@@ -1,6 +1,6 @@
 use logloom::{
     context_window::context_for_line,
-    error_groups::{error_groups, matches_error_group},
+    error_groups::{error_groups, matches_error_group, ErrorGroup},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
@@ -855,8 +855,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
         }
         (Method::Get, "/api/error-groups") => {
             let state = state.read().unwrap();
-            let source = query.get("source").filter(|value| !value.is_empty());
-            let groups = error_groups(&state.store.entries, source.map(String::as_str));
+            let groups = filtered_error_groups(&state.store, &query);
             respond(
                 request,
                 json_response(&json!({"total": groups.len(), "groups": groups})),
@@ -1347,6 +1346,17 @@ fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec
         .collect()
 }
 
+fn filtered_error_groups(
+    store: &LogStore,
+    query: &HashMap<String, String>,
+) -> Vec<ErrorGroup> {
+    let entries = filtered_search_ids(store, query)
+        .into_iter()
+        .filter_map(|id| store.entries.get(id).cloned())
+        .collect::<Vec<_>>();
+    error_groups(&entries, None)
+}
+
 fn untimestamped_only(query: &HashMap<String, String>) -> bool {
     query
         .get("untimestamped")
@@ -1588,5 +1598,109 @@ fn open_browser(url: &str) {
     let result = Command::new("xdg-open").arg(url).spawn();
     if result.is_err() {
         eprintln!("无法自动打开浏览器，请手动访问：{url}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{filtered_error_groups, LogStore};
+    use std::collections::HashMap;
+
+    fn query(filters: &[(&str, &str)]) -> HashMap<String, String> {
+        filters
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    fn error_store() -> LogStore {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-10T09:00:00Z","level":"ERROR","msg":"ValueError: request_id=req-1 failed","owner":"blue"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2026-12-11T09:00:00Z","level":"ERROR","msg":"ValueError: request_id=req-2 failed","owner":"green"}"#,
+        );
+        store.append_line(
+            "worker.log",
+            1,
+            r#"{"timestamp":"2026-12-11T10:00:00Z","level":"ERROR","msg":"ValueError: request_id=req-3 failed","owner":"green"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"level":"ERROR","msg":"ValueError: request_id=req-4 failed","owner":"green"}"#,
+        );
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"timestamp":"2026-12-12T09:00:00Z","level":"FATAL","msg":"RuntimeError: request_id=req-5 failed","owner":"green"}"#,
+        );
+        store
+    }
+
+    #[test]
+    fn error_groups_are_aggregated_after_search_filters() {
+        let store = error_store();
+
+        let groups = filtered_error_groups(&store, &query(&[("source", "worker.log")]));
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 2, 2));
+
+        let groups = filtered_error_groups(&store, &query(&[("q", "req-2")]));
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 1, 1));
+        assert_eq!(
+            groups[0]
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            [1]
+        );
+
+        let groups = filtered_error_groups(&store, &query(&[("ids", "0,2")]));
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (2, 0, 2));
+        assert_eq!(
+            groups[0]
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+
+        let groups = filtered_error_groups(&store, &query(&[("level", "FATAL")]));
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 4, 4));
+
+        let groups = filtered_error_groups(
+            &store,
+            &query(&[("from", "2026-12-11"), ("to", "2026-12-11")]),
+        );
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (2, 1, 2));
+
+        let groups = filtered_error_groups(
+            &store,
+            &query(&[("field", "owner"), ("value", "green")]),
+        );
+        let value_error = groups
+            .iter()
+            .find(|group| group.error_type == "ValueError")
+            .expect("matching ValueError group exists");
+        assert_eq!(
+            (value_error.count, value_error.first_id, value_error.last_id),
+            (3, 1, 3)
+        );
+
+        let groups = filtered_error_groups(&store, &query(&[("untimestamped", "true")]));
+        assert_eq!(groups.len(), 1);
+        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 3, 3));
     }
 }
