@@ -604,6 +604,41 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 ),
             }
         }
+        (Method::Get, "/api/request-context") => {
+            let Some(request_id) = query.get("id").filter(|value| !value.trim().is_empty()) else {
+                respond(
+                    request,
+                    Response::from_string("请提供请求编号参数 id")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let Some(kind) = query
+                .get("kind")
+                .filter(|value| !value.trim().is_empty())
+                .and_then(|value| {
+                    value
+                        .parse::<logloom::request_timeline::RequestIdentifierKind>()
+                        .ok()
+                })
+            else {
+                respond(
+                    request,
+                    Response::from_string("参数 kind 必须是 request_id 或 trace_id")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let state = state.read().unwrap();
+            let context = logloom::request_timeline::build_request_context(
+                &state.store,
+                &logloom::request_timeline::RequestIdentifier {
+                    kind,
+                    value: request_id.clone(),
+                },
+            );
+            respond(request, json_response(&context));
+        }
         (Method::Get, "/api/meta") => {
             let state = state.read().unwrap();
             let mut source_counts = HashMap::new();

@@ -180,9 +180,26 @@ logloom request-trail req-42 ./api.log ./worker.log --json
 
 对非标准文本编号，可通过 `logloom request-trail --help` 查看 `--pattern` 参数。
 
+#### 请求上下文快速排查
+
+在仓库根目录运行以下命令，即可启动本地工作台并载入一份纯虚构的 JSONL 示例：
+
+```sh
+cargo run -- examples/request-context.jsonl
+```
+
+在日志列表中点击 `request_id=browser-smoke-42` 标签查看关联记录，再点击错误事件的“查看原日志上下文”回到原始行。网页关联只覆盖当前工作台已载入的日志记录；按明确的 `request_id` 或 `trace_id` 字段及完整值精确匹配，不会把消息正文中偶然出现的编号或相似编号 `browser-smoke-420` 纳入结果，并保留载入的原始顺序，不按时间戳重排。示例中该编号命中第 1、4、7 行，第 4 行是错误记录。
+
+若只需在终端查找命中行，可运行：
+
+```sh
+cargo run -- request --field request_id --value browser-smoke-42 examples/request-context.jsonl
+cargo run -- context --file examples/request-context.jsonl --line 4 --before 1 --after 1
+```
+
 #### 网页请求时间线演示
 
-在普通日志结果中，`request_id`、`trace_id` 等已识别编号会显示为可点击标签。点击标签后，工作台会从所有已载入来源中精确查找该编号，按可识别时间排列事件，并显示来源文件、原始行号和日志原文。点击某个事件的“查看原日志上下文”，即可回到对应日志位置查看前后文。编号按完整值匹配，因此 `demo-order-101` 不会误收 `demo-order-1010`；正文里偶然提到编号但没有标识字段的日志也不会被当作该请求。
+在普通日志结果中，`request_id`、`trace_id` 等已识别编号会显示为可点击标签。点击标签后，工作台会从当前已载入的来源中精确查找该编号，并保留日志载入顺序展示来源文件、原始行号和日志原文。点击某个事件的“查看原日志上下文”，即可回到对应日志位置查看前后文。编号按完整值匹配，因此 `demo-order-101` 不会误收 `demo-order-1010`；正文里偶然提到编号但没有标识字段的日志也不会被当作该请求。
 
 仓库提供三份纯虚构、已脱敏的日志，覆盖正常请求、跨服务失败、相似编号干扰和无法解析的时间戳。先在仓库根目录构建 release 二进制，再运行演示脚本：
 

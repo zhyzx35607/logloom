@@ -253,6 +253,20 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .request-trail-jump { margin-top: 6px; }
 .request-trail-link { padding: 2px 5px; border: 1px solid #dce6f7; border-radius: 4px; color: #3569dc; background: #f5f8ff; font-family: var(--mono); font-size: 9px; }
 .request-trail-link:hover { border-color: #b9ccef; background: #edf3ff; }
+.request-context-link { padding: 2px 5px; border: 1px solid #dce6f7; border-radius: 4px; color: #3569dc; background: #f5f8ff; font-size: 9px; }
+.request-context-link:hover { border-color: #b9ccef; background: #edf3ff; }
+.request-context-view { padding: 14px; border: 1px solid #e6eaf0; border-radius: 9px; background: #fff; box-shadow: 0 3px 12px rgb(20 33 51 / 2%); }
+.request-context-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding-bottom: 12px; border-bottom: 1px solid #edf0f4; }
+.request-context-kicker { color: #8290a2; font-size: 9px; }
+.request-context-heading h2 { margin: 3px 0 4px; color: #344052; font-family: var(--mono); font-size: 15px; overflow-wrap: anywhere; }
+.request-context-heading p { margin: 0; color: #7e8999; font-size: 10px; }
+.request-context-entries { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+.request-context-entry { padding: 10px 11px; border: 1px solid #e9edf2; border-radius: 5px; background: #fbfcfd; }
+.request-context-entry.is-error-source { border-color: #edb8b5; background: #fff5f4; box-shadow: inset 3px 0 #ce625c; }
+.request-context-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.request-context-position, .request-context-location, .request-context-time { color: #7e8999; font-size: 9px; }
+.request-context-position, .request-context-time { font-family: var(--mono); }
+.request-context-raw { overflow-wrap: anywhere; padding: 7px 0 0; margin: 0; color: #344052; font-family: var(--mono); font-size: 10px; line-height: 1.5; white-space: pre-wrap; }
 .results-list { display: flex; flex-direction: column; gap: 8px; min-height: 230px; }
 .log-card { overflow: hidden; border: 1px solid #e6eaf0; border-radius: 7px; background: #fff; box-shadow: 0 1px 2px rgb(20 33 51 / 2%); transition: border-color .15s, box-shadow .15s; }
 .log-card:hover { border-color: #d2dbe7; box-shadow: 0 3px 10px rgb(20 33 51 / 4%); }
@@ -446,6 +460,7 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
   .level-peaks { grid-template-columns: 1fr; }
   .timeline-heading, .insights-heading { align-items: flex-start; }
   .results-section { margin-top: 18px; }
+  .request-context-heading { align-items: stretch; flex-direction: column; }
   .request-trail-form { grid-template-columns: 1fr; }
   .request-trail-form small { grid-column: auto; }
   .result-meta .keyboard-hint, .meta-divider { display: none; }

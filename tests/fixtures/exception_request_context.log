@@ -1,0 +1,12 @@
+2026-12-12T10:00:00Z INFO request_id=browser-smoke-42 REQUEST_BEFORE_STACK accepted
+2026-12-12T10:00:01Z INFO request_id=browser-smoke-42 REQUEST_CONTEXT_MARKER dispatching payload
+Traceback (most recent call last):
+  File "/srv/app/worker.py", line 41, in process
+    raise ValueError("browser smoke failure")
+ValueError: browser smoke failure
+2026-12-12T10:00:03Z INFO request_id=browser-smoke-42 REQUEST_AFTER_STACK recovered
+Traceback (most recent call last):
+  File "/srv/app/retry.py", line 9, in retry
+    raise RuntimeError("unrelated browser smoke failure")
+RuntimeError: unrelated browser smoke failure
+2026-12-12T10:00:05Z INFO request_id=another-request UNRELATED_REQUEST_MARKER complete

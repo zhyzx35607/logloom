@@ -35,6 +35,19 @@ pub struct RequestIdentifier {
     pub value: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct RequestContextEntry {
+    pub position: usize,
+    pub entry_id: usize,
+    pub entry: LogEntry,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RequestContext {
+    pub identifier: RequestIdentifier,
+    pub entries: Vec<RequestContextEntry>,
+}
+
 /// 从一条日志记录中提取 JSON 字段或常见键值文本中的请求标识。
 ///
 /// 文本格式支持 `request_id=value`、`request=value`、`req_id: value`、`trace=value`、`traceId=value` 等
@@ -85,6 +98,29 @@ pub fn build_request_timeline_for(
     identifier: &RequestIdentifier,
 ) -> RequestTimeline {
     build_timeline(store, &identifier.value, Some(&identifier.kind))
+}
+
+pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -> RequestContext {
+    let entries = store
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            extract_request_identifiers(entry)
+                .iter()
+                .any(|candidate| candidate == identifier)
+        })
+        .map(|(position, entry)| RequestContextEntry {
+            position,
+            entry_id: entry.id,
+            entry: entry.clone(),
+        })
+        .collect();
+
+    RequestContext {
+        identifier: identifier.clone(),
+        entries,
+    }
 }
 
 fn build_timeline(
@@ -143,8 +179,8 @@ fn text_identifier_regex() -> &'static Regex {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_request_timeline, build_request_timeline_for, extract_request_identifiers,
-        RequestIdentifier, RequestIdentifierKind,
+        build_request_context, build_request_timeline, build_request_timeline_for,
+        extract_request_identifiers, RequestIdentifier, RequestIdentifierKind,
     };
     use crate::LogStore;
 
@@ -295,5 +331,76 @@ mod tests {
         assert_eq!(timeline.undated_events.len(), 2);
         assert_eq!(timeline.undated_events[0].source, "worker.log");
         assert_eq!(timeline.undated_events[1].source, "jobs.log");
+    }
+
+    #[test]
+    fn request_context_matches_exact_identifiers_and_preserves_store_order() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "late.log",
+            4,
+            r#"{"timestamp":"2026-12-10T10:00:05Z","request_id":"r-7"}"#,
+        );
+        store.append_line(
+            "early.log",
+            9,
+            r#"{"timestamp":"2026-12-10T10:00:01Z","request_id":"r-7"}"#,
+        );
+        store.append_line("other-request.log", 2, "ERROR request_id=r-70 failed");
+        store.append_line("other-kind.log", 1, "ERROR trace_id=r-7 failed");
+        store.append_line("exception.log", 5, "ERROR request_id=r-7 exception raised");
+
+        let context = build_request_context(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::RequestId,
+                value: "r-7".to_string(),
+            },
+        );
+
+        assert_eq!(context.identifier.value, "r-7");
+        assert_eq!(
+            context
+                .entries
+                .iter()
+                .map(|record| (
+                    record.position,
+                    record.entry_id,
+                    record.entry.source.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (0, 0, "late.log"),
+                (1, 1, "early.log"),
+                (4, 4, "exception.log")
+            ]
+        );
+        assert_eq!(context.entries[0].entry.raw, store.entries[0].raw);
+        assert_eq!(context.entries[1].entry.line_number, 9);
+    }
+
+    #[test]
+    fn request_context_ignores_json_message_mentions_and_unlabelled_exceptions() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "message.jsonl",
+            1,
+            r#"{"message":"request_id=r-7 was mentioned in an example"}"#,
+        );
+        store.append_line(
+            "exception.jsonl",
+            2,
+            r#"{"level":"ERROR","message":"exception while processing request r-7"}"#,
+        );
+
+        let context = build_request_context(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::RequestId,
+                value: "r-7".to_string(),
+            },
+        );
+
+        assert!(context.entries.is_empty());
     }
 }
