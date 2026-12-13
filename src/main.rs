@@ -1346,10 +1346,7 @@ fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec
         .collect()
 }
 
-fn filtered_error_groups(
-    store: &LogStore,
-    query: &HashMap<String, String>,
-) -> Vec<ErrorGroup> {
+fn filtered_error_groups(store: &LogStore, query: &HashMap<String, String>) -> Vec<ErrorGroup> {
     let entries = filtered_search_ids(store, query)
         .into_iter()
         .filter_map(|id| store.entries.get(id).cloned())
@@ -1649,11 +1646,17 @@ mod tests {
 
         let groups = filtered_error_groups(&store, &query(&[("source", "worker.log")]));
         assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 2, 2));
+        assert_eq!(
+            (groups[0].count, groups[0].first_id, groups[0].last_id),
+            (1, 2, 2)
+        );
 
         let groups = filtered_error_groups(&store, &query(&[("q", "req-2")]));
         assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 1, 1));
+        assert_eq!(
+            (groups[0].count, groups[0].first_id, groups[0].last_id),
+            (1, 1, 1)
+        );
         assert_eq!(
             groups[0]
                 .entries
@@ -1665,7 +1668,10 @@ mod tests {
 
         let groups = filtered_error_groups(&store, &query(&[("ids", "0,2")]));
         assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (2, 0, 2));
+        assert_eq!(
+            (groups[0].count, groups[0].first_id, groups[0].last_id),
+            (2, 0, 2)
+        );
         assert_eq!(
             groups[0]
                 .entries
@@ -1677,19 +1683,23 @@ mod tests {
 
         let groups = filtered_error_groups(&store, &query(&[("level", "FATAL")]));
         assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 4, 4));
+        assert_eq!(
+            (groups[0].count, groups[0].first_id, groups[0].last_id),
+            (1, 4, 4)
+        );
 
         let groups = filtered_error_groups(
             &store,
             &query(&[("from", "2026-12-11"), ("to", "2026-12-11")]),
         );
         assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (2, 1, 2));
-
-        let groups = filtered_error_groups(
-            &store,
-            &query(&[("field", "owner"), ("value", "green")]),
+        assert_eq!(
+            (groups[0].count, groups[0].first_id, groups[0].last_id),
+            (2, 1, 2)
         );
+
+        let groups =
+            filtered_error_groups(&store, &query(&[("field", "owner"), ("value", "green")]));
         let value_error = groups
             .iter()
             .find(|group| group.error_type == "ValueError")
@@ -1701,6 +1711,9 @@ mod tests {
 
         let groups = filtered_error_groups(&store, &query(&[("untimestamped", "true")]));
         assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].count, groups[0].first_id, groups[0].last_id), (1, 3, 3));
+        assert_eq!(
+            (groups[0].count, groups[0].first_id, groups[0].last_id),
+            (1, 3, 3)
+        );
     }
 }

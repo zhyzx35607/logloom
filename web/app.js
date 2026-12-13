@@ -520,6 +520,10 @@
         const expanded = state.expandedErrorGroups.has(groupKey);
         const active = state.errorGroup?.level === level && state.errorGroup?.message === normalizedMessage;
         const entries = asArray(item.entries);
+        const firstEntry = entries[0];
+        const firstLocation = firstEntry
+          ? `<div class="error-group-first-location"><span>首次出现</span><strong>${escapeHtml(firstEntry.source || '日志')} · 第 ${escapeHtml(firstEntry.line_number ?? '未知')} 行</strong><time>${escapeHtml(formatTimestamp(firstEntry.timestamp) || '时间未知')}</time></div>`
+          : '';
         const entryList = entries.length
           ? entries.map((entry, entryIndex) => {
             const raw = entry.raw || entry.message || '';
@@ -535,8 +539,9 @@
             <button class="error-group-toggle" type="button" data-error-group-toggle="${escapeHtml(groupKey)}" aria-expanded="${expanded}">
               <span class="exception-summary-type">${escapeHtml(level)}</span><span class="error-group-message">${escapeHtml(message)}</span><span class="exception-summary-count">${formatCount(item.count)} 次</span><span class="error-group-chevron" aria-hidden="true">⌄</span>
             </button>
-            <button class="quiet-action error-group-filter${active ? ' selected' : ''}" type="button" data-error-group-filter="${groupIndex}" aria-pressed="${active}">${active ? '清除组筛选' : '筛选此组'}</button>
+            <button class="quiet-action error-group-filter${active ? ' selected' : ''}" type="button" data-error-group-filter="${groupIndex}" data-error-group-level="${escapeHtml(level)}" data-error-group-message="${escapeHtml(normalizedMessage)}" aria-pressed="${active}">${active ? '清除组筛选' : '筛选此组'}</button>
           </div>
+          ${firstLocation}
           ${expanded ? `<div class="error-group-entries">${entryList}</div>` : ''}
         </article>`;
       }).join('')
@@ -2053,15 +2058,33 @@
   });
   elements.clearExceptionFilter.addEventListener('click', () => setExceptionSummary(''));
   elements.errorGroupList.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-error-group-level]');
-    if (!button) return;
+    const contextButton = event.target.closest('[data-error-group-context]');
+    if (contextButton) {
+      const group = state.errorGroups[number(contextButton.dataset.errorGroupContext)];
+      const entry = asArray(group?.entries)[number(contextButton.dataset.errorGroupEntry)];
+      if (entry) openErrorGroupContext(entry);
+      return;
+    }
+    const toggleButton = event.target.closest('[data-error-group-toggle]');
+    if (toggleButton) {
+      const groupKey = toggleButton.dataset.errorGroupToggle;
+      if (state.expandedErrorGroups.has(groupKey)) state.expandedErrorGroups.delete(groupKey);
+      else state.expandedErrorGroups.add(groupKey);
+      renderErrorGroups();
+      return;
+    }
+    const filterButton = event.target.closest('[data-error-group-filter]');
+    if (!filterButton) return;
     const group = {
-      level: button.dataset.errorGroupLevel,
-      message: button.dataset.errorGroupMessage || '',
+      level: filterButton.dataset.errorGroupLevel,
+      message: filterButton.dataset.errorGroupMessage || '',
     };
     setErrorGroup(
       group.level === state.errorGroup?.level && group.message === state.errorGroup?.message ? null : group,
     );
+  });
+  elements.errorGroupContext.addEventListener('click', (event) => {
+    if (event.target.closest('[data-error-group-context-back]')) closeErrorGroupContext();
   });
   elements.clearErrorGroupFilter.addEventListener('click', () => setErrorGroup(null));
   elements.followLatest.addEventListener('change', () => {

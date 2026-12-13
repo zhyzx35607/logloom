@@ -128,7 +128,10 @@ fn error_type_and_body(entry: &LogEntry) -> (String, String) {
                 .is_some_and(|capture| capture.as_str().eq_ignore_ascii_case(&error_type))
         })
         .and_then(|captures| captures.name("body"))
-        .map_or_else(|| entry.message.clone(), |capture| capture.as_str().to_string());
+        .map_or_else(
+            || entry.message.clone(),
+            |capture| capture.as_str().to_string(),
+        );
     (error_type, body)
 }
 
@@ -185,9 +188,8 @@ fn timestamp_regex() -> &'static Regex {
 
 fn time_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| {
-        Regex::new(r"\b\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\b").expect("valid time regex")
-    })
+    REGEX
+        .get_or_init(|| Regex::new(r"\b\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\b").expect("valid time regex"))
 }
 
 fn request_id_regex() -> &'static Regex {
@@ -212,7 +214,7 @@ fn exception_prefix_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r"^\s*(?P<type>(?:[A-Za-z_$][A-Za-z0-9_$]*\.)*[A-Za-z_$][A-Za-z0-9_$]*(?:Exception|Error|Throwable|Failure|Fault|Problem|Warning|Interrupt|Exit|Signal|Assertion|Timeout|Cancelled|Panic))(?::\s*|\s+|$)(?P<body>.*)$",
+            r"(?i)^\s*(?P<type>(?:[A-Za-z_$][A-Za-z0-9_$]*\.)*[A-Za-z_$][A-Za-z0-9_$]*(?:Exception|Error|Throwable|Failure|Fault|Problem|Warning|Interrupt|Exit|Signal|Assertion|Timeout|Cancelled|Panic))(?::\s*|\s+|$)(?P<body>.*)$",
         )
         .expect("valid exception prefix regex")
     })
@@ -248,21 +250,41 @@ mod tests {
             3,
             r#"{"level":"ERROR","msg":"ValueError: request_id=req-456 failed on item 42"}"#,
         );
-        store.append_line("api.log", 4, r#"{"level":"WARN","msg":"request_id=req-789 failed"}"#);
-        store.append_line("api.log", 5, r#"{"level":"FATAL","msg":"RuntimeError: request_id=req-456 failed"}"#);
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"level":"WARN","msg":"request_id=req-789 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            5,
+            r#"{"level":"FATAL","msg":"RuntimeError: request_id=req-456 failed"}"#,
+        );
 
         let groups = error_groups(&store.entries, Some("api.log"));
         assert_eq!(groups.len(), 3);
         assert_eq!(groups[0].level, "ERROR");
         assert_eq!(groups[0].error_type, "ValueError");
-        assert_eq!(groups[0].normalized_message, "valueerror: request_id=<request_id> failed on item 41");
+        assert_eq!(
+            groups[0].normalized_message,
+            "valueerror: request_id=<request_id> failed on item 41"
+        );
         assert_eq!(groups[0].count, 2);
         assert_eq!(groups[0].first_id, 0);
         assert_eq!(groups[0].last_id, 1);
-        assert_eq!(groups[0].first_timestamp.as_deref(), Some("2026-12-10T10:00:00Z"));
-        assert_eq!(groups[0].last_timestamp.as_deref(), Some("2026-12-11T11:00:00Z"));
+        assert_eq!(
+            groups[0].first_timestamp.as_deref(),
+            Some("2026-12-10T10:00:00Z")
+        );
+        assert_eq!(
+            groups[0].last_timestamp.as_deref(),
+            Some("2026-12-11T11:00:00Z")
+        );
         assert_eq!(groups[0].entries.len(), 2);
-        assert_eq!(groups[1].normalized_message, "valueerror: request_id=<request_id> failed on item 42");
+        assert_eq!(
+            groups[1].normalized_message,
+            "valueerror: request_id=<request_id> failed on item 42"
+        );
         assert_eq!(groups[2].level, "FATAL");
         assert_eq!(groups[2].error_type, "RuntimeError");
     }
@@ -324,12 +346,12 @@ mod tests {
             .find(|group| group.normalized_message.contains("request <request_id>"))
             .expect("request numbers form a group");
         assert_eq!(request_group.count, 2);
-        assert!(groups.iter().any(|group| {
-            group.normalized_message == "valueerror: order 41 failed"
-        }));
-        assert!(groups.iter().any(|group| {
-            group.normalized_message == "valueerror: order 42 failed"
-        }));
+        assert!(groups
+            .iter()
+            .any(|group| { group.normalized_message == "valueerror: order 41 failed" }));
+        assert!(groups
+            .iter()
+            .any(|group| { group.normalized_message == "valueerror: order 42 failed" }));
         assert!(groups.iter().any(|group| {
             group.normalized_message == "valueerror: request failed for order 41"
         }));
