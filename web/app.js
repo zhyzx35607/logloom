@@ -1164,7 +1164,7 @@
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="展开 ${escapeHtml(level)} 日志上下文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
         <div class="log-content"><div class="log-message">${highlight(rawMessage, elements.query.value.trim())}</div>
-          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields, entry.raw)}</div>
+          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields, entry.raw)}${renderRequestContextLinks(entry.fields, entry.raw)}</div>
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button></div>
       </div>
