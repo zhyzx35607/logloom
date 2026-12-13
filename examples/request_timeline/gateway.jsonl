@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-10T10:15:00.000Z","level":"INFO","request_id":"demo-order-101","message":"收到订单查询请求","path":"/v1/orders/demo-101"}
+{"timestamp":"2026-12-10T10:15:00.080Z","level":"INFO","request_id":"demo-order-101","message":"订单查询完成","status":200}
+{"timestamp":"2026-12-10T10:15:01.000Z","level":"INFO","request_id":"demo-order-1010","message":"独立请求：编号与 demo-order-101 前缀相似","status":200}
+{"timestamp":"2026-12-10T10:16:00.000Z","level":"INFO","request_id":"demo-order-205","message":"收到新建订单请求","path":"/v1/orders"}
+{"timestamp":"2026-12-10T10:16:00.250Z","level":"ERROR","request_id":"demo-order-205","message":"下游调用失败，返回网关错误","status":502}

@@ -1,0 +1,4 @@
+2026-12-10T10:15:00.020Z INFO request_id=demo-order-101 查询订单信息
+2026-12-10T10:15:00.060Z INFO request_id=demo-order-101 返回订单信息
+2026-12-10T10:16:00.030Z INFO request_id=demo-order-205 创建订单记录
+2026-12-10T10:16:00.100Z INFO request_id=demo-order-205 调用支付服务授权
