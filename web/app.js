@@ -5,14 +5,20 @@
   const startFollowing = initialParams.get('follow') === '1';
   const startOnBookmarks = initialParams.get('bookmarks') === '1';
   const startOnCompare = initialParams.get('compare') === '1';
+  const initialErrorGroup = initialParams.has('error_level') && initialParams.has('error_message')
+    ? { level: initialParams.get('error_level') || '', message: initialParams.get('error_message') || '' }
+    : null;
   const state = {
     meta: null,
     results: [],
     total: 0,
     offset: 0,
     exceptionSummaries: [],
-    exceptionSummary: initialParams.get('summary') || '',
+    exceptionSummary: initialErrorGroup ? '' : (initialParams.get('summary') || ''),
     exceptionSummaryVersion: 0,
+    errorGroups: [],
+    errorGroup: initialErrorGroup,
+    errorGroupVersion: 0,
     expanded: new Set(),
     eventContextVersions: new Map(),
     contextRanges: new Map(),
@@ -76,6 +82,8 @@
     range: document.querySelector('#result-range'),
     exceptionSummaryList: document.querySelector('#exception-summary-list'),
     clearExceptionFilter: document.querySelector('#clear-exception-filter'),
+    errorGroupList: document.querySelector('#error-group-list'),
+    clearErrorGroupFilter: document.querySelector('#clear-error-group-filter'),
     list: document.querySelector('#results-list'),
     more: document.querySelector('#load-more'),
     error: document.querySelector('#error-banner'),
@@ -431,6 +439,10 @@
       if (value) params.set(key, value);
     }
     if (state.exceptionSummary) params.set('summary', state.exceptionSummary);
+    if (state.errorGroup) {
+      params.set('error_level', state.errorGroup.level);
+      params.set('error_message', state.errorGroup.message);
+    }
     return params;
   }
 
@@ -493,10 +505,65 @@
     }
   }
 
-  function setExceptionSummary(summary, { runSearch = true } = {}) {
-    state.exceptionSummary = summary;
+  function renderErrorGroups() {
+    elements.clearErrorGroupFilter.hidden = !state.errorGroup;
+    elements.errorGroupList.innerHTML = state.errorGroups.length
+      ? state.errorGroups.map((item) => {
+        const level = String(item.level || 'ERROR');
+        const message = String(item.message || item.normalized_message || '空消息');
+        const normalizedMessage = String(item.normalized_message || '');
+        const active = state.errorGroup?.level === level && state.errorGroup?.message === normalizedMessage;
+        return `<button class="exception-summary-chip${active ? ' selected' : ''}" type="button" data-error-group-level="${escapeHtml(level)}" data-error-group-message="${escapeHtml(normalizedMessage)}" aria-pressed="${active}" title="筛选 ${escapeHtml(level)} · ${escapeHtml(normalizedMessage)}">
+          <span class="exception-summary-type">${escapeHtml(level)}</span><span class="exception-summary-text">${escapeHtml(message)}</span><span class="exception-summary-count">${formatCount(item.count)} 次</span>
+        </button>`;
+      }).join('')
+      : '<span class="exception-summary-empty">当前日志中没有 ERROR、FATAL 或 CRITICAL 记录</span>';
+  }
+
+  async function loadErrorGroups() {
+    const version = ++state.errorGroupVersion;
+    const params = new URLSearchParams();
+    if (elements.source.value) params.set('source', elements.source.value);
+    try {
+      const response = await api(`/api/error-groups?${params}`);
+      if (version !== state.errorGroupVersion) return;
+      state.errorGroups = asArray(response.groups);
+      renderErrorGroups();
+    } catch (error) {
+      if (version !== state.errorGroupVersion) return;
+      state.errorGroups = [];
+      elements.clearErrorGroupFilter.hidden = !state.errorGroup;
+      elements.errorGroupList.innerHTML = `<span class="exception-summary-empty">错误日志分组暂不可用：${escapeHtml(error.message)}</span>`;
+    }
+  }
+
+  function setErrorGroup(group, { runSearch = true } = {}) {
+    state.errorGroup = group;
+    state.exceptionSummary = '';
+    renderErrorGroups();
     renderExceptionSummaries();
     const params = new URLSearchParams(window.location.search);
+    params.delete('summary');
+    if (group) {
+      params.set('error_level', group.level);
+      params.set('error_message', group.message);
+    } else {
+      params.delete('error_level');
+      params.delete('error_message');
+    }
+    const query = params.toString();
+    window.history.replaceState(null, '', `/${query ? `?${query}` : ''}`);
+    if (runSearch) search();
+  }
+
+  function setExceptionSummary(summary, { runSearch = true } = {}) {
+    state.exceptionSummary = summary;
+    state.errorGroup = null;
+    renderErrorGroups();
+    renderExceptionSummaries();
+    const params = new URLSearchParams(window.location.search);
+    params.delete('error_level');
+    params.delete('error_message');
     if (summary) params.set('summary', summary);
     else params.delete('summary');
     const query = params.toString();
@@ -1917,6 +1984,7 @@
   }
   elements.source.addEventListener('change', handleFilterChange);
   elements.source.addEventListener('change', loadExceptionSummaries);
+  elements.source.addEventListener('change', loadErrorGroups);
   elements.exceptionSummaryList.addEventListener('click', (event) => {
     const button = event.target.closest('[data-exception-summary]');
     if (!button) return;
@@ -1924,6 +1992,18 @@
     setExceptionSummary(summary === state.exceptionSummary ? '' : summary);
   });
   elements.clearExceptionFilter.addEventListener('click', () => setExceptionSummary(''));
+  elements.errorGroupList.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-error-group-level]');
+    if (!button) return;
+    const group = {
+      level: button.dataset.errorGroupLevel,
+      message: button.dataset.errorGroupMessage || '',
+    };
+    setErrorGroup(
+      group.level === state.errorGroup?.level && group.message === state.errorGroup?.message ? null : group,
+    );
+  });
+  elements.clearErrorGroupFilter.addEventListener('click', () => setErrorGroup(null));
   elements.followLatest.addEventListener('change', () => {
     if (elements.followLatest.checked && state.tailing && !state.tailPaused) scrollToLatest();
   });
@@ -2119,7 +2199,9 @@
     try {
       const meta = await api('/api/meta');
       renderMeta(meta);
+      if (state.errorGroup) setErrorGroup(state.errorGroup, { runSearch: false });
       loadExceptionSummaries();
+      loadErrorGroups();
       loadSavedSearches().catch((error) => {
         elements.savedSearchList.innerHTML = '<span class="saved-search-empty">暂时无法读取已保存的搜索</span>';
         setSavedSearchStatus(`读取失败：${error.message}`, true);

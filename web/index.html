@@ -149,6 +149,10 @@
               <div class="exception-summary-heading"><strong>异常堆栈</strong><span>按异常摘要筛选，查看每次发生位置</span><button id="clear-exception-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
               <div id="exception-summary-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在识别异常堆栈…</span></div>
             </section>
+            <section class="exception-summary-panel" aria-label="错误日志分组筛选">
+              <div class="exception-summary-heading"><strong>错误日志</strong><span>按 ERROR、FATAL、CRITICAL 消息模式分组</span><button id="clear-error-group-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
+              <div id="error-group-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在汇总错误日志…</span></div>
+            </section>
             <details id="request-trail-tools" class="request-trail-tools">
               <summary>按请求编号查看跨文件轨迹</summary>
               <form id="request-trail-form" class="request-trail-form">

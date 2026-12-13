@@ -1,5 +1,6 @@
 use logloom::{
     context_window::context_for_line,
+    error_groups::{error_groups, matches_error_group},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
@@ -778,6 +779,16 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let state = state.read().unwrap();
             let filter = search_filter(&query);
             let summary_filter = query.get("summary").filter(|value| !value.is_empty());
+            let error_group_level = query.get("error_level").filter(|value| !value.is_empty());
+            let error_group_message = query.get("error_message").filter(|value| !value.is_empty());
+            if error_group_level.is_some() != error_group_message.is_some() {
+                respond(
+                    request,
+                    Response::from_string("错误分组筛选需要同时提供 error_level 和 error_message")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
             let (_, results) =
                 event_aware_search(&state.store, &filter, summary_filter.map(String::as_str));
             let selected_ids = query.get("ids").map(|value| {
@@ -790,6 +801,12 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let results = results
                 .into_iter()
                 .filter(|result| {
+                    let group_matches = match (error_group_level, error_group_message) {
+                        (Some(level), Some(message)) => {
+                            result_matches_error_group(&state.store, result, level, message)
+                        }
+                        _ => true,
+                    };
                     let result_id = result
                         .get("id")
                         .and_then(serde_json::Value::as_u64)
@@ -813,7 +830,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
                         || result_id
                             .and_then(|id| state.store.entries.get(id))
                             .is_some_and(is_untimestamped);
-                    selected && timestamp_matches
+                    group_matches && selected && timestamp_matches
                 })
                 .collect::<Vec<_>>();
             let total = results.len();
@@ -834,6 +851,15 @@ fn serve_request(mut request: Request, state: &SharedState) {
             respond(
                 request,
                 json_response(&json!({"total": total, "results": results})),
+            );
+        }
+        (Method::Get, "/api/error-groups") => {
+            let state = state.read().unwrap();
+            let source = query.get("source").filter(|value| !value.is_empty());
+            let groups = error_groups(&state.store.entries, source.map(String::as_str));
+            respond(
+                request,
+                json_response(&json!({"total": groups.len(), "groups": groups})),
             );
         }
         (Method::Get, "/api/events") => {
@@ -1256,6 +1282,39 @@ fn search_filter(query: &HashMap<String, String>) -> SearchFilter {
     }
 }
 
+fn result_matches_error_group(
+    store: &LogStore,
+    result: &serde_json::Value,
+    level: &str,
+    normalized_message: &str,
+) -> bool {
+    let mut ids = Vec::new();
+    if let Some(id) = result
+        .get("id")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|id| usize::try_from(id).ok())
+    {
+        ids.push(id);
+    }
+    if let Some(lines) = result
+        .get("event")
+        .and_then(|event| event.get("lines"))
+        .and_then(serde_json::Value::as_array)
+    {
+        ids.extend(lines.iter().filter_map(|line| {
+            line.get("id")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|id| usize::try_from(id).ok())
+        }));
+    }
+    ids.into_iter().any(|id| {
+        store
+            .entries
+            .get(id)
+            .is_some_and(|entry| matches_error_group(entry, level, normalized_message))
+    })
+}
+
 fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec<usize> {
     let selected_ids = query.get("ids").map(|value| {
         value
@@ -1272,6 +1331,17 @@ fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec
             selected_ids
                 .as_ref()
                 .is_none_or(|selected_ids| selected_ids.contains(id))
+                && match (
+                    query.get("error_level").filter(|value| !value.is_empty()),
+                    query.get("error_message").filter(|value| !value.is_empty()),
+                ) {
+                    (Some(level), Some(message)) => store
+                        .entries
+                        .get(*id)
+                        .is_some_and(|entry| matches_error_group(entry, level, message)),
+                    (None, None) => true,
+                    _ => false,
+                }
                 && (!untimestamped_only || store.entries.get(*id).is_some_and(is_untimestamped))
         })
         .collect()

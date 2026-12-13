@@ -129,7 +129,7 @@ fn sort_diff_items(left: &DiffItem, right: &DiffItem) -> std::cmp::Ordering {
         .then_with(|| left.normalized_message.cmp(&right.normalized_message))
 }
 
-fn normalize_message(message: &str) -> String {
+pub fn normalize_message(message: &str) -> String {
     let without_timestamps = remove_timestamps(message);
     let mut normalized = String::new();
     let mut previous_space = true;
