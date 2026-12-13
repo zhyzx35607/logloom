@@ -1144,6 +1144,7 @@ mod tests {
             parse_options(&chinese).unwrap().level.as_deref(),
             Some("WARN")
         );
+    }
 
     #[test]
     fn parses_diagnostic_export_filters_and_context_window() {
