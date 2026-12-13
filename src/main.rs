@@ -1117,11 +1117,8 @@ fn serve_request(mut request: Request, state: &SharedState) {
             respond(request, response);
         }
         (Method::Get, "/api/diagnostic-export") => {
-            let parse_context = |key: &str| {
-                query
-                    .get(key)
-                    .map_or(Ok(5), |value| value.parse::<usize>())
-            };
+            let parse_context =
+                |key: &str| query.get(key).map_or(Ok(5), |value| value.parse::<usize>());
             let (before, after) = match (parse_context("before"), parse_context("after")) {
                 (Ok(before), Ok(after)) if before <= 100 && after <= 100 => (before, after),
                 _ => {

@@ -28,6 +28,7 @@ plain_log="$temporary_dir/plain.log"
 diagnostic_json_log="$temporary_dir/diagnostic.jsonl"
 diagnostic_text_log="$temporary_dir/diagnostic-text.log"
 diagnostic_export="$temporary_dir/diagnostic-export.md"
+diagnostic_export_repeat="$temporary_dir/diagnostic-export-repeat.md"
 pagination_log="$temporary_dir/pagination.jsonl"
 insights_log="$temporary_dir/level-insights.log"
 trail_api_log="$temporary_dir/request-api.log"
@@ -142,6 +143,12 @@ for entry in ('json 命中', 'json 上下文前', 'json 上下文后',
               'text 命中', 'text 上下文前', 'text 上下文后'):
     assert entry in report, (entry, report)
 PY
+
+# 相同输入和筛选条件应生成逐字一致的报告。
+"$binary" diagnostic-export "$diagnostic_json_log" "$diagnostic_text_log" \
+  --output "$diagnostic_export_repeat" --query '诊断故障' --level ERROR \
+  --from 2026-12-12T10:00:00Z --to 2026-12-12T10:00:03Z --before 1 --after 1 >/dev/null
+cmp "$diagnostic_export" "$diagnostic_export_repeat"
 
 # 新进程重新加载报告，并从上下文命令复现其导出内容。
 reloaded_export="$("$binary" "$diagnostic_export" --check 2>&1)"

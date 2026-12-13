@@ -56,10 +56,7 @@ pub fn build_diagnostic_export_from_ids(
 
     let mut source_indexes = HashMap::<&str, Vec<usize>>::new();
     for (index, entry) in store.entries.iter().enumerate() {
-        source_indexes
-            .entry(&entry.source)
-            .or_default()
-            .push(index);
+        source_indexes.entry(&entry.source).or_default().push(index);
     }
     for indexes in source_indexes.values() {
         for (position, index) in indexes.iter().copied().enumerate() {
@@ -261,6 +258,7 @@ mod tests {
                 (1, "INFO before", false),
                 (2, "ERROR first failure", true),
                 (3, "ERROR second failure", true),
+                (4, "INFO after another source", false),
             ]
         );
     }
