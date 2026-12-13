@@ -1,0 +1,6 @@
+{"timestamp":"2026-12-11T09:00:01Z","level":"ERROR","service":"order-api","request_id":"req-demo-after-001","msg":"数据库连接池耗尽"}
+{"timestamp":"2026-12-11T09:00:03Z","level":"ERROR","service":"order-api","request_id":"req-demo-after-002","msg":"数据库连接池耗尽"}
+{"timestamp":"2026-12-11T09:00:06Z","level":"ERROR","service":"order-api","request_id":"req-demo-after-003","msg":"数据库连接池耗尽"}
+{"timestamp":"2026-12-11T09:00:08Z","level":"ERROR","service":"order-api","request_id":"req-demo-after-004","msg":"数据库连接池耗尽"}
+{"timestamp":"2026-12-11T09:00:11Z","level":"ERROR","service":"order-api","request_id":"req-demo-after-005","msg":"数据库连接池耗尽"}
+{"timestamp":"2026-12-11T09:02:16Z","level":"ERROR","service":"queue-worker","request_id":"req-demo-after-006","msg":"任务队列容量不足"}

@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-10T09:00:01Z","level":"ERROR","service":"order-api","request_id":"req-demo-before-001","msg":"数据库连接池耗尽"}
+{"timestamp":"2026-12-10T09:00:04Z","level":"ERROR","service":"order-api","request_id":"req-demo-before-002","msg":"数据库连接池耗尽"}
+{"timestamp":"2026-12-10T09:02:10Z","level":"ERROR","service":"auth-api","request_id":"req-demo-before-003","msg":"旧版签名校验失败"}

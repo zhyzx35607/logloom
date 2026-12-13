@@ -62,6 +62,7 @@
               <button id="compare-button" class="button button-secondary" type="button" title="并排比较两份日志">
                 <span aria-hidden="true">⇄</span> 日志对比
               </button>
+              <button id="compare-return-button" class="button button-secondary" type="button" hidden>返回对比结果</button>
               <button id="export-button" class="button button-secondary" type="button" title="按当前筛选条件下载 Markdown 诊断片段">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.75v9.5m0 0 3.25-3.25M10 12.25 6.75 9M4 13.75v2.5c0 .55.45 1 1 1h10c.55 0 1-.45 1-1v-2.5" /></svg>
                 导出诊断片段
@@ -192,17 +193,18 @@
               </div>
               <span class="compare-arrow" aria-hidden="true">→</span>
               <div class="compare-source-control">
-                <label class="compare-source-select" for="compare-candidate"><span>对比日志</span><select id="compare-candidate"><option value="">选择已载入日志</option></select></label>
+                <label class="compare-source-select" for="compare-candidate"><span>当前日志</span><select id="compare-candidate"><option value="">选择已载入日志</option></select></label>
                 <label class="compare-import button button-secondary">导入本地文件<input id="compare-candidate-file" type="file" accept=".log,.txt,.json,.jsonl,text/plain,application/json" /></label>
               </div>
               <button id="compare-run" class="button button-tail" type="button">开始对比</button>
             </div>
             <div class="compare-options">
+              <label class="compare-mode"><span>对比范围</span><select id="compare-mode" aria-label="对比范围"><option value="all">所有级别</option><option value="errors">仅错误级别</option></select></label>
               <label class="compare-normalize"><input id="compare-normalize" type="checkbox" checked />归一化时间戳及请求/追踪编号</label>
-              <p class="compare-hint">按日志级别和消息归组。无论是否勾选，级别和消息都会忽略大小写，消息中的多余空白也会折叠。勾选时还会归一化常见时间戳及 request_id、trace_id、correlation_id 等动态值；关闭后保留这些值比较。展开内容始终显示原文。选择已载入日志，或分别导入本地文件。日志仅在本机处理。</p>
+              <p class="compare-hint">按日志级别和消息归组。无论是否勾选，级别和消息都会忽略大小写，消息中的多余空白也会折叠。勾选时还会归一化常见时间戳及 request_id、trace_id、correlation_id 等动态值；关闭后保留这些值比较。展开内容始终显示原文。选择已载入日志，或分别导入本地文件。次数表示日志中的记录条数，不代表事件发生率。日志仅在本机处理。</p>
             </div>
             <div class="compare-results-toolbar">
-              <label class="compare-filter"><span>变化类型</span><select id="compare-kind-filter"><option value="">全部类型</option><option value="added">新增</option><option value="removed">消失</option><option value="increased">增多</option><option value="decreased">减少</option><option value="unchanged">未变化</option></select></label>
+              <label class="compare-filter"><span>变化类型</span><select id="compare-kind-filter"><option value="">全部类型（新增、增多优先）</option><option value="added">新增</option><option value="increased">增多</option><option value="removed">消失</option><option value="decreased">减少</option><option value="unchanged">未变化</option></select></label>
               <label class="compare-filter"><span>级别</span><select id="compare-level-filter"><option value="">全部级别</option></select></label>
               <button id="compare-export" class="button button-secondary" type="button" disabled>导出 Markdown</button>
             </div>

@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn java_exception_includes_causes_and_original_numbers() {
-        let lines = vec![
+        let lines = [
             "2026-12-11 INFO request started".to_string(),
             "java.lang.IllegalStateException: request failed".to_string(),
             "\tat app.Service.run(Service.java:42)".to_string(),

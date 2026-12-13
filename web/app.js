@@ -34,7 +34,9 @@
     bookmarkContexts: new Map(),
     compareResults: [],
     compareCounts: { added: 0, removed: 0, increased: 0, decreased: 0, unchanged: 0 },
+    compareComplete: true,
     compareExpanded: new Set(),
+    compareReturn: null,
     timelineBuckets: [],
     timelineSelection: null,
     timelineVersion: 0,
@@ -100,6 +102,7 @@
     resultsSection: document.querySelector('#results-section'),
     bookmarksView: document.querySelector('#bookmarks-view'),
     compareView: document.querySelector('#compare-view'),
+    compareReturnButton: document.querySelector('#compare-return-button'),
     bookmarksButton: document.querySelector('#bookmarks-button'),
     compareButton: document.querySelector('#compare-button'),
     logsNav: document.querySelector('#logs-nav'),
@@ -118,6 +121,7 @@
     compareBaselineFile: document.querySelector('#compare-baseline-file'),
     compareCandidateFile: document.querySelector('#compare-candidate-file'),
     compareRun: document.querySelector('#compare-run'),
+    compareMode: document.querySelector('#compare-mode'),
     compareNormalize: document.querySelector('#compare-normalize'),
     compareKindFilter: document.querySelector('#compare-kind-filter'),
     compareLevelFilter: document.querySelector('#compare-level-filter'),
@@ -1205,16 +1209,22 @@
 
   function renderCompare() {
     const results = state.compareResults;
+    const incomplete = state.compareComplete === false;
+    const completenessNotice = incomplete
+      ? '<div class="compare-warning" role="alert">比较结果不完整，当前分组和次数可能遗漏日志。变化类型待确认，尤其无法仅凭此结果确认某条消息已消失。</div>'
+      : '';
     const groups = [
       { kind: 'added', label: '新增消息', statusLabel: '新增' },
-      { kind: 'removed', label: '消失消息', statusLabel: '消失' },
       { kind: 'increased', label: '次数增多', statusLabel: '增多' },
+      { kind: 'removed', label: '消失消息', statusLabel: '消失' },
       { kind: 'decreased', label: '次数减少', statusLabel: '减少' },
       { kind: 'unchanged', label: '未变化', statusLabel: '未变' },
     ];
     if (!results.length) {
       elements.compareExport.disabled = true;
-      elements.compareResults.innerHTML = '<div class="compare-empty"><strong>两份日志没有可比较的消息</strong><span>请检查所选文件是否包含日志内容。</span></div>';
+      elements.compareResults.innerHTML = completenessNotice + (incomplete
+        ? '<div class="compare-empty"><strong>当前没有可确认的对比消息</strong><span>比较结果可能不完整，请检查日志内容后重新比较。</span></div>'
+        : '<div class="compare-empty"><strong>两份日志没有可比较的消息</strong><span>请检查所选文件是否包含日志内容。</span></div>');
       return;
     }
     const visibleRows = filteredCompareRows();
@@ -1228,10 +1238,10 @@
     const counts = Object.fromEntries(groups.map(({ kind }) => [
       kind, visibleRows.filter(({ item }) => item.kind === kind).length,
     ]));
-    const summary = `<div class="compare-summary"><span>新增组</span><strong>${formatCount(counts.added)}</strong><span>消失组</span><strong>${formatCount(counts.removed)}</strong><span>增多组</span><strong>${formatCount(counts.increased)}</strong><span>减少组</span><strong>${formatCount(counts.decreased)}</strong><span>未变组</span><strong>${formatCount(counts.unchanged)}</strong></div>`;
+    const summary = `<div class="compare-summary"><span>新增组</span><strong>${formatCount(counts.added)}</strong><span>增多组</span><strong>${formatCount(counts.increased)}</strong><span>消失组</span><strong>${formatCount(counts.removed)}</strong><span>减少组</span><strong>${formatCount(counts.decreased)}</strong><span>未变组</span><strong>${formatCount(counts.unchanged)}</strong></div>`;
     const renderEntries = (item, side, sourceName, itemIndex) => {
       const entries = compareEntries(item, side);
-      const sideLabel = side === 'left' ? '基准日志' : '对比日志';
+      const sideLabel = side === 'left' ? '基准日志' : '当前日志';
       const list = entries.length
         ? `<div class="diff-raw-list">${entries.map((entry, entryIndex) => {
           const source = entry.source || sourceName;
@@ -1248,6 +1258,10 @@
         const expanded = state.compareExpanded.has(itemIndex);
         const leftCount = number(item.left_count);
         const rightCount = number(item.right_count);
+        const delta = item.delta !== undefined && item.delta !== null && Number.isFinite(Number(item.delta))
+          ? Number(item.delta)
+          : rightCount - leftCount;
+        const deltaLabel = `${delta > 0 ? '+' : ''}${formatCount(delta)}`;
         const groupMessage = item.normalized_message || item.message || '';
         const sample = item.message && item.message !== groupMessage
           ? `<span class="diff-message-sample">示例原文：${escapeHtml(item.message)}</span>` : '';
@@ -1256,14 +1270,14 @@
           : '';
         return `<article class="diff-card ${kind}${expanded ? ' expanded' : ''}" data-index="${itemIndex}">
           <button type="button" class="diff-trigger" data-action="toggle-diff" data-index="${itemIndex}" aria-expanded="${expanded}">
-            <span class="diff-status">${statusLabel}</span><span class="diff-message"><span class="diff-group-message">${escapeHtml(groupMessage)}</span>${sample}<span class="diff-group-counts"><span>基准 <strong>${formatCount(leftCount)}</strong> 条</span><span>对比 <strong>${formatCount(rightCount)}</strong> 条</span></span></span>
+            <span class="diff-status">${incomplete ? '待确认' : statusLabel}</span><span class="diff-message"><span class="diff-group-message">${escapeHtml(groupMessage)}</span>${sample}<span class="diff-group-counts"><span>基准 <strong>${formatCount(leftCount)}</strong> 条</span><span>对比 <strong>${formatCount(rightCount)}</strong> 条</span><span class="diff-count-delta">变化 <strong>${escapeHtml(deltaLabel)}</strong> 条</span></span></span>
             <span class="diff-counts">${escapeHtml(compareLevel(item))}</span>
           </button>${context}
         </article>`;
       }).join('');
-      return `<section class="diff-group ${kind}"><h2 class="diff-group-heading">${label}<strong>${formatCount(items.length)}</strong></h2><div class="diff-group-list">${cards}</div></section>`;
+      return `<section class="diff-group ${kind}"><h2 class="diff-group-heading">${incomplete ? '待确认 · ' : ''}${label}<strong>${formatCount(items.length)}</strong></h2><div class="diff-group-list">${cards}</div></section>`;
     }).join('');
-    elements.compareResults.innerHTML = summary + renderedGroups;
+    elements.compareResults.innerHTML = completenessNotice + summary + renderedGroups;
   }
 
   async function runCompare() {
@@ -1271,7 +1285,7 @@
     const candidate = elements.compareCandidate.value;
     if (!baseline || !candidate) {
       elements.compareStatus.classList.add('error');
-      elements.compareStatus.textContent = '请选择基准日志和对比日志。';
+      elements.compareStatus.textContent = '请选择基准日志和当前日志。';
       return;
     }
     if (baseline === candidate) {
@@ -1284,13 +1298,16 @@
     elements.compareResults.setAttribute('aria-busy', 'true');
     elements.compareRun.disabled = true;
     try {
+      const comparisonMode = elements.compareMode?.value || 'all';
       const params = new URLSearchParams({
         baseline,
         candidate,
         normalize: elements.compareNormalize.checked ? '1' : '0',
+        mode: comparisonMode,
       });
       const response = await api(`/api/compare?${params}`);
       state.compareResults = asArray(response.groups);
+      state.compareComplete = response.complete !== false;
       state.compareCounts = {
         added: number(response.counts?.added),
         removed: number(response.counts?.removed),
@@ -1303,9 +1320,12 @@
       updateCompareLevelOptions(state.compareResults);
       renderCompare();
       const counts = state.compareCounts;
-      elements.compareStatus.textContent = `对比完成：新增 ${formatCount(counts.added)} 组、消失 ${formatCount(counts.removed)} 组、增多 ${formatCount(counts.increased)} 组、减少 ${formatCount(counts.decreased)} 组、未变化 ${formatCount(counts.unchanged)} 组。`;
+      const prefix = comparisonMode === 'errors' ? '错误级别对比' : '对比';
+      const completeness = state.compareComplete ? '完成' : '结果不完整，变化待确认';
+      elements.compareStatus.textContent = `${prefix}${completeness}：新增 ${formatCount(counts.added)} 组、增多 ${formatCount(counts.increased)} 组、消失 ${formatCount(counts.removed)} 组、减少 ${formatCount(counts.decreased)} 组、未变化 ${formatCount(counts.unchanged)} 组。`;
     } catch (error) {
       state.compareResults = [];
+      state.compareComplete = true;
       elements.compareResults.innerHTML = '';
       elements.compareStatus.classList.add('error');
       elements.compareStatus.textContent = `对比失败：${error.message}`;
@@ -1324,11 +1344,15 @@
     const checklist = rows.flatMap(({ item }) => {
       const leftEntries = compareEntries(item, 'left');
       const rightEntries = compareEntries(item, 'right');
+      const delta = item.delta !== undefined && item.delta !== null && Number.isFinite(Number(item.delta))
+        ? Number(item.delta)
+        : number(item.right_count) - number(item.left_count);
+      const deltaLabel = `${delta > 0 ? '+' : ''}${formatCount(delta)}`;
       const groupLines = [
-        `## ${kindLabels[item.kind] || item.kind} · ${compareLevel(item)}`,
+        `## ${state.compareComplete === false ? '待确认 · ' : ''}${kindLabels[item.kind] || item.kind} · ${compareLevel(item)}`,
         '',
         `消息：${markdownText(item.normalized_message || item.message)}`,
-        `次数：基准 ${formatCount(item.left_count)}，对比 ${formatCount(item.right_count)}`,
+        `次数：基准 ${formatCount(item.left_count)}，对比 ${formatCount(item.right_count)}，变化 ${deltaLabel}`,
       ];
       const appendEntries = (label, entries) => {
         groupLines.push('', `**${label}**`);
@@ -1342,15 +1366,17 @@
         }
       };
       appendEntries('基准日志原文', leftEntries);
-      appendEntries('对比日志原文', rightEntries);
+      appendEntries('当前日志原文', rightEntries);
       return [...groupLines, ''];
     });
     const markdown = [
       '# 日志对比',
       '',
       `- 基准日志：${elements.compareBaseline.value}`,
-      `- 对比日志：${elements.compareCandidate.value}`,
+      `- 当前日志：${elements.compareCandidate.value}`,
+      `- 比较范围：${(elements.compareMode?.value || 'all') === 'errors' ? '错误级别' : '所有级别'}`,
       `- 归一化常见动态字段：${elements.compareNormalize.checked ? '开启' : '关闭'}`,
+      `- 结果完整：${state.compareComplete === false ? '否，变化类型待确认' : '是'}`,
       `- 当前结果：${rows.length} 个消息组，包含 ${formatCount(entryCount)} 条原始日志`,
       '',
       ...checklist,
@@ -1369,6 +1395,16 @@
   async function importCompareFile(event, target) {
     const file = event.target.files?.[0];
     if (!file) return;
+    target.value = '';
+    state.compareResults = [];
+    state.compareCounts = { added: 0, removed: 0, increased: 0, decreased: 0, unchanged: 0 };
+    state.compareComplete = true;
+    state.compareExpanded.clear();
+    elements.compareKindFilter.value = '';
+    elements.compareLevelFilter.value = '';
+    updateCompareLevelOptions([]);
+    elements.compareExport.disabled = true;
+    elements.compareResults.innerHTML = '';
     elements.compareStatus.classList.remove('error');
     elements.compareStatus.textContent = `正在导入 ${file.name}…`;
     try {
@@ -1398,6 +1434,7 @@
   async function jumpToCompareEntry(entry, fallbackSource) {
     window.clearTimeout(searchTimer);
     const version = ++state.requestVersion;
+    const comparePosition = { scrollLeft: window.scrollX, scrollTop: window.scrollY };
     elements.followLatest.checked = false;
     const params = new URLSearchParams({
       source: entry.source || fallbackSource || '',
@@ -1408,6 +1445,7 @@
       const response = await api(`/api/locate?${params}`);
       if (!response.entry) throw new Error('找不到对应日志行');
       if (version !== state.requestVersion) return;
+      state.compareReturn = comparePosition;
       setView('logs');
       state.untimestampedOnly = false;
       renderTimelineControls();
@@ -1448,6 +1486,7 @@
     elements.resultsSection.hidden = showBookmarks || showCompare;
     elements.bookmarksView.hidden = !showBookmarks;
     elements.compareView.hidden = !showCompare;
+    elements.compareReturnButton.hidden = !(view === 'logs' && state.compareReturn);
     elements.logsNav.classList.toggle('active', view === 'logs');
     elements.bookmarksNav.classList.toggle('active', showBookmarks);
     elements.compareNav.classList.toggle('active', showCompare);
@@ -2024,6 +2063,14 @@
   });
   elements.bookmarksButton.addEventListener('click', () => setView('bookmarks'));
   elements.compareButton.addEventListener('click', () => setView('compare'));
+  elements.compareReturnButton.addEventListener('click', () => {
+    const savedPosition = state.compareReturn;
+    if (!savedPosition) return;
+    state.compareReturn = null;
+    setView('compare');
+    elements.compareStatus.textContent = '已返回对比结果。';
+    window.requestAnimationFrame(() => window.scrollTo(savedPosition.scrollLeft, savedPosition.scrollTop));
+  });
   elements.compareNav.addEventListener('click', () => setView('compare'));
   elements.bookmarksNav.addEventListener('click', () => setView('bookmarks'));
   elements.logsNav.addEventListener('click', () => setView('logs'));

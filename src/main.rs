@@ -1,6 +1,7 @@
 use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
+    error_comparison::{compare_error_entries, occurrence_delta},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
@@ -656,8 +657,10 @@ fn serve_request(mut request: Request, state: &SharedState) {
             if let Err(error) = request.as_reader().read_to_string(&mut body) {
                 respond(
                     request,
-                    Response::from_string(format!("读取日志内容失败：{error}"))
-                        .with_status_code(StatusCode(400)),
+                    Response::from_string(format!(
+                        "日志读取不完整，来源未载入，不能据此将缺失判为消失：{error}"
+                    ))
+                    .with_status_code(StatusCode(400)),
                 );
                 return;
             }
@@ -666,8 +669,10 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 Err(error) => {
                     respond(
                         request,
-                        Response::from_string(format!("导入请求格式错误：{error}"))
-                            .with_status_code(StatusCode(400)),
+                        Response::from_string(format!(
+                            "导入请求格式错误，来源未载入，不能据此将缺失判为消失：{error}"
+                        ))
+                        .with_status_code(StatusCode(400)),
                     );
                     return;
                 }
@@ -684,19 +689,24 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 source = format!("{name} ({suffix})");
                 suffix += 1;
             }
-            let first_entry = state.store.entries.len();
-            if let Err(error) = state
-                .store
+            let mut imported_store = LogStore::new();
+            if let Err(error) = imported_store
                 .load_reader(BufReader::new(Cursor::new(input.content)), source.clone())
             {
                 respond(
                     request,
-                    Response::from_string(format!("解析日志失败：{error}"))
-                        .with_status_code(StatusCode(400)),
+                    Response::from_string(format!(
+                        "日志读取不完整，来源未载入，不能据此将缺失判为消失：{error}"
+                    ))
+                    .with_status_code(StatusCode(400)),
                 );
                 return;
             }
-            let count = state.store.entries.len() - first_entry;
+            let count = imported_store.entries.len();
+            for mut entry in imported_store.entries {
+                entry.id = state.store.entries.len();
+                state.store.entries.push(entry);
+            }
             state.sources.push(source.clone());
             respond(
                 request,
@@ -715,6 +725,9 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let normalize_dynamic = query
                 .get("normalize")
                 .is_none_or(|value| value != "0" && !value.eq_ignore_ascii_case("false"));
+            let error_only = query
+                .get("mode")
+                .is_some_and(|value| value.eq_ignore_ascii_case("errors"));
             let state = state.read().unwrap();
             if baseline == candidate
                 || !state.sources.iter().any(|source| source == baseline)
@@ -732,23 +745,39 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .store
                 .entries
                 .iter()
-                .filter(|entry| entry.source == baseline)
+                .filter(|entry| {
+                    entry.source == baseline
+                        && (!error_only || is_error_level(entry.level.as_deref()))
+                })
                 .cloned()
                 .collect::<Vec<_>>();
             let right_entries = state
                 .store
                 .entries
                 .iter()
-                .filter(|entry| entry.source == candidate)
+                .filter(|entry| {
+                    entry.source == candidate
+                        && (!error_only || is_error_level(entry.level.as_deref()))
+                })
                 .cloned()
                 .collect::<Vec<_>>();
-            let comparison = compare_entries_with_sources(
-                &left_entries,
-                &right_entries,
-                baseline,
-                candidate,
-                normalize_dynamic,
-            );
+            let comparison = if error_only {
+                compare_error_entries(
+                    &left_entries,
+                    &right_entries,
+                    baseline,
+                    candidate,
+                    normalize_dynamic,
+                )
+            } else {
+                compare_entries_with_sources(
+                    &left_entries,
+                    &right_entries,
+                    baseline,
+                    candidate,
+                    normalize_dynamic,
+                )
+            };
             let groups = comparison
                 .groups
                 .iter()
@@ -760,6 +789,7 @@ fn serve_request(mut request: Request, state: &SharedState) {
                         "normalized_message": group.normalized_message,
                         "left_count": group.left_count,
                         "right_count": group.right_count,
+                        "delta": occurrence_delta(group.left_count, group.right_count),
                         "left_entries": group.left_entries,
                         "right_entries": group.right_entries,
                     })
@@ -770,6 +800,10 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 json_response(&json!({
                     "left_source": comparison.left_source,
                     "right_source": comparison.right_source,
+                    "complete": true,
+                    "comparison_mode": if error_only { "errors" } else { "all" },
+                    "comparison_basis": "occurrence_count",
+                    "rate_inference": false,
                     "counts": comparison.counts,
                     "groups": groups,
                 })),
@@ -1329,6 +1363,14 @@ fn serve_request(mut request: Request, state: &SharedState) {
             Response::from_string("未找到页面").with_status_code(StatusCode(404)),
         ),
     }
+}
+
+fn is_error_level(level: Option<&str>) -> bool {
+    level.is_some_and(|level| {
+        ["ERROR", "FATAL", "CRITICAL"]
+            .iter()
+            .any(|error_level| level.eq_ignore_ascii_case(error_level))
+    })
 }
 
 fn search_filter(query: &HashMap<String, String>) -> SearchFilter {

@@ -9,6 +9,7 @@ Logloom 是一款本地优先的日志排查工作台。无需把日志上传到
 - **持续追踪**：跟随文件新增内容或接入标准输入；暂停浏览时仍会缓存新日志。
 - **保留线索**：收藏日志行并添加备注，后续可从工作台或 CLI 检索。
 - **比较与串联**：对比两次运行的日志差异；也可在网页中点击 `request_id` 或 `trace_id` 查看跨文件请求时间线，并跳回原始日志位置。
+- **检查发布回归**：按现有错误分组规则对比发布前后的错误，突出新增和增多的错误，并核对两侧原文。
 - **识别异常**：聚合 Python Traceback 和常见 Java 堆栈，查看摘要、次数与原始行号。
 - **导出诊断**：按时间范围筛选多份日志，并导出带前后文的 Markdown 诊断报告。
 - **本地运行**：网页服务绑定本机回环地址，日志在本机读取和处理。
@@ -201,6 +202,41 @@ logloom compare ./release-before.log ./release-after.log --no-normalize --json
 ```
 
 网页工作台的“日志对比”页支持选择已载入来源或导入文件、筛选变化类型与级别、查看两侧原文及上下文，并导出 Markdown 排查清单。
+
+#### 发布前后错误回归样例
+
+`examples/error-comparison/` 提供两份纯虚构、已脱敏的 JSONL 错误日志。启动工作台并载入两份样例：
+
+```sh
+cargo run --release -- ./examples/error-comparison/release-before.jsonl ./examples/error-comparison/release-after.jsonl --no-open
+```
+
+在工作台打开“日志对比”，选择错误对比模式，将 `release-before.jsonl` 设为基准日志、`release-after.jsonl` 设为当前日志，然后开始对比。预期看到三类错误变化：`数据库连接池耗尽` 从 2 次增至 5 次（增加 3 次）；`任务队列容量不足` 仅在发布后出现（新增）；`旧版签名校验失败` 仅在基准日志中出现（消失）。展开分组可查看两侧原文。这里比较的是日志记录次数，不是发生率；没有请求总量时不会推断发生率。示例中的日志完整载入后才会纳入比较。
+
+也可用 CLI 快速确认消息分组：
+
+```sh
+target/release/logloom compare ./examples/error-comparison/release-before.jsonl ./examples/error-comparison/release-after.jsonl
+```
+
+### 浏览器冒烟检查
+
+运行基于 Playwright 的 Chromium 冒烟检查前，安装 Python 包；在尚未安装 Chromium 的新环境中，也需安装浏览器：
+
+```sh
+python3 -m pip install playwright
+# 仅在本机尚未安装 Chromium 时运行
+python3 -m playwright install chromium
+```
+
+从仓库根目录构建程序并运行发布前后错误对比冒烟检查：
+
+```sh
+cargo build --locked
+python3 scripts/smoke_error_comparison.py
+```
+
+该脚本会启动实际构建出的 Logloom 程序，通过 Chromium 导入两份示例日志，检查新增、增多及消失分组和两侧原文，并确认页面没有浏览器错误或 HTTP 5xx。成功截图默认保存到 `.browser-smoke/error-comparison.png`。已有浏览器安装时无需重复下载 Chromium。
 
 ## 数据与隐私
 
