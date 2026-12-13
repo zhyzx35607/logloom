@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the request timeline through the local UI in Chromium."""
+"""Exercise the bundled request timeline demo and import regressions in Chromium."""
 
 import argparse
 import json
@@ -15,6 +15,9 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
+ROOT = Path(__file__).resolve().parents[1]
+DEMO_LOGS = [Path("examples/request_timeline") / name for name in ("gateway.jsonl", "orders.log", "payments.jsonl")]
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -29,7 +32,7 @@ def parse_args():
         type=Path,
         action="append",
         default=[],
-        help="log file to load when starting a local server; may be repeated",
+        help="load a custom log instead of the bundled demo and run import checks only; may be repeated",
     )
     parser.add_argument(
         "--base-url",
@@ -58,12 +61,14 @@ def start_server(binary, logs, timeout):
     binary = binary.resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise FileNotFoundError(f"logloom binary is missing or not executable: {binary}")
-    for log in logs:
-        if not log.is_file():
+    paths = [log.resolve() for log in logs] or DEMO_LOGS
+    for log in paths:
+        if not (ROOT / log).is_file():
             raise FileNotFoundError(f"log file does not exist: {log}")
 
     process = subprocess.Popen(
-        [str(binary), *(str(log.resolve()) for log in logs), "--no-open"],
+        [str(binary), *paths, "--no-open"],
+        cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -162,7 +167,53 @@ def seed_logs(base_url):
     return request_id
 
 
-def run_browser_checks(base_url, request_id, screenshot_dir, timeout):
+def check_demo(page, screenshot_dir):
+    from playwright.sync_api import expect
+
+    gateway, orders, payments = DEMO_LOGS
+    lines = {path: (ROOT / path).read_text(encoding="utf-8").splitlines() for path in DEMO_LOGS}
+    ordered = [(gateway, 4), (orders, 3), (orders, 4), (payments, 1), (payments, 2), (gateway, 5)]
+    request_id = "demo-order-205"
+    query = page.locator("#request-trail-id")
+    events = page.locator(".request-trail-event")
+
+    def check_timeline():
+        expect(query).to_have_value(request_id)
+        expect(page.locator("#request-trail-status")).to_have_text(f"编号 {request_id}：找到 7 条日志事件")
+        expected = [*ordered, (payments, 3)]
+        expect(events.locator(".request-trail-location")).to_have_text(
+            [f"{path} · 第 {number} 行" for path, number in expected]
+        )
+        expect(events.locator(".request-trail-raw")).to_have_text([lines[path][number - 1] for path, number in expected])
+        expect(page.locator(".request-trail-event.undated .request-trail-raw")).to_have_text([lines[payments][2]])
+        expect(events.locator(".request-trail-interval").last).to_have_text("不参与时间排序")
+
+    results = page.locator("#results-list")
+    results.get_by_role("button", name=f"request_id={request_id}", exact=True).first.click()
+    check_timeline()
+    page.locator("#request-trail-tools").screenshot(path=screenshot_dir / "request-timeline.png")
+
+    query.fill(f"{request_id}0")
+    page.get_by_role("button", name="查询轨迹").click()
+    expect(events.locator(".request-trail-raw")).to_have_text([lines[payments][3]])
+    query.fill(request_id)
+    page.get_by_role("button", name="查询轨迹").click()
+    check_timeline()
+
+    failure = events.filter(has_text="模拟上游超时，授权失败")
+    failure.get_by_role("button", name="查看原日志上下文").click()
+    expect(page.locator("#request-trail-status")).to_have_text("已定位到原始日志行，并载入前后上下文。")
+    card = results.locator(".log-card")
+    expect(card.locator(".log-source")).to_have_text(str(payments))
+    expect(card.locator(".log-line")).to_have_text("#2")
+    expect(card.locator(".context-number")).to_have_text(["1", "2", "3", "4"])
+    expect(card.locator(".context-raw")).to_have_text(lines[payments])
+    expect(card.locator(".context-line.current .context-number")).to_have_text(["2"])
+    card.screenshot(path=screenshot_dir / "request-timeline-context.png")
+    print("Demo passed: click and manual query returned 7 events; demo-order-2050 returned only payments.jsonl:4; context highlighted payments.jsonl:2.")
+
+
+def run_browser_checks(base_url, screenshot_dir, timeout, demo):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
@@ -189,7 +240,11 @@ def run_browser_checks(base_url, request_id, screenshot_dir, timeout):
             )
             page.route("**/favicon.ico", lambda route: route.fulfill(status=204, body=""))
             page.goto(base_url, wait_until="networkidle", timeout=timeout * 1000)
-            page.locator("#request-trail-tools > summary").click()
+            if demo:
+                check_demo(page, screenshot_dir)
+            else:
+                page.locator("#request-trail-tools > summary").click()
+            request_id = seed_logs(base_url)
             page.locator("#request-trail-id").fill(request_id)
             page.get_by_role("button", name="查询轨迹").click()
 
@@ -234,7 +289,8 @@ def run_browser_checks(base_url, request_id, screenshot_dir, timeout):
             error_raw = error_card.locator(".request-trail-raw").inner_text()
             if "original database failure text" not in error_raw:
                 raise AssertionError(f"ERROR event did not preserve its original raw line: {error_raw}")
-            page.screenshot(path=str(screenshot_dir / "request-timeline.png"), full_page=True)
+            if not demo:
+                page.screenshot(path=str(screenshot_dir / "request-timeline.png"), full_page=True)
 
             error_card.get_by_role("button", name="查看原日志上下文").click()
             page.get_by_text("已定位到原始日志行，并载入前后上下文。", exact=True).wait_for(
@@ -246,7 +302,8 @@ def run_browser_checks(base_url, request_id, screenshot_dir, timeout):
             for marker in ["FIRST_EVENT_MARKER", "ERROR_RAW_MARKER", "NEAR_MATCH_MARKER"]:
                 if marker not in context_text:
                     raise AssertionError(f"context jump omitted neighboring raw line {marker}: {context_text}")
-            page.screenshot(path=str(screenshot_dir / "request-timeline-context.png"), full_page=True)
+            if not demo:
+                page.screenshot(path=str(screenshot_dir / "request-timeline-context.png"), full_page=True)
 
             missing_id = f"browser-smoke-missing-{uuid.uuid4().hex[:12]}"
             page.locator("#request-trail-id").fill(missing_id)
@@ -294,8 +351,7 @@ def main():
             base_url = server_root(args.base_url)
         else:
             process, base_url = start_server(args.binary, args.log, args.timeout)
-        request_id = seed_logs(base_url)
-        run_browser_checks(base_url, request_id, args.screenshot_dir, args.timeout)
+        run_browser_checks(base_url, args.screenshot_dir, args.timeout, demo=not args.log and not args.base_url)
     except Exception as error:
         print(f"Browser smoke failed: {error}", file=sys.stderr)
         return 1
