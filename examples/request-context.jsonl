@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-12T10:00:02Z","level":"INFO","request_id":"browser-smoke-42","message":"请求开始，准备读取订单"}
+{"timestamp":"2026-12-12T10:00:01Z","level":"INFO","request_id":"browser-smoke-77","message":"并发请求 browser-smoke-77 正在处理"}
+{"timestamp":"2026-12-12T10:00:02.500Z","level":"INFO","request_id":"browser-smoke-420","message":"相似编号请求，不属于 browser-smoke-42"}
+{"timestamp":"2026-12-12T10:00:01.500Z","level":"ERROR","request_id":"browser-smoke-42","message":"读取订单失败：模拟数据库连接超时"}
+{"timestamp":"2026-12-12T10:00:02.700Z","level":"WARN","message":"消息正文偶然提到 browser-smoke-42，但没有请求标识字段"}
+{"timestamp":"2026-12-12T10:00:02.800Z","level":"INFO","request_id":"browser-smoke-77","message":"并发请求 browser-smoke-77 已完成"}
+{"timestamp":"2026-12-12T10:00:03Z","level":"INFO","request_id":"browser-smoke-42","message":"请求结束，已记录失败结果"}

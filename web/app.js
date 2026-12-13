@@ -44,6 +44,8 @@
     insightsVersion: 0,
     requestTrailVersion: 0,
     requestTrail: null,
+    requestContextVersion: 0,
+    requestContextReturnState: null,
   };
 
   const elements = {
@@ -132,6 +134,14 @@
     requestTrailEvents: document.querySelector('#request-trail-events'),
     requestTrailExport: document.querySelector('#request-trail-export'),
   };
+
+  const requestContextView = document.createElement('section');
+  requestContextView.className = 'request-context-view';
+  requestContextView.dataset.testid = 'request-context-view';
+  requestContextView.setAttribute('aria-label', '请求上下文');
+  requestContextView.hidden = true;
+  elements.resultsSection.prepend(requestContextView);
+  elements.requestContextView = requestContextView;
 
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -855,6 +865,72 @@
 
   function renderRequestIdentifierLinks(fields, rawText) {
     return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" data-request-trail-kind="${escapeHtml(key)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
+  }
+
+  function renderRequestContextLinks(fields, rawText) {
+    return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-context-link" data-testid="request-context-link" data-request-context-id="${escapeHtml(value)}" data-request-context-kind="${escapeHtml(key)}" aria-label="查看 ${escapeHtml(key)}=${escapeHtml(value)} 的请求上下文" title="查看此编号的请求上下文">上下文</button>`).join('');
+  }
+
+  function requestContextIsError(entry) {
+    const level = String(entry.level || entry.fields?.level || '').toLowerCase();
+    return ['error', 'fatal', 'critical', 'panic'].includes(level) || Boolean(entry.event);
+  }
+
+  function renderRequestContext(context) {
+    const identifier = context.identifier || {};
+    const entries = asArray(context.entries).slice().sort((left, right) => number(left.position) - number(right.position));
+    const content = entries.length
+      ? entries.map((item) => {
+        const entry = item.entry || {};
+        const level = entry.level || entry.fields?.level || 'LOG';
+        const line = entry.line_number ?? '—';
+        const source = entry.source || '日志';
+        const raw = entry.raw ?? entry.message ?? '';
+        const errorClass = requestContextIsError(entry) ? ' is-error-source' : '';
+        return `<article class="request-context-entry${errorClass}" data-testid="request-context-entry">
+          <div class="request-context-entry-meta"><span class="request-context-position">顺序 ${formatCount(number(item.position) + 1)}</span><span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span><span class="request-context-location">${escapeHtml(source)} · 第 ${escapeHtml(line)} 行</span><time class="request-context-time">${escapeHtml(formatTimestamp(entry.timestamp))}</time></div>
+          <pre class="request-context-raw">${escapeHtml(raw)}</pre>
+        </article>`;
+      }).join('')
+      : '<div class="empty-state"><strong>没有找到匹配日志</strong><span>该编号在当前载入的日志中没有上下文记录</span></div>';
+    return `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(identifier.kind || '')}=${escapeHtml(identifier.value || '')}</h2><p>按日志载入顺序找到 ${formatCount(entries.length)} 条匹配记录</p></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="request-context-entries">${content}</div>`;
+  }
+
+  async function openRequestContext(id, kind) {
+    const value = String(id || '').trim();
+    if (!value || !['request_id', 'trace_id'].includes(kind)) return;
+    window.clearTimeout(searchTimer);
+    if (!state.requestContextReturnState) {
+      const children = [...elements.resultsSection.children].filter((child) => child !== elements.requestContextView);
+      state.requestContextReturnState = {
+        scrollY: window.scrollY,
+        children: children.map((child) => ({ child, hidden: child.hidden })),
+      };
+    }
+    for (const { child } of state.requestContextReturnState.children) child.hidden = true;
+    elements.requestContextView.hidden = false;
+    elements.requestContextView.innerHTML = `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(kind)}=${escapeHtml(value)}</h2></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="loading-state"><span class="spinner"></span><span>正在载入请求上下文…</span></div>`;
+    elements.requestContextView.scrollIntoView({ block: 'start' });
+    const version = ++state.requestContextVersion;
+    const params = new URLSearchParams({ kind, id: value });
+    try {
+      const context = await api(`/api/request-context?${params}`);
+      if (state.requestContextVersion !== version || !state.requestContextReturnState) return;
+      elements.requestContextView.innerHTML = renderRequestContext(context);
+    } catch (error) {
+      if (state.requestContextVersion !== version || !state.requestContextReturnState) return;
+      elements.requestContextView.innerHTML = `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(kind)}=${escapeHtml(value)}</h2></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="error-banner" role="alert">请求上下文载入失败：${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function returnFromRequestContext() {
+    const saved = state.requestContextReturnState;
+    if (!saved) return;
+    state.requestContextVersion += 1;
+    elements.requestContextView.hidden = true;
+    for (const { child, hidden } of saved.children) child.hidden = hidden;
+    state.requestContextReturnState = null;
+    window.scrollTo(0, saved.scrollY);
   }
 
   function formatRequestInterval(value) {
@@ -1658,7 +1734,7 @@
     }
     return neighbors.map((line) => {
       const raw = line.raw ?? line.message ?? '';
-      return `<div class="event-context-line"><span class="context-number">${escapeHtml(line.line_number ?? '')}</span><code>${escapeHtml(raw) || '&#8203;'}</code></div>`;
+      return `<div class="event-context-line"><span class="context-number">${escapeHtml(line.line_number ?? '')}</span><div class="event-context-content"><code>${escapeHtml(raw) || '&#8203;'}</code>${renderRequestContextLinks(line.fields, raw)}</div></div>`;
     }).join('');
   }
 
@@ -1906,7 +1982,17 @@
     loadRequestTrail();
   });
   elements.requestTrailExport.addEventListener('click', exportRequestTrail);
+  elements.requestContextView.addEventListener('click', (event) => {
+    if (event.target.closest('[data-testid="request-context-return"]')) returnFromRequestContext();
+  });
   document.addEventListener('click', (event) => {
+    const contextLink = event.target.closest('[data-testid="request-context-link"]');
+    if (contextLink) {
+      event.preventDefault();
+      event.stopPropagation();
+      openRequestContext(contextLink.dataset.requestContextId, contextLink.dataset.requestContextKind);
+      return;
+    }
     const link = event.target.closest('.request-trail-link');
     if (!link) return;
     event.preventDefault();
