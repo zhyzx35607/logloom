@@ -24,6 +24,8 @@
     tailTimer: null,
     lastTailId: -1,
     requestVersion: 0,
+    searching: false,
+    resultsMatchFilters: false,
     view: 'logs',
     bookmarks: [],
     bookmarksLoaded: false,
@@ -68,6 +70,8 @@
     savedSearchList: document.querySelector('#saved-search-list'),
     savedSearchStatus: document.querySelector('#saved-search-status'),
     export: document.querySelector('#export-button'),
+    exportJsonl: document.querySelector('#export-jsonl-button'),
+    exportCsv: document.querySelector('#export-csv-button'),
     tail: document.querySelector('#tail-button'),
     tailPause: document.querySelector('#tail-pause-button'),
     followLatest: document.querySelector('#follow-latest'),
@@ -434,6 +438,19 @@
     }
     if (state.exceptionSummary) params.set('summary', state.exceptionSummary);
     return params;
+  }
+
+  function updateFilteredExportButtons() {
+    const disabled = state.view !== 'logs' || state.searching || !state.resultsMatchFilters || state.total === 0;
+    elements.exportJsonl.disabled = disabled;
+    elements.exportCsv.disabled = disabled;
+  }
+
+  function exportFilteredResults(format) {
+    if (state.view !== 'logs' || state.searching || !state.resultsMatchFilters || state.total === 0) return;
+    const params = queryParams();
+    params.set('format', format);
+    window.location.href = `/api/export?${params}`;
   }
 
   function timelineParams() {
@@ -978,6 +995,8 @@
       state.results = [entry];
       state.total = 1;
       state.offset = 1;
+      state.resultsMatchFilters = false;
+      state.searching = false;
       renderResults();
       const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
       if (cardElement) {
@@ -1120,11 +1139,12 @@
 
   function renderResults(append = false) {
     const results = state.results;
+    updateFilteredExportButtons();
     elements.count.textContent = formatCount(state.total);
     elements.resultCaption.textContent = '条匹配日志';
     elements.range.textContent = results.length
       ? `显示 ${formatCount(1)}–${formatCount(results.length)} 条`
-      : '没有匹配项';
+      : state.meta?.count ? '没有匹配项' : '没有已载入日志';
     elements.more.hidden = results.length >= state.total || state.total === 0;
     elements.list.setAttribute('aria-busy', 'false');
     if (!results.length) {
@@ -1416,6 +1436,8 @@
       state.results = [response.entry];
       state.total = 1;
       state.offset = 1;
+      state.resultsMatchFilters = false;
+      state.searching = false;
       renderResults();
       const cardElement = elements.list.querySelector(`.log-card[data-id="${number(response.entry.id)}"]`);
       if (cardElement) cardElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1440,6 +1462,7 @@
 
   function setView(view) {
     state.view = view;
+    updateFilteredExportButtons();
     const showBookmarks = view === 'bookmarks';
     const showCompare = view === 'compare';
     elements.searchPanel.hidden = showBookmarks || showCompare;
@@ -1526,6 +1549,8 @@
     state.results = [entry];
     state.total = 1;
     state.offset = 1;
+    state.resultsMatchFilters = false;
+    state.searching = false;
     renderResults();
     const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
     if (cardElement) {
@@ -1593,6 +1618,9 @@
 
   async function search({ append = false } = {}) {
     const version = ++state.requestVersion;
+    state.searching = true;
+    if (!append) state.resultsMatchFilters = false;
+    updateFilteredExportButtons();
     if (!append) state.timelineVersion += 1;
     clearError();
     if (!append) {
@@ -1609,6 +1637,8 @@
       if (version !== state.requestVersion) return;
       const found = asArray(response.results);
       state.total = number(response.total);
+      state.searching = false;
+      state.resultsMatchFilters = true;
       if (append) state.results.push(...found);
       else state.results = found;
       state.offset = state.results.length;
@@ -1624,6 +1654,9 @@
       }
     } catch (error) {
       if (version !== state.requestVersion) return;
+      state.searching = false;
+      if (!append) state.resultsMatchFilters = false;
+      updateFilteredExportButtons();
       elements.list.setAttribute('aria-busy', 'false');
       showError(`搜索失败：${error.message}`);
       elements.list.innerHTML = '<div class="empty-state"><strong>无法读取搜索结果</strong><span>请检查本地服务是否仍在运行，然后重试</span></div>';
@@ -1893,6 +1926,8 @@
 
   function handleFilterChange() {
     clearTimelineSelection();
+    state.resultsMatchFilters = false;
+    updateFilteredExportButtons();
     scheduleSearch();
   }
 
@@ -1982,6 +2017,8 @@
     selectPeakInsight(peak).catch((error) => showError(`打开时间段峰值失败：${error.message}`));
   });
   elements.export.addEventListener('click', exportResults);
+  elements.exportJsonl.addEventListener('click', () => exportFilteredResults('jsonl'));
+  elements.exportCsv.addEventListener('click', () => exportFilteredResults('csv'));
   elements.tail.addEventListener('click', toggleTail);
   elements.tailPause.addEventListener('click', toggleTailPause);
   elements.more.addEventListener('click', () => search({ append: true }));
