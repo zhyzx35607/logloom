@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ai/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,5 +26,7 @@ jobs:
         run: cargo clippy -- -D warnings
       - name: 发布构建
         run: cargo build --release
+      - name: 筛选日志导出冒烟验证
+        run: bash scripts/smoke_filtered_log_export.sh
       - name: 端到端冒烟验证
         run: bash tests/e2e.sh target/release/logloom

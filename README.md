@@ -228,7 +228,9 @@ cargo fmt --check
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
+bash scripts/smoke_filtered_log_export.sh
 bash tests/e2e.sh target/release/logloom
 ```
 
+`scripts/smoke_filtered_log_export.sh` 会验证筛选结果的 JSONL 与 CSV 导出、字段转义、原始顺序及无命中结果。
 `tests/e2e.sh` 会在临时目录中运行真实 CLI 和本地工作台，验证命令输出与 HTTP 行为。
