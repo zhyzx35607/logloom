@@ -1,0 +1,7 @@
+cargo_fmt exit_code=0 duration_seconds=1 finished_utc=2026-12-14T08:22:58Z
+cargo_test exit_code=0 duration_seconds=5 finished_utc=2026-12-14T08:23:03Z
+cargo_clippy exit_code=0 duration_seconds=18 finished_utc=2026-12-14T08:23:21Z
+cargo_build_release exit_code=0 duration_seconds=110 finished_utc=2026-12-14T08:25:11Z
+e2e exit_code=0 duration_seconds=5 finished_utc=2026-12-14T08:25:16Z
+comparison_smoke exit_code=1 duration_seconds=0 finished_utc=2026-12-14T08:25:16Z
+overall_exit_code=1

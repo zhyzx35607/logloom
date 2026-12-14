@@ -230,6 +230,9 @@ cargo test
 cargo clippy -- -D warnings
 cargo build --release
 bash tests/e2e.sh target/release/logloom
+LOGLOOM_SMOKE_OUTPUT_DIR=docs/error-window-comparison/smoke \
+  bash scripts/smoke_error_window_comparison.sh target/release/logloom
 ```
 
 `tests/e2e.sh` 会在临时目录中运行真实 CLI 和本地工作台，验证命令输出与 HTTP 行为。
+错误时段比较冒烟脚本使用固定的合成日志验证新增错误、速率上升与下降、不同长度窗口及浏览器展示；截图、JSON 结果、服务日志和逐阶段退出码保存在指定目录。

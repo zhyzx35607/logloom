@@ -1,0 +1,8 @@
+binary_check=0
+server_start=0
+api_import=0
+api_comparison=0
+browser=0
+server_process_exit=-15 (expected SIGTERM cleanup)
+smoke=0
+shell_script=0

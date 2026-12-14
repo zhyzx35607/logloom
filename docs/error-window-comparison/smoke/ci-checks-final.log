@@ -1,0 +1,119 @@
+
+===== cargo_fmt (start UTC 2026-12-14T08:40:29Z) =====
+===== cargo_fmt exit=0 duration=0s =====
+
+===== cargo_test (start UTC 2026-12-14T08:40:29Z) =====
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running unittests src/lib.rs (/data/factory-tmp/auto-20261214-logloom-error-window-comparison/cargo-target/debug/build/logloom/219ef2e3b7d891a9/out/logloom-219ef2e3b7d891a9)
+
+running 55 tests
+test log_bookmarks::tests::in_memory_store_does_not_require_a_path ... ok
+test log_bookmarks::tests::filters_bookmarks_by_level_case_insensitively ... ok
+test log_bookmarks::tests::query_still_matches_note_content_and_source ... ok
+test context_window::tests::returns_requested_source_lines_and_requires_a_target ... ok
+test log_bookmarks::tests::reads_legacy_array_and_fills_missing_fields ... ok
+test diagnostic_exports::tests::includes_context_when_entries_from_a_source_are_interleaved ... ok
+test diagnostic_exports::tests::merges_overlapping_windows_per_source_without_crossing_boundaries ... ok
+test diagnostic_exports::tests::markdown_reports_filters_windows_sources_and_raw_lines ... ok
+test log_comparison::tests::disabling_normalization_preserves_timestamp_number_and_case_differences ... ok
+test log_comparison::tests::occurrence_count_differences_are_added_or_removed_rows ... ok
+test log_comparison::tests::normalizes_timestamps_numbers_and_case ... ok
+test log_comparison::tests::rejects_the_same_file_even_when_paths_use_different_spelling ... ok
+test log_comparison::tests::matches_same_timestamp_content_before_pairing_changes ... ok
+test log_diff::tests::treats_a_level_change_as_distinct_patterns ... ok
+test log_diff::tests::groups_variable_timestamp_case_whitespace_and_numbers ... ok
+test log_comparison::tests::reports_all_row_kinds_and_locations ... ok
+test log_level_insights::tests::applies_inclusive_time_bounds_and_keeps_peak_ids_navigable ... ok
+test log_level_insights::tests::counts_normalized_levels_for_the_selected_source ... ok
+test log_bookmarks::tests::persists_and_filters_bookmark_context ... ok
+test log_diff::tests::reports_added_removed_and_only_material_count_changes ... ok
+test request_threads::tests::matches_exact_json_and_text_field_values_without_substrings ... ok
+test request_threads::tests::supports_colon_pairs_and_uses_only_parseable_timestamps_for_span ... ok
+test multiline_events::tests::python_chained_exceptions_remain_one_event ... ok
+test multiline_events::tests::python_traceback_keeps_lines_and_uses_final_summary ... ok
+test multiline_events::tests::java_exception_includes_causes_and_original_numbers ... ok
+test multiline_events::tests::timestamped_log_containing_exception_name_is_not_a_java_stack ... ok
+test multiline_events::tests::separate_java_stacks_are_not_merged ... ok
+test request_trail::tests::sorts_matching_json_events_and_keeps_undated_entries_separate ... ok
+test run_comparison::tests::classifies_count_changes_and_keeps_locations ... ok
+test request_trail::tests::extracts_a_custom_text_identifier ... ok
+test request_timeline::tests::sorts_events_calculates_known_intervals_and_separates_undated_records ... ok
+test request_timeline::tests::explicit_identifier_kind_avoids_cross_kind_value_collisions ... ok
+test request_timeline::tests::matches_exact_values_by_identifier_kind_without_scanning_json_messages ... ok
+test run_comparison::tests::groups_non_ascii_case_variants_together ... ok
+test saved_searches::tests::saved_search_runs_keyword_level_and_source_filters ... ok
+test saved_searches::tests::rejects_empty_and_duplicate_names ... ok
+test request_timeline::tests::extracts_nested_json_aliases_and_common_text_key_values ... ok
+test tests::plain_text_level_uses_the_first_level_marker ... ok
+test tests::search_filters_by_source ... ok
+test time_navigation::tests::date_bounds_include_the_full_day_and_timestamp_edges ... ok
+test time_navigation::tests::parses_iso_offsets_and_epoch_units ... ok
+test tests::time_filters_exclude_undated_stack_frames_and_message_counts ... ok
+test saved_searches::tests::saves_search_conditions_and_reopens_renamed_search ... ok
+test time_navigation::tests::search_excludes_json_entries_with_invalid_timestamps ... ok
+test time_navigation::tests::search_parses_split_date_and_time_timestamps ... ok
+test time_navigation::tests::timeline_buckets_count_errors_and_keep_log_ids ... ok
+test time_navigation::tests::search_uses_minute_bounds_and_parses_plain_epoch_timestamps ... ok
+test time_navigation::tests::timeline_uses_one_bucket_when_all_timestamps_match ... ok
+test volume_timeline::tests::groups_by_minute_and_counts_levels_and_errors ... ok
+test volume_timeline::tests::parses_timestamp_values_with_existing_parser_rules ... ok
+test volume_timeline::tests::keeps_empty_hours_and_can_recommend_hour_for_long_ranges ... ok
+test run_comparison::tests::error_windows_preserve_inclusive_date_boundaries_and_validate_ranges ... ok
+test run_comparison::tests::error_windows_classify_by_rate_and_mark_zero_baselines_as_added ... ok
+test run_comparison::tests::error_windows_compare_normalized_rates_and_keep_original_entries ... ok
+test run_comparison::tests::dynamic_fields_are_optional_and_other_numbers_stay_distinct ... ok
+
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/main.rs (/data/factory-tmp/auto-20261214-logloom-error-window-comparison/cargo-target/debug/build/logloom/0aa43b01b4659a41/out/logloom-0aa43b01b4659a41)
+
+running 3 tests
+test cli::tests::parses_bookmark_level_options_in_english_and_chinese ... ok
+test cli::tests::diagnostic_export_parser_rejects_invalid_ranges_and_context_counts ... ok
+test cli::tests::parses_diagnostic_export_filters_and_context_window ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/error_window_comparison.rs (/data/factory-tmp/auto-20261214-logloom-error-window-comparison/cargo-target/debug/build/logloom/25c8d74cf70e2dc8/out/error_window_comparison-25c8d74cf70e2dc8)
+
+running 3 tests
+test rejects_invalid_and_reversed_window_bounds ... ok
+test includes_date_and_minute_precision_upper_boundaries ... ok
+test compares_error_levels_and_normalized_per_minute_rates ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/run_comparison_smoke.rs (/data/factory-tmp/auto-20261214-logloom-error-window-comparison/cargo-target/debug/build/logloom/ebddaa77f5a9e3cb/out/run_comparison_smoke-ebddaa77f5a9e3cb)
+
+running 1 test
+test cli_compares_real_logs_and_can_disable_dynamic_field_normalization ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests logloom
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+===== cargo_test exit=0 duration=0s =====
+
+===== cargo_clippy (start UTC 2026-12-14T08:40:29Z) =====
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+===== cargo_clippy exit=0 duration=1s =====
+
+===== cargo_build_release (start UTC 2026-12-14T08:40:30Z) =====
+    Finished `release` profile [optimized] target(s) in 0.20s
+===== cargo_build_release exit=0 duration=0s =====
+
+===== e2e (start UTC 2026-12-14T08:40:30Z) =====
+真实程序端到端检查通过：诊断导出筛选 2 条并保留前后文，重开和重复导出一致；123 条日志按 50/50/23 分页且网页资源未内嵌日志全文；常用搜索、实时日志、书签、上下文及日志对比均正常。
+===== e2e exit=0 duration=4s =====
+
+===== comparison_smoke (start UTC 2026-12-14T08:40:34Z) =====
+错误时段对比 API、UI、速率与截图验证通过：docs/error-window-comparison/smoke
+冒烟验证退出码：0
+产物目录：docs/error-window-comparison/smoke
+===== comparison_smoke exit=0 duration=4s =====
+
+===== TOTAL exit=0 duration=9s finished_utc=2026-12-14T08:40:38Z =====

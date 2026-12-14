@@ -1,0 +1,280 @@
+{
+  "fixture": [
+    {
+      "timestamp": "2026-12-14T10:00:30Z",
+      "level": "ERROR",
+      "msg": "queue timeout request_id=redacted-base-01"
+    },
+    {
+      "timestamp": "2026-12-14T10:00:40Z",
+      "level": "ERROR",
+      "msg": "cache miss burst"
+    },
+    {
+      "timestamp": "2026-12-14T10:01:40Z",
+      "level": "ERROR",
+      "msg": "cache miss burst"
+    },
+    {
+      "timestamp": "2026-12-14T10:02:40Z",
+      "level": "ERROR",
+      "msg": "cache miss burst"
+    },
+    {
+      "timestamp": "2026-12-14T10:03:40Z",
+      "level": "ERROR",
+      "msg": "cache miss burst"
+    },
+    {
+      "timestamp": "2026-12-14T11:00:10Z",
+      "level": "ERROR",
+      "msg": "queue timeout request_id=redacted-incident-01"
+    },
+    {
+      "timestamp": "2026-12-14T11:01:10Z",
+      "level": "ERROR",
+      "msg": "queue timeout request_id=redacted-incident-02"
+    },
+    {
+      "timestamp": "2026-12-14T11:01:30Z",
+      "level": "ERROR",
+      "msg": "cache miss burst"
+    },
+    {
+      "timestamp": "2026-12-14T11:01:50Z",
+      "level": "CRITICAL",
+      "msg": "new circuit breaker open"
+    },
+    {
+      "timestamp": "2026-12-14T10:01:00Z",
+      "level": "WARN",
+      "msg": "synthetic warning is excluded"
+    },
+    {
+      "timestamp": "2026-12-14T12:00:00Z",
+      "level": "ERROR",
+      "msg": "outside both windows"
+    }
+  ],
+  "windows": {
+    "baseline_from": "2026-12-14T10:00:00Z",
+    "baseline_to": "2026-12-14T10:03",
+    "incident_from": "2026-12-14T11:00:00Z",
+    "incident_to": "2026-12-14T11:01"
+  },
+  "server_url": "http://127.0.0.1:38057/",
+  "import": {
+    "count": 11,
+    "source": "error-window-smoke.jsonl"
+  },
+  "comparison": {
+    "baseline": {
+      "start": 1797242400.0,
+      "end": 1797242580.0,
+      "duration_seconds": 240.0,
+      "count": 5
+    },
+    "incident": {
+      "start": 1797246000.0,
+      "end": 1797246060.0,
+      "duration_seconds": 120.0,
+      "count": 4
+    },
+    "groups": [
+      {
+        "kind": "added",
+        "level": "critical",
+        "message": "new circuit breaker open",
+        "normalized_message": "new circuit breaker open",
+        "baseline_count": 0,
+        "incident_count": 1,
+        "baseline_per_minute": 0.0,
+        "incident_per_minute": 0.5,
+        "delta_per_minute": 0.5,
+        "baseline_entries": [],
+        "incident_entries": [
+          {
+            "id": 8,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 9,
+            "timestamp": "2026-12-14T11:01:50Z",
+            "level": "CRITICAL",
+            "message": "new circuit breaker open",
+            "raw": "{\"timestamp\": \"2026-12-14T11:01:50Z\", \"level\": \"CRITICAL\", \"msg\": \"new circuit breaker open\"}",
+            "fields": {
+              "level": "CRITICAL",
+              "msg": "new circuit breaker open",
+              "timestamp": "2026-12-14T11:01:50Z"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "decreased",
+        "level": "error",
+        "message": "cache miss burst",
+        "normalized_message": "cache miss burst",
+        "baseline_count": 4,
+        "incident_count": 1,
+        "baseline_per_minute": 1.0,
+        "incident_per_minute": 0.5,
+        "delta_per_minute": -0.5,
+        "baseline_entries": [
+          {
+            "id": 1,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 2,
+            "timestamp": "2026-12-14T10:00:40Z",
+            "level": "ERROR",
+            "message": "cache miss burst",
+            "raw": "{\"timestamp\": \"2026-12-14T10:00:40Z\", \"level\": \"ERROR\", \"msg\": \"cache miss burst\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "cache miss burst",
+              "timestamp": "2026-12-14T10:00:40Z"
+            }
+          },
+          {
+            "id": 2,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 3,
+            "timestamp": "2026-12-14T10:01:40Z",
+            "level": "ERROR",
+            "message": "cache miss burst",
+            "raw": "{\"timestamp\": \"2026-12-14T10:01:40Z\", \"level\": \"ERROR\", \"msg\": \"cache miss burst\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "cache miss burst",
+              "timestamp": "2026-12-14T10:01:40Z"
+            }
+          },
+          {
+            "id": 3,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 4,
+            "timestamp": "2026-12-14T10:02:40Z",
+            "level": "ERROR",
+            "message": "cache miss burst",
+            "raw": "{\"timestamp\": \"2026-12-14T10:02:40Z\", \"level\": \"ERROR\", \"msg\": \"cache miss burst\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "cache miss burst",
+              "timestamp": "2026-12-14T10:02:40Z"
+            }
+          },
+          {
+            "id": 4,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 5,
+            "timestamp": "2026-12-14T10:03:40Z",
+            "level": "ERROR",
+            "message": "cache miss burst",
+            "raw": "{\"timestamp\": \"2026-12-14T10:03:40Z\", \"level\": \"ERROR\", \"msg\": \"cache miss burst\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "cache miss burst",
+              "timestamp": "2026-12-14T10:03:40Z"
+            }
+          }
+        ],
+        "incident_entries": [
+          {
+            "id": 7,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 8,
+            "timestamp": "2026-12-14T11:01:30Z",
+            "level": "ERROR",
+            "message": "cache miss burst",
+            "raw": "{\"timestamp\": \"2026-12-14T11:01:30Z\", \"level\": \"ERROR\", \"msg\": \"cache miss burst\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "cache miss burst",
+              "timestamp": "2026-12-14T11:01:30Z"
+            }
+          }
+        ]
+      },
+      {
+        "kind": "increased",
+        "level": "error",
+        "message": "queue timeout request_id=redacted-incident-01",
+        "normalized_message": "queue timeout request_id=<请求编号>",
+        "baseline_count": 1,
+        "incident_count": 2,
+        "baseline_per_minute": 0.25,
+        "incident_per_minute": 1.0,
+        "delta_per_minute": 0.75,
+        "baseline_entries": [
+          {
+            "id": 0,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 1,
+            "timestamp": "2026-12-14T10:00:30Z",
+            "level": "ERROR",
+            "message": "queue timeout request_id=redacted-base-01",
+            "raw": "{\"timestamp\": \"2026-12-14T10:00:30Z\", \"level\": \"ERROR\", \"msg\": \"queue timeout request_id=redacted-base-01\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "queue timeout request_id=redacted-base-01",
+              "timestamp": "2026-12-14T10:00:30Z"
+            }
+          }
+        ],
+        "incident_entries": [
+          {
+            "id": 5,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 6,
+            "timestamp": "2026-12-14T11:00:10Z",
+            "level": "ERROR",
+            "message": "queue timeout request_id=redacted-incident-01",
+            "raw": "{\"timestamp\": \"2026-12-14T11:00:10Z\", \"level\": \"ERROR\", \"msg\": \"queue timeout request_id=redacted-incident-01\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "queue timeout request_id=redacted-incident-01",
+              "timestamp": "2026-12-14T11:00:10Z"
+            }
+          },
+          {
+            "id": 6,
+            "source": "error-window-smoke.jsonl",
+            "line_number": 7,
+            "timestamp": "2026-12-14T11:01:10Z",
+            "level": "ERROR",
+            "message": "queue timeout request_id=redacted-incident-02",
+            "raw": "{\"timestamp\": \"2026-12-14T11:01:10Z\", \"level\": \"ERROR\", \"msg\": \"queue timeout request_id=redacted-incident-02\"}",
+            "fields": {
+              "level": "ERROR",
+              "msg": "queue timeout request_id=redacted-incident-02",
+              "timestamp": "2026-12-14T11:01:10Z"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "group_kinds": {
+    "critical:new circuit breaker open": "added",
+    "error:cache miss burst": "decreased",
+    "error:queue timeout request_id=<请求编号>": "increased"
+  },
+  "browser": {
+    "screenshot": "error-window-comparison.png",
+    "visible_statuses": [
+      "新增",
+      "速率上升",
+      "速率下降"
+    ],
+    "page_status": "比较完成：基准时段 5 条，故障时段 4 条，共 3 种错误模式。"
+  },
+  "failure": null,
+  "exit_codes": {
+    "binary_check": 0,
+    "server_start": 0,
+    "api_import": 0,
+    "api_comparison": 0,
+    "browser": 0,
+    "server_process_exit": -15,
+    "smoke": 0
+  }
+}
