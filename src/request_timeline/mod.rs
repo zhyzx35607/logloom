@@ -42,16 +42,16 @@ pub struct RequestIdentifier {
 pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
     let mut identifiers = Vec::new();
 
-    for (key, value) in &entry.fields {
-        let field_name = key.rsplit('.').next().unwrap_or(key);
-        if let Some(kind) = identifier_kind(field_name) {
-            push_identifier(&mut identifiers, kind, value);
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&entry.raw) {
+        collect_json_identifiers(&value, &mut identifiers);
+    } else {
+        for (key, value) in &entry.fields {
+            let field_name = key.rsplit('.').next().unwrap_or(key);
+            if let Some(kind) = identifier_kind(field_name) {
+                push_identifier(&mut identifiers, kind, value);
+            }
         }
-    }
 
-    // JSON 字段已从 fields 提取；扫描原始内容仅用于非 JSON 键值日志，
-    // 避免把 JSON message 字符串中偶然出现的示例文本当成真实标识。
-    if serde_json::from_str::<serde_json::Value>(&entry.raw).is_err() {
         for captures in text_identifier_regex().captures_iter(&entry.raw) {
             let Some(kind) = captures
                 .name("key")
@@ -70,6 +70,44 @@ pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
     }
 
     identifiers
+}
+
+fn collect_json_identifiers(value: &serde_json::Value, identifiers: &mut Vec<RequestIdentifier>) {
+    match value {
+        serde_json::Value::Object(object) => {
+            for (key, value) in object {
+                if let Some(kind) = identifier_kind(key) {
+                    collect_json_identifier_values(value, kind, identifiers);
+                }
+                collect_json_identifiers(value, identifiers);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                collect_json_identifiers(value, identifiers);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_json_identifier_values(
+    value: &serde_json::Value,
+    kind: RequestIdentifierKind,
+    identifiers: &mut Vec<RequestIdentifier>,
+) {
+    match value {
+        serde_json::Value::String(value) => push_identifier(identifiers, kind, value),
+        serde_json::Value::Number(_) | serde_json::Value::Bool(_) => {
+            push_identifier(identifiers, kind, &value.to_string())
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                collect_json_identifier_values(value, kind.clone(), identifiers);
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Object(_) => {}
+    }
 }
 
 /// 从所有已加载日志中汇总具有相同标识值的记录。
@@ -134,7 +172,7 @@ fn text_identifier_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:^|[\s,;\[\{])(?P<key>request[_-]?id|requestid|request|req[_-]?id|reqid|trace[_-]?id|traceid|trace)\s*[:=]\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s,;\}\]]+))"#,
+            r#"(?i)(?:^|[\s,;\[\{\(])(?P<key>request[_-]?id|requestid|request|req[_-]?id|reqid|trace[_-]?id|traceid|trace)\s*[:=]\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s,;\}\]\)]+))"#,
         )
         .expect("请求标识匹配规则是固定有效的正则表达式")
     })
@@ -190,6 +228,51 @@ mod tests {
             kind: RequestIdentifierKind::TraceId,
             value: "legacy-trace".to_string(),
         }));
+    }
+
+    #[test]
+    fn extracts_identifiers_from_json_arrays_and_parenthesized_text() {
+        let mut store = LogStore::new();
+        store.append_line("other.log", 40, "request_id=unrelated");
+        store.append_line(
+            "batch.jsonl",
+            12,
+            r#"{"events":[{"request_id":"r-7"},{"trace_id":"t-2"}],"request_id":["r-8",9]}"#,
+        );
+        store.append_line("worker.log", 23, "INFO (request_id=r-7) completed");
+
+        let array_identifiers = extract_request_identifiers(&store.entries[1]);
+        assert!(array_identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::RequestId,
+            value: "r-7".to_string(),
+        }));
+        assert!(array_identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::RequestId,
+            value: "r-8".to_string(),
+        }));
+        assert!(array_identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::RequestId,
+            value: "9".to_string(),
+        }));
+        assert!(array_identifiers.contains(&RequestIdentifier {
+            kind: RequestIdentifierKind::TraceId,
+            value: "t-2".to_string(),
+        }));
+
+        let timeline = build_request_timeline_for(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::RequestId,
+                value: "r-7".to_string(),
+            },
+        );
+        assert_eq!(timeline.undated_events.len(), 2);
+        assert_eq!(timeline.undated_events[0].id, 1);
+        assert_eq!(timeline.undated_events[0].source, "batch.jsonl");
+        assert_eq!(timeline.undated_events[0].line_number, 12);
+        assert_eq!(timeline.undated_events[1].id, 2);
+        assert_eq!(timeline.undated_events[1].source, "worker.log");
+        assert_eq!(timeline.undated_events[1].line_number, 23);
     }
 
     #[test]

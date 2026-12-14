@@ -158,22 +158,28 @@ logloom request-trail req-42 ./api.log ./worker.log --json
 
 #### 网页请求时间线演示
 
-在普通日志结果中，`request_id`、`trace_id` 等已识别编号会显示为可点击标签。点击标签后，工作台会从所有已载入来源中精确查找该编号，按可识别时间排列事件，并显示来源文件、原始行号和日志原文。点击某个事件的“查看原日志上下文”，即可回到对应日志位置查看前后文。编号按完整值匹配，因此 `demo-order-101` 不会误收 `demo-order-1010`；正文里偶然提到编号但没有标识字段的日志也不会被当作该请求。
-
-仓库提供三份纯虚构、已脱敏的日志，覆盖正常请求、跨服务失败、相似编号干扰和无法解析的时间戳。先在仓库根目录构建 release 二进制，再运行演示脚本：
+仓库提供两份纯虚构、已脱敏的日志，可用于查看同一请求如何跨文件串联。先在仓库根目录构建并运行 CLI 示例：
 
 ```sh
 cargo build --release
-python3 examples/request_timeline/run_demo.py
+target/release/logloom request-trail checkout-17 tests/fixtures/request-api.jsonl tests/fixtures/request-worker.log
 ```
 
-脚本使用 Python 标准库启动真实的 release 二进制（默认位于 `target/release/logloom`；设置了 `CARGO_TARGET_DIR` 时会使用对应目录），一次载入 `gateway.jsonl`、`orders.log` 和 `payments.jsonl`，并由 Logloom 尝试打开浏览器；无需安装 Python 依赖。打开工作台后，在日志列表中点击 `request_id=demo-order-101` 查看正常请求，或点击 `request_id=demo-order-205` 查看网关、订单和支付服务间的失败轨迹。相似编号 `demo-order-1010`、`demo-order-2050` 不会混入对应时间线；支付日志中无法解析的时间戳会列在“缺少可识别时间”分组，不参与排序。最后点击轨迹事件的“查看原日志上下文”，即可定位到来源文件的原始行及其上下文。若浏览器未自动打开，请使用终端中 Logloom 打印的本地地址。
+`checkout-17` 按完整标识值精确匹配：`checkout-99` 不会混入该请求的轨迹。JSONL 中的 `request_id` 与 worker 文本中的 `trace_id` 都可识别；带可识别时间的命中事件会跨文件按时间排列，缺少时间戳的 API 记录会单独列出，不推断先后关系。此示例没有 `ERROR` 级别记录；实际排查错误时，可点击时间线事件的“查看原日志上下文”，返回该事件所在文件、行号及前后文核对原始错误。
 
-演示日志路径也可直接传给工作台：
+也可启动网页工作台载入这两份文件，再点击日志中的 `request_id=checkout-17` 查看时间线：
 
 ```sh
-target/release/logloom examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
+target/release/logloom tests/fixtures/request-api.jsonl tests/fixtures/request-worker.log
 ```
+
+点击时间线事件的“查看原日志上下文”可跳回对应原始行。若浏览器未自动打开，请使用终端中 Logloom 打印的本地地址。
+
+实测截图（由 `bash scripts/smoke_request_journey.sh` 生成）：
+
+![请求时间线跨文件排序与缺少时间记录](docs/request-timeline/screenshots/request-journey-timeline.png)
+
+![定位回原始错误行及上下文](docs/request-timeline/screenshots/request-journey-context.png)
 
 ### 时间范围、级别与上下文
 

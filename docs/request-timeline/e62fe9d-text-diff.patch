@@ -1,0 +1,431 @@
+diff --git a/README.md b/README.md
+index c984f8a..0274eee 100644
+--- a/README.md
++++ b/README.md
+@@ -161,3 +161 @@ logloom request-trail req-42 ./api.log ./worker.log --json
+-在普通日志结果中，`request_id`、`trace_id` 等已识别编号会显示为可点击标签。点击标签后，工作台会从所有已载入来源中精确查找该编号，按可识别时间排列事件，并显示来源文件、原始行号和日志原文。点击某个事件的“查看原日志上下文”，即可回到对应日志位置查看前后文。编号按完整值匹配，因此 `demo-order-101` 不会误收 `demo-order-1010`；正文里偶然提到编号但没有标识字段的日志也不会被当作该请求。
+-
+-仓库提供三份纯虚构、已脱敏的日志，覆盖正常请求、跨服务失败、相似编号干扰和无法解析的时间戳。先在仓库根目录构建 release 二进制，再运行演示脚本：
++仓库提供两份纯虚构、已脱敏的日志，可用于查看同一请求如何跨文件串联。先在仓库根目录构建并运行 CLI 示例：
+@@ -167 +165 @@ cargo build --release
+-python3 examples/request_timeline/run_demo.py
++target/release/logloom request-trail checkout-17 tests/fixtures/request-api.jsonl tests/fixtures/request-worker.log
+@@ -170 +168 @@ python3 examples/request_timeline/run_demo.py
+-脚本使用 Python 标准库启动真实的 release 二进制（默认位于 `target/release/logloom`；设置了 `CARGO_TARGET_DIR` 时会使用对应目录），一次载入 `gateway.jsonl`、`orders.log` 和 `payments.jsonl`，并由 Logloom 尝试打开浏览器；无需安装 Python 依赖。打开工作台后，在日志列表中点击 `request_id=demo-order-101` 查看正常请求，或点击 `request_id=demo-order-205` 查看网关、订单和支付服务间的失败轨迹。相似编号 `demo-order-1010`、`demo-order-2050` 不会混入对应时间线；支付日志中无法解析的时间戳会列在“缺少可识别时间”分组，不参与排序。最后点击轨迹事件的“查看原日志上下文”，即可定位到来源文件的原始行及其上下文。若浏览器未自动打开，请使用终端中 Logloom 打印的本地地址。
++`checkout-17` 按完整标识值精确匹配：`checkout-99` 不会混入该请求的轨迹。JSONL 中的 `request_id` 与 worker 文本中的 `trace_id` 都可识别；带可识别时间的命中事件会跨文件按时间排列，缺少时间戳的 API 记录会单独列出，不推断先后关系。此示例没有 `ERROR` 级别记录；实际排查错误时，可点击时间线事件的“查看原日志上下文”，返回该事件所在文件、行号及前后文核对原始错误。
+@@ -172 +170 @@ python3 examples/request_timeline/run_demo.py
+-演示日志路径也可直接传给工作台：
++也可启动网页工作台载入这两份文件，再点击日志中的 `request_id=checkout-17` 查看时间线：
+@@ -175 +173 @@ python3 examples/request_timeline/run_demo.py
+-target/release/logloom examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
++target/release/logloom tests/fixtures/request-api.jsonl tests/fixtures/request-worker.log
+@@ -177,0 +176,8 @@ target/release/logloom examples/request_timeline/gateway.jsonl examples/request_
++点击时间线事件的“查看原日志上下文”可跳回对应原始行。若浏览器未自动打开，请使用终端中 Logloom 打印的本地地址。
++
++实测截图（由 `bash scripts/smoke_request_journey.sh` 生成）：
++
++![请求时间线跨文件排序与缺少时间记录](docs/request-timeline/screenshots/request-journey-timeline.png)
++
++![定位回原始错误行及上下文](docs/request-timeline/screenshots/request-journey-context.png)
++
+diff --git a/scripts/smoke_request_journey.sh b/scripts/smoke_request_journey.sh
+new file mode 100755
+index 0000000..1600df6
+--- /dev/null
++++ b/scripts/smoke_request_journey.sh
+@@ -0,0 +1,53 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
++target_dir="${CARGO_TARGET_DIR:-$root_dir/target}"
++if [[ "$target_dir" != /* ]]; then
++  target_dir="$root_dir/$target_dir"
++fi
++binary="$target_dir/release/logloom"
++if [[ -z "${TMPDIR:-}" || ! -d "$TMPDIR" ]]; then
++  printf '%s\n' '请先设置指向可写临时目录的 TMPDIR。' >&2
++  exit 1
++fi
++temporary_dir="$(mktemp -d "$TMPDIR/logloom-request-journey.XXXXXX")"
++api_log="$temporary_dir/api.jsonl"
++worker_log="$temporary_dir/worker.jsonl"
++screenshots="$root_dir/docs/request-timeline/screenshots"
++run_log="$temporary_dir/smoke.log"
++
++printf '%s\n' \
++  '{"timestamp":"2026-12-12T10:00:00Z","level":"INFO","request_id":"journey-request-73","trace_id":"journey-trace-73","msg":"API received journey request"}' \
++  '{"timestamp":"2026-12-12T10:00:02Z","level":"ERROR","request_id":"journey-request-73","trace_id":"journey-trace-73","msg":"ERROR_RAW_MARKER original database failure text"}' \
++  '{"timestamp":"2026-12-12T10:00:04Z","level":"INFO","request_id":"journey-request-730","trace_id":"journey-trace-730","msg":"NEAR_MATCH_MARKER prefix-like IDs must not match"}' \
++  '{"level":"WARN","request_id":"journey-request-73","msg":"UNDATED_EVENT_MARKER timestamp is intentionally absent"}' \
++  > "$api_log"
++
++printf '%s\n' \
++  '{"timestamp":"2026-12-12T10:00:01Z","level":"INFO","request_id":"journey-request-73","trace_id":"journey-trace-73","msg":"Worker received journey request"}' \
++  '{"timestamp":"2026-12-12T10:00:02.500Z","level":"WARN","trace_id":"journey-trace-73","msg":"Trace-only worker event"}' \
++  '{"level":"INFO","trace_id":"journey-trace-73","msg":"TRACE_ONLY_MARKER undated trace-only worker event"}' \
++  > "$worker_log"
++
++cd "$root_dir"
++printf '临时日志与运行记录：%s\n' "$temporary_dir" | tee "$run_log"
++printf '截图输出目录：%s\n' "$screenshots" | tee -a "$run_log"
++printf '%s\n' '正在构建 release 版 logloom...' | tee -a "$run_log"
++cargo build --release --bin logloom 2>&1 | tee -a "$run_log"
++if [[ ! -x "$binary" ]]; then
++  printf 'release 二进制不存在或不可执行：%s\n' "$binary" | tee -a "$run_log" >&2
++  exit 1
++fi
++
++mkdir -p "$screenshots"
++printf '%s\n' '正在用 Playwright Chromium 验证预载的请求与追踪时间线...' | tee -a "$run_log"
++python3 tests/request_timeline_browser.py \
++  --binary "$binary" \
++  --log "$api_log" \
++  --log "$worker_log" \
++  --preloaded-journey \
++  --screenshot-dir "$screenshots" \
++  2>&1 | tee -a "$run_log"
++
++printf '请求时间线冒烟验证通过。日志：%s；截图：%s\n' "$temporary_dir" "$screenshots"
+diff --git a/src/request_timeline/mod.rs b/src/request_timeline/mod.rs
+index 6a3e7b9..c87afdd 100644
+--- a/src/request_timeline/mod.rs
++++ b/src/request_timeline/mod.rs
+@@ -45,4 +45,8 @@ pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
+-    for (key, value) in &entry.fields {
+-        let field_name = key.rsplit('.').next().unwrap_or(key);
+-        if let Some(kind) = identifier_kind(field_name) {
+-            push_identifier(&mut identifiers, kind, value);
++    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&entry.raw) {
++        collect_json_identifiers(&value, &mut identifiers);
++    } else {
++        for (key, value) in &entry.fields {
++            let field_name = key.rsplit('.').next().unwrap_or(key);
++            if let Some(kind) = identifier_kind(field_name) {
++                push_identifier(&mut identifiers, kind, value);
++            }
+@@ -50 +53,0 @@ pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
+-    }
+@@ -52,3 +54,0 @@ pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
+-    // JSON 字段已从 fields 提取；扫描原始内容仅用于非 JSON 键值日志，
+-    // 避免把 JSON message 字符串中偶然出现的示例文本当成真实标识。
+-    if serde_json::from_str::<serde_json::Value>(&entry.raw).is_err() {
+@@ -74,0 +75,38 @@ pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
++fn collect_json_identifiers(value: &serde_json::Value, identifiers: &mut Vec<RequestIdentifier>) {
++    match value {
++        serde_json::Value::Object(object) => {
++            for (key, value) in object {
++                if let Some(kind) = identifier_kind(key) {
++                    collect_json_identifier_values(value, kind, identifiers);
++                }
++                collect_json_identifiers(value, identifiers);
++            }
++        }
++        serde_json::Value::Array(values) => {
++            for value in values {
++                collect_json_identifiers(value, identifiers);
++            }
++        }
++        _ => {}
++    }
++}
++
++fn collect_json_identifier_values(
++    value: &serde_json::Value,
++    kind: RequestIdentifierKind,
++    identifiers: &mut Vec<RequestIdentifier>,
++) {
++    match value {
++        serde_json::Value::String(value) => push_identifier(identifiers, kind, value),
++        serde_json::Value::Number(_) | serde_json::Value::Bool(_) => {
++            push_identifier(identifiers, kind, &value.to_string())
++        }
++        serde_json::Value::Array(values) => {
++            for value in values {
++                collect_json_identifier_values(value, kind.clone(), identifiers);
++            }
++        }
++        serde_json::Value::Null | serde_json::Value::Object(_) => {}
++    }
++}
++
+@@ -137 +175 @@ fn text_identifier_regex() -> &'static Regex {
+-            r#"(?i)(?:^|[\s,;\[\{])(?P<key>request[_-]?id|requestid|request|req[_-]?id|reqid|trace[_-]?id|traceid|trace)\s*[:=]\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s,;\}\]]+))"#,
++            r#"(?i)(?:^|[\s,;\[\{\(])(?P<key>request[_-]?id|requestid|request|req[_-]?id|reqid|trace[_-]?id|traceid|trace)\s*[:=]\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s,;\}\]\)]+))"#,
+@@ -194,0 +233,45 @@ mod tests {
++    #[test]
++    fn extracts_identifiers_from_json_arrays_and_parenthesized_text() {
++        let mut store = LogStore::new();
++        store.append_line("other.log", 40, "request_id=unrelated");
++        store.append_line(
++            "batch.jsonl",
++            12,
++            r#"{"events":[{"request_id":"r-7"},{"trace_id":"t-2"}],"request_id":["r-8",9]}"#,
++        );
++        store.append_line("worker.log", 23, "INFO (request_id=r-7) completed");
++
++        let array_identifiers = extract_request_identifiers(&store.entries[1]);
++        assert!(array_identifiers.contains(&RequestIdentifier {
++            kind: RequestIdentifierKind::RequestId,
++            value: "r-7".to_string(),
++        }));
++        assert!(array_identifiers.contains(&RequestIdentifier {
++            kind: RequestIdentifierKind::RequestId,
++            value: "r-8".to_string(),
++        }));
++        assert!(array_identifiers.contains(&RequestIdentifier {
++            kind: RequestIdentifierKind::RequestId,
++            value: "9".to_string(),
++        }));
++        assert!(array_identifiers.contains(&RequestIdentifier {
++            kind: RequestIdentifierKind::TraceId,
++            value: "t-2".to_string(),
++        }));
++
++        let timeline = build_request_timeline_for(
++            &store,
++            &RequestIdentifier {
++                kind: RequestIdentifierKind::RequestId,
++                value: "r-7".to_string(),
++            },
++        );
++        assert_eq!(timeline.undated_events.len(), 2);
++        assert_eq!(timeline.undated_events[0].id, 1);
++        assert_eq!(timeline.undated_events[0].source, "batch.jsonl");
++        assert_eq!(timeline.undated_events[0].line_number, 12);
++        assert_eq!(timeline.undated_events[1].id, 2);
++        assert_eq!(timeline.undated_events[1].source, "worker.log");
++        assert_eq!(timeline.undated_events[1].line_number, 23);
++    }
++
+diff --git a/tests/request_timeline_browser.py b/tests/request_timeline_browser.py
+index 630d637..3019b69 100755
+--- a/tests/request_timeline_browser.py
++++ b/tests/request_timeline_browser.py
+@@ -2 +2 @@
+-"""Exercise the bundled request timeline demo and import regressions in Chromium."""
++"""用 Chromium 验证请求时间线演示及日志导入回归。"""
+@@ -21,0 +22,6 @@ DEMO_LOGS = [Path("examples/request_timeline") / name for name in ("gateway.json
++class ChineseHelpFormatter(argparse.HelpFormatter):
++    def _format_usage(self, usage, actions, groups, prefix=None):
++        formatted = super()._format_usage(usage, actions, groups, prefix)
++        return formatted.replace("usage: ", "用法：", 1)
++
++
+@@ -23 +29,7 @@ def parse_args():
+-    parser = argparse.ArgumentParser(description=__doc__)
++    parser = argparse.ArgumentParser(
++        description=__doc__,
++        add_help=False,
++        formatter_class=ChineseHelpFormatter,
++    )
++    parser._optionals.title = "选项"
++    parser.add_argument("-h", "--help", action="help", help="显示此帮助")
+@@ -28 +40 @@ def parse_args():
+-        help="logloom binary to start when LOGLOOM_BASE_URL is unset",
++        help="未设置 LOGLOOM_BASE_URL 时启动的 logloom 二进制文件",
+@@ -35 +47,6 @@ def parse_args():
+-        help="load a custom log instead of the bundled demo and run import checks only; may be repeated",
++        help="载入指定日志而非内置演示，并只运行导入检查；可重复指定",
++    )
++    parser.add_argument(
++        "--preloaded-journey",
++        action="store_true",
++        help="验证服务器启动时从两个日志文件载入的请求与追踪时间线",
+@@ -40 +57 @@ def parse_args():
+-        help="reuse an already running server (or set LOGLOOM_BASE_URL)",
++        help="复用已运行的服务器（也可通过 LOGLOOM_BASE_URL 设置）",
+@@ -46 +63 @@ def parse_args():
+-        help="directory for browser screenshots",
++        help="浏览器截图输出目录",
+@@ -48 +65 @@ def parse_args():
+-    parser.add_argument("--timeout", type=float, default=20.0, help="browser wait timeout in seconds")
++    parser.add_argument("--timeout", type=float, default=20.0, help="浏览器等待超时秒数")
+@@ -55 +72 @@ def server_root(value):
+-        raise ValueError(f"invalid server URL: {value}")
++        raise ValueError(f"服务器地址无效：{value}")
+@@ -63 +80 @@ def start_server(binary, logs, timeout):
+-        raise FileNotFoundError(f"logloom binary is missing or not executable: {binary}")
++        raise FileNotFoundError(f"找不到可执行的 logloom 二进制文件：{binary}")
+@@ -67 +84 @@ def start_server(binary, logs, timeout):
+-            raise FileNotFoundError(f"log file does not exist: {log}")
++            raise FileNotFoundError(f"日志文件不存在：{log}")
+@@ -102 +119 @@ def start_server(binary, logs, timeout):
+-    raise RuntimeError("server did not start:\n" + "\n".join(startup_lines))
++    raise RuntimeError("工作台未能启动：\n" + "\n".join(startup_lines))
+@@ -116 +133 @@ def import_log(base_url, name, lines):
+-        raise AssertionError(f"imported {result.get('count')} rows, expected {len(lines)}")
++        raise AssertionError(f"导入了 {result.get('count')} 行日志，应为 {len(lines)} 行")
+@@ -213 +230,26 @@ def check_demo(page, screenshot_dir):
+-    print("Demo passed: click and manual query returned 7 events; demo-order-2050 returned only payments.jsonl:4; context highlighted payments.jsonl:2.")
++    print("内置演示验证通过：点击与手动查询均找到 7 条事件；相似编号仅命中 payments.jsonl 第 4 行；上下文定位到第 2 行。")
++
++
++def check_preloaded_journey(page, screenshot_dir, logs):
++    from playwright.sync_api import expect
++
++    request_id = "journey-request-73"
++    trace_id = "journey-trace-73"
++    api_log, worker_log = [path.resolve() for path in logs]
++    api_lines = api_log.read_text(encoding="utf-8").splitlines()
++    worker_lines = worker_log.read_text(encoding="utf-8").splitlines()
++    if len(api_lines) != 4 or len(worker_lines) != 3:
++        raise AssertionError(
++            f"请求演示日志应包含 4 行 API 记录和 3 行 worker 记录；"
++            f"实际分别为 {len(api_lines)} 行和 {len(worker_lines)} 行"
++        )
++
++    query_input = page.locator("#query-input")
++    query_input.fill("ERROR_RAW_MARKER")
++    query_input.press("Enter")
++    error_result = page.locator("#results-list .log-card")
++    expect(error_result).to_have_count(1)
++    expect(error_result.locator(".log-message")).to_contain_text("ERROR_RAW_MARKER")
++    error_result.locator(
++        f'.request-trail-link[data-request-trail-kind="request_id"][data-request-trail="{request_id}"]'
++    ).click()
+@@ -214,0 +257,71 @@ def check_demo(page, screenshot_dir):
++    query = page.locator("#request-trail-id")
++    status = page.locator("#request-trail-status")
++    events = page.locator(".request-trail-event")
++    request_events = page.locator(".request-trail-event:not(.undated)")
++    undated_events = page.locator(".request-trail-event.undated")
++    expect(query).to_have_value(request_id)
++    expect(status).to_have_text(f"编号 {request_id}：找到 4 条日志事件")
++    expect(events).to_have_count(4)
++    expect(request_events.locator(".request-trail-location")).to_have_text(
++        [f"{api_log} · 第 1 行", f"{worker_log} · 第 1 行", f"{api_log} · 第 2 行"]
++    )
++    expect(request_events.locator(".request-trail-raw")).to_have_text(
++        [api_lines[0], worker_lines[0], api_lines[1]]
++    )
++    expect(request_events.locator(".request-trail-interval")).to_have_text(
++        ["首条可识别时间", "距上一事件 1.000 秒", "距上一事件 1.000 秒"]
++    )
++    expect(undated_events.locator(".request-trail-location")).to_have_text([f"{api_log} · 第 4 行"])
++    expect(undated_events.locator(".request-trail-raw")).to_have_text([api_lines[3]])
++    expect(undated_events.locator(".request-trail-interval")).to_have_text(["不参与时间排序"])
++    request_raw = [line.inner_text() for line in events.locator(".request-trail-raw").all()]
++    if any("NEAR_MATCH_MARKER" in raw or "TRACE_ONLY_MARKER" in raw for raw in request_raw):
++        raise AssertionError(f"request_id 查询混入了相似编号或仅含 trace_id 的事件：{request_raw}")
++    page.locator("#request-trail-tools").screenshot(path=screenshot_dir / "request-journey-timeline.png")
++
++    error_result.locator(
++        f'.request-trail-link[data-request-trail-kind="trace_id"][data-request-trail="{trace_id}"]'
++    ).click()
++    expect(query).to_have_value(trace_id)
++    expect(status).to_have_text(f"编号 {trace_id}：找到 5 条日志事件")
++    expect(events).to_have_count(5)
++    trace_events = page.locator(".request-trail-event:not(.undated)")
++    expect(trace_events.locator(".request-trail-location")).to_have_text(
++        [
++            f"{api_log} · 第 1 行",
++            f"{worker_log} · 第 1 行",
++            f"{api_log} · 第 2 行",
++            f"{worker_log} · 第 2 行",
++        ]
++    )
++    expect(trace_events.locator(".request-trail-raw")).to_have_text(
++        [api_lines[0], worker_lines[0], api_lines[1], worker_lines[1]]
++    )
++    expect(trace_events.locator(".request-trail-interval")).to_have_text(
++        ["首条可识别时间", "距上一事件 1.000 秒", "距上一事件 1.000 秒", "距上一事件 0.500 秒"]
++    )
++    trace_raw = [line.inner_text() for line in events.locator(".request-trail-raw").all()]
++    if not any("TRACE_ONLY_MARKER" in raw for raw in trace_raw):
++        raise AssertionError(f"trace_id 查询未包含仅含该字段的事件：{trace_raw}")
++    if any("NEAR_MATCH_MARKER" in raw for raw in trace_raw):
++        raise AssertionError(f"trace_id 查询混入了前缀相似但不相同的编号：{trace_raw}")
++
++    error_event = events.filter(has_text="ERROR_RAW_MARKER")
++    expect(error_event).to_have_count(1)
++    error_raw = error_event.locator(".request-trail-raw").inner_text()
++    if error_raw != api_lines[1] or "original database failure text" not in error_raw:
++        raise AssertionError(f"时间线未保留原始错误日志行：{error_raw}")
++    error_event.get_by_role("button", name="查看原日志上下文").click()
++    expect(status).to_have_text("已定位到原始日志行，并载入前后上下文。")
++    original_error = page.locator("#results-list .log-card")
++    expect(original_error.locator(".log-source")).to_have_text(str(api_log))
++    expect(original_error.locator(".log-line")).to_have_text("#2")
++    context = original_error.locator(".context-content")
++    expect(context.locator(".context-number")).to_have_text(["1", "2", "3", "4"])
++    expect(context.locator(".context-raw")).to_have_text(api_lines)
++    expect(context.locator(".context-line.current .context-raw")).to_have_text([api_lines[1]])
++    page.screenshot(path=str(screenshot_dir / "request-journey-context.png"), full_page=True)
++    print(
++        "预载时间线验证通过：request_id 与 trace_id 精确隔离、跨文件事件按时间排序、"
++        "无时间记录单独显示，且原始错误已定位到 api.jsonl 第 2 行。"
++    )
+@@ -216 +329,2 @@ def check_demo(page, screenshot_dir):
+-def run_browser_checks(base_url, screenshot_dir, timeout, demo):
++
++def run_browser_checks(base_url, screenshot_dir, timeout, demo, journey_logs=None):
+@@ -220 +334 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-        raise RuntimeError("Playwright is required; install the Python playwright package") from error
++        raise RuntimeError("需要安装 Python playwright 包才能执行浏览器验证") from error
+@@ -244,0 +359,8 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
++            if journey_logs:
++                check_preloaded_journey(page, screenshot_dir, journey_logs)
++                if console_errors or page_errors or server_errors:
++                    raise AssertionError(
++                        "检测到浏览器错误："
++                        f"控制台={console_errors}，页面异常={page_errors}，HTTP 5xx={server_errors}"
++                    )
++                return
+@@ -265,2 +387,2 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                    f"unexpected timeline event counts: all={all_events.count()}, "
+-                    f"dated={timed_events.count()}, undated={undated_events.count()}"
++                    f"时间线事件数量不符：总计={all_events.count()}，"
++                    f"有时间={timed_events.count()}，无时间={undated_events.count()}"
+@@ -273 +395 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError(f"timeline is not chronologically ordered: {timed_raw}")
++                raise AssertionError(f"时间线事件未按时间排序：{timed_raw}")
+@@ -275 +397 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError("prefix-like request ID was incorrectly included in the timeline")
++                raise AssertionError("时间线错误包含了前缀相似但不相同的 request_id")
+@@ -279 +401 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError(f"unexpected event intervals: {intervals}")
++                raise AssertionError(f"事件时间间隔与预期不符：{intervals}")
+@@ -282 +404 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError("the event without a timestamp was not retained")
++                raise AssertionError("缺少时间戳的事件未保留")
+@@ -284 +406 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError("the undated event is not marked as excluded from time ordering")
++                raise AssertionError("缺少时间戳的事件未标注为不参与时间排序")
+@@ -291 +413 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError(f"ERROR event did not preserve its original raw line: {error_raw}")
++                raise AssertionError(f"ERROR 事件未保留原始日志行：{error_raw}")
+@@ -304 +426 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                    raise AssertionError(f"context jump omitted neighboring raw line {marker}: {context_text}")
++                    raise AssertionError(f"原始上下文缺少相邻日志标记 {marker}：{context_text}")
+@@ -315 +437 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError("empty query left stale timeline events on screen")
++                raise AssertionError("清空查询后仍显示旧的时间线事件")
+@@ -317 +439 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                raise AssertionError("empty query left the stale export button visible")
++                raise AssertionError("清空查询后仍显示旧的导出按钮")
+@@ -321,2 +443,2 @@ def run_browser_checks(base_url, screenshot_dir, timeout, demo):
+-                    "browser errors detected: "
+-                    f"console={console_errors}, page={page_errors}, HTTP 5xx={server_errors}"
++                    "检测到浏览器错误："
++                    f"控制台={console_errors}，页面异常={page_errors}，HTTP 5xx={server_errors}"
+@@ -349,0 +472,2 @@ def main():
++        if args.preloaded_journey and (args.base_url or len(args.log) != 2):
++            raise ValueError("--preloaded-journey 需要恰好两个 --log 文件，并由此脚本启动服务器")
+@@ -354 +478,7 @@ def main():
+-        run_browser_checks(base_url, args.screenshot_dir, args.timeout, demo=not args.log and not args.base_url)
++        run_browser_checks(
++            base_url,
++            args.screenshot_dir,
++            args.timeout,
++            demo=not args.log and not args.base_url,
++            journey_logs=args.log if args.preloaded_journey else None,
++        )
+@@ -356 +486 @@ def main():
+-        print(f"Browser smoke failed: {error}", file=sys.stderr)
++        print(f"浏览器冒烟验证失败：{error}", file=sys.stderr)
+@@ -360,2 +490,2 @@ def main():
+-    print("Browser smoke passed: request timeline sorting, intervals, exact IDs, undated events, raw context, and empty re-query.")
+-    print(f"Screenshots: {args.screenshot_dir.resolve()}")
++    print("浏览器冒烟验证通过：时间排序、间隔、编号精确匹配、无时间事件、原始上下文及重新查询均正常。")
++    print(f"截图目录：{args.screenshot_dir.resolve()}")
