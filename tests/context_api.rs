@@ -1,0 +1,192 @@
+use serde_json::Value;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+struct TempLogs {
+    directory: PathBuf,
+    api_path: PathBuf,
+    worker_path: PathBuf,
+}
+
+impl TempLogs {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("系统时间晚于 Unix 纪元")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "logloom-context-api-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&directory).expect("创建临时日志目录");
+        Self {
+            api_path: directory.join("api.log"),
+            worker_path: directory.join("worker.log"),
+            directory,
+        }
+    }
+
+    fn write(&self) {
+        fs::write(&self.api_path, "api first\napi second\napi third\n").expect("写入 API 日志");
+        fs::write(
+            &self.worker_path,
+            "worker first\nworker target\nworker third\n",
+        )
+        .expect("写入 worker 日志");
+    }
+}
+
+impl Drop for TempLogs {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+struct RunningServer {
+    child: Child,
+    address: String,
+}
+
+impl RunningServer {
+    fn start(log_paths: &[&Path]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_logloom"));
+        command
+            .args(log_paths)
+            .arg("--no-open")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        let mut child = command.spawn().expect("启动 logloom 服务");
+        let stdout = child.stdout.take().expect("捕获服务标准输出");
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                match line {
+                    Ok(line) => {
+                        if sender.send(line).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut startup_output = Vec::new();
+        while Instant::now() < deadline {
+            match receiver.recv_timeout(Duration::from_millis(100)) {
+                Ok(line) => {
+                    let address = line
+                        .split_once("http://127.0.0.1:")
+                        .and_then(|(_, suffix)| suffix.split_whitespace().next())
+                        .map(|port| format!("http://127.0.0.1:{}", port.trim_end_matches('/')));
+                    startup_output.push(line);
+                    if let Some(address) = address {
+                        return Self { child, address };
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(status) = child.try_wait().expect("检查服务进程") {
+                        panic!(
+                            "logloom 服务提前退出（{status}）：{}",
+                            startup_output.join("\n")
+                        );
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("logloom 服务未在时限内启动：{}", startup_output.join("\n"));
+    }
+
+    fn get(&self, path: &str) -> (u16, String) {
+        let address = self.address.strip_prefix("http://").expect("HTTP 地址");
+        let mut stream = TcpStream::connect(address).expect("连接 logloom HTTP 服务");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("设置 HTTP 读取时限");
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+        )
+        .expect("发送 HTTP 请求");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).expect("读取 HTTP 响应");
+        let response = String::from_utf8(response).expect("HTTP 响应为 UTF-8");
+        let (headers, body) = response
+            .split_once("\r\n\r\n")
+            .expect("HTTP 响应包含头部和正文");
+        let status = headers
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|status| status.parse().ok())
+            .expect("HTTP 响应状态码");
+        (status, body.to_string())
+    }
+}
+
+impl Drop for RunningServer {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn response_json(server: &RunningServer, path: &str) -> Value {
+    let (status, body) = server.get(path);
+    assert_eq!(status, 200, "上下文请求返回成功：{body}");
+    serde_json::from_str(&body).expect("上下文请求返回 JSON")
+}
+
+fn assert_worker_context(context: &Value, worker_path: &Path) {
+    let entries = context["results"].as_array().expect("上下文条目数组");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["id"].as_u64().expect("条目 ID"))
+            .collect::<Vec<_>>(),
+        vec![3, 4]
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["line_number"].as_u64().expect("行号"))
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert!(entries
+        .iter()
+        .all(|entry| { entry["source"] == worker_path.to_string_lossy().as_ref() }));
+    assert_eq!(entries[0]["raw"], "worker first");
+    assert_eq!(entries[1]["raw"], "worker target");
+}
+
+#[test]
+fn context_api_keeps_id_and_source_line_windows_with_their_source() {
+    let logs = TempLogs::new();
+    logs.write();
+    let server = RunningServer::start(&[&logs.api_path, &logs.worker_path]);
+
+    let id_context = response_json(&server, "/api/context?id=3&before=1&after=1");
+    assert_worker_context(&id_context, &logs.worker_path);
+
+    let line_context = response_json(
+        &server,
+        &format!(
+            "/api/context?source={}&line_number=1&before=1&after=1",
+            logs.worker_path.display()
+        ),
+    );
+    assert_worker_context(&line_context, &logs.worker_path);
+}

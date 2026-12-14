@@ -74,7 +74,10 @@ logloom --follow ./app.log ./worker.log
 logloom --level ERROR ./app.jsonl
 logloom --level-stats ./app.jsonl
 logloom --from '2026-12-10T09:00:00Z' --to '2026-12-10T09:05:00Z' ./app.jsonl
+logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 ```
+
+筛选命令可用 `--context-before` 和 `--context-after` 为每条命中日志显示同一来源文件中的相邻记录；上下文行按原始行号排列并标出来源与行号，命中行以 `>` 标记。上下文不会改变筛选命中数量；不指定这两个选项时，输出保持原样。
 
 比较部署前后的日志，或将同一请求在多份日志中的记录串联起来：
 
@@ -257,7 +260,7 @@ logloom --level-stats ./app.jsonl
 logloom --level WARN --from '2026-12-10T09:00:00Z' --to '2026-12-10T09:05:00Z' ./app.jsonl
 ```
 
-在网页结果、异常峰值和收藏线索中可打开目标行上下文；CLI 可按原始文件行号直接查看：
+在网页普通日志结果和收藏线索中可打开目标行上下文，默认显示前后各 5 行；点击“扩大查看范围”可每次将前后范围各增加 5 行，最多各显示 100 行。CLI 可按原始文件行号直接查看；`--before` 与 `--after` 分别设置目标行前后的行数，默认各 10 行：
 
 ```sh
 logloom context --file ./app.log --line 42 --before 10 --after 10
@@ -286,9 +289,11 @@ cargo test
 cargo clippy -- -D warnings
 cargo build --release
 bash scripts/smoke_filtered_log_export.sh
+bash scripts/smoke_log_context.sh
 bash tests/e2e.sh target/release/logloom
 python scripts/smoke_request_trace.py
 ```
 
 `scripts/smoke_filtered_log_export.sh` 会验证筛选结果的 JSONL 与 CSV 导出、字段转义、原始顺序及无命中结果。
+`scripts/smoke_log_context.sh` 会用临时日志文件运行 CLI，检查上下文边界、命中标记、来源文件与原始行号。
 `tests/e2e.sh` 会在临时目录中运行真实 CLI 和本地工作台，验证命令输出与 HTTP 行为。

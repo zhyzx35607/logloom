@@ -1,6 +1,7 @@
 use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
+    error_groups::{error_groups, matches_error_group, ErrorGroup},
     filtered_log_export::{render_csv, render_jsonl},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
@@ -44,6 +45,8 @@ struct Options {
     to: Option<String>,
     level: Option<String>,
     level_stats: bool,
+    context_before: usize,
+    context_after: usize,
 }
 
 fn main() {
@@ -125,6 +128,8 @@ fn run() -> Result<(), String> {
                 options.level.as_deref(),
                 options.from.as_deref(),
                 options.to.as_deref(),
+                options.context_before,
+                options.context_after,
             );
         }
         return Ok(());
@@ -182,6 +187,8 @@ fn parse_options() -> Result<Options, String> {
         to: None,
         level: None,
         level_stats: false,
+        context_before: 0,
+        context_after: 0,
     };
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
@@ -209,6 +216,12 @@ fn parse_options() -> Result<Options, String> {
             "--结束时间" | "--to" => {
                 options.to = Some(next_option_value(&arguments, &mut index, argument)?);
             }
+            "--context-before" => {
+                options.context_before = next_context_count(&arguments, &mut index, argument)?;
+            }
+            "--context-after" => {
+                options.context_after = next_context_count(&arguments, &mut index, argument)?;
+            }
             "-" => options.paths.push(argument.to_string()),
             _ if argument.starts_with('-') => {
                 return Err(format!(
@@ -229,6 +242,12 @@ fn parse_options() -> Result<Options, String> {
             ));
         }
     }
+    if (options.context_before > 0 || options.context_after > 0)
+        && options.level.is_none()
+        && !options.has_time_range()
+    {
+        return Err("上下文选项需要搭配 --level、--from 或 --to 筛选条件".to_string());
+    }
     Ok(options)
 }
 
@@ -239,9 +258,15 @@ fn next_option_value(args: &[String], index: &mut usize, option: &str) -> Result
         .ok_or_else(|| format!("选项 {option} 需要一个值"))
 }
 
+fn next_context_count(args: &[String], index: &mut usize, option: &str) -> Result<usize, String> {
+    next_option_value(args, index, option)?
+        .parse::<usize>()
+        .map_err(|_| format!("选项 {option} 需要非负整数"))
+}
+
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  request          按字段和值精确查找跨文件请求记录\n  request-trail    汇总跨文件的请求轨迹（兼容 trail）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  request          按字段和值精确查找跨文件请求记录\n  request-trail    汇总跨文件的请求轨迹（兼容 trail）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --context-before <数量>  每条命中日志前显示同一来源的上下文行\n  --context-after <数量>   每条命中日志后显示同一来源的上下文行\n                    上下文仅与筛选选项搭配使用；命中行以 > 标记\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom app.log --level ERROR --context-before 2 --context-after 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
 }
@@ -257,6 +282,8 @@ fn print_filtered_results(
     level: Option<&str>,
     from: Option<&str>,
     to: Option<&str>,
+    context_before: usize,
+    context_after: usize,
 ) {
     let ids = store.search(&SearchFilter {
         level: level.map(str::to_string),
@@ -269,9 +296,36 @@ fn print_filtered_results(
     } else {
         println!("日志筛选结果（{} 条）：", ids.len());
     }
-    for id in ids {
-        if let Some(entry) = store.entries.get(id) {
-            println!("{}:{}: {}", entry.source, entry.line_number, entry.raw);
+    if context_before == 0 && context_after == 0 {
+        for id in ids {
+            if let Some(entry) = store.entries.get(id) {
+                println!("{}:{}: {}", entry.source, entry.line_number, entry.raw);
+            }
+        }
+        return;
+    }
+
+    let matched_ids = ids.into_iter().collect::<HashSet<_>>();
+    let mut displayed_ids = matched_ids.clone();
+    for id in &matched_ids {
+        displayed_ids.extend(
+            store
+                .context(*id, context_before, context_after)
+                .into_iter()
+                .map(|entry| entry.id),
+        );
+    }
+    for entry in &store.entries {
+        if displayed_ids.contains(&entry.id) {
+            let marker = if matched_ids.contains(&entry.id) {
+                ">"
+            } else {
+                " "
+            };
+            println!(
+                "{}:{}: {marker} {}",
+                entry.source, entry.line_number, entry.raw
+            );
         }
     }
 }
@@ -1098,28 +1152,17 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(5)
                 .min(100);
-            let target = id.and_then(|id| state.store.entries.get(id)).or_else(|| {
-                let source = query.get("source")?;
-                let line_number = query
-                    .get("line_number")
-                    .or_else(|| query.get("line"))?
-                    .parse::<usize>()
-                    .ok()?;
-                state
-                    .store
-                    .entries
-                    .iter()
-                    .find(|entry| entry.source == *source && entry.line_number == line_number)
-            });
-            let results = target
-                .and_then(|entry| {
-                    context_for_line(
-                        &state.store,
-                        &entry.source,
-                        entry.line_number,
-                        before,
-                        after,
-                    )
+            let results = id
+                .filter(|id| state.store.entries.get(*id).is_some())
+                .map(|id| state.store.context(id, before, after))
+                .or_else(|| {
+                    let source = query.get("source")?;
+                    let line_number = query
+                        .get("line_number")
+                        .or_else(|| query.get("line"))?
+                        .parse::<usize>()
+                        .ok()?;
+                    context_for_line(&state.store, source, line_number, before, after)
                 })
                 .unwrap_or_default();
             respond(request, json_response(&json!({"results": results})));
