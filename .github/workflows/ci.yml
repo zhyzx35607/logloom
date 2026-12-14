@@ -29,5 +29,7 @@ jobs:
         run: cargo build --release
       - name: 筛选日志导出冒烟验证
         run: bash scripts/smoke_filtered_log_export.sh
+      - name: 错误分组摘要冒烟验证
+        run: python3 scripts/smoke_error_summary.py target/release/logloom
       - name: 端到端冒烟验证
         run: bash tests/e2e.sh target/release/logloom

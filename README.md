@@ -1,21 +1,22 @@
 # Logloom
 
-Logloom 是一款本地优先的日志排查工作台。无需把日志上传到云端：从命令行打开普通文本或 JSONL 日志，即可在浏览器中搜索、筛选、追踪实时日志并回看故障上下文。
+Logloom 是一个本地优先的日志排查工作台。它从命令行读取普通文本或 JSONL 日志，在本机启动网页界面，提供搜索、筛选、上下文查看、请求追踪和结果导出。日志内容在本机读取和处理，不需要上传到云端。
 
-## 功能亮点
+## 功能概览
 
-- **快速定位**：全文搜索，按日志级别、时间范围、来源和 JSON 字段组合筛选。
-- **掌握现场**：查看级别统计与时间分布，展开命中行前后文并跳回原始位置。
-- **持续追踪**：跟随文件新增内容或接入标准输入；暂停浏览时仍会缓存新日志。
-- **保留线索**：收藏日志行并添加备注，后续可从工作台或 CLI 检索。
-- **比较与串联**：对比两次运行的日志差异；也可在网页中点击 `request_id` 或 `trace_id` 查看跨文件请求时间线，并跳回原始日志位置。
-- **识别异常**：按消息模式聚合 ERROR、FATAL、CRITICAL 日志，并汇总 Python Traceback 和常见 Java 堆栈。
-- **导出诊断**：按时间范围筛选多份日志，并导出带前后文的 Markdown 诊断报告。
-- **本地运行**：网页服务绑定本机回环地址，日志在本机读取和处理。
+- 按关键词、级别、来源、时间范围和 JSON 字段组合筛选日志。
+- 查看级别统计、时间分布、错误分组和异常堆栈。
+- 展开命中行的前后文，并保留来源文件和原始行号。
+- 跟随文件追加内容，也可以从标准输入接收日志。
+- 通过 `request_id` 或 `trace_id` 串联跨文件请求轨迹。
+- 比较两次运行的日志，收藏线索并保存常用搜索。
+- 导出带上下文的 Markdown 诊断报告，或导出 JSONL 和 CSV 数据。
 
 ## 安装与快速开始
 
-需要已安装 Rust 工具链（含 Cargo）。从源码安装：
+需要 Rust 工具链和 Cargo。若尚未安装 Rust，可按照 [rustup 安装指南](https://rustup.rs/) 安装。
+
+从源码安装命令行程序
 
 ```sh
 git clone https://github.com/zhyzx35607/logloom.git
@@ -23,52 +24,114 @@ cd logloom
 cargo install --path .
 ```
 
-安装后，直接打开一份日志：
+安装完成后，一条命令即可打开日志
 
 ```sh
 logloom ./app.log
 ```
 
-也可以不安装，克隆后用 Cargo 构建并启动：
+命令会启动本机工作台并尝试打开浏览器。也可以直接从源码构建运行
 
 ```sh
 cargo run --release -- ./app.log
 ```
 
-命令会在本机启动工作台并尝试打开浏览器。若只想启动服务、不自动打开浏览器，可加 `--no-open`：
+常用启动方式
 
 ```sh
+# 启动服务但不自动打开浏览器
 logloom ./app.log --no-open
-```
 
-## 常见用法
-
-### 打开、筛选与追踪
-
-一次打开一个或多个文本日志或 JSONL 文件。JSONL 每行一个 JSON 对象，时间、级别、消息及其他字段会尽可能识别并用于筛选。
-
-```sh
+# 一次载入多个来源
 logloom ./api.log ./worker.jsonl
-```
 
-也可将其他程序的输出通过标准输入送入工作台：
-
-```sh
+# 从标准输入载入日志
 cat ./app.log | logloom -
 docker logs -f my-service 2>&1 | logloom -
-```
 
-跟随文件末尾持续到达的新日志：
-
-```sh
+# 跟随文件末尾新增加的内容
 logloom --follow ./app.log ./worker.log
+
+# 载入并验证索引、搜索、筛选和堆栈事件，然后退出
+logloom --check ./app.log
 ```
 
-在工作台内可组合关键词、级别、时间、来源和 JSON 字段筛选；点击结果、时间峰值或收藏线索，可查看原始日志上下文。追踪期间可暂停页面更新，工作台仍会接收并缓存新日志；恢复后可回看新增内容，也可选择是否自动跟随最新日志。
+工作台默认绑定本机回环地址。终端会打印访问地址，浏览器没有自动打开时可以复制该地址访问。
 
-### 命令行快速排查
+## 日志输入与识别规则
 
-按日志级别或时间范围筛选，并查看级别统计：
+每个输入文件按行读取。文件路径会作为来源名称，行号从 1 开始。标准输入的来源名称为 `stdin`。多文件结果保持输入文件顺序和文件内原始顺序。
+
+### JSONL
+
+每行是一个 JSON 对象时，Logloom 将它作为一条结构化记录。对象中的嵌套值会递归展开为点号路径，例如 `request.id`。数组和标量值会保留为字段值。
+
+识别字段使用以下候选名称，匹配时不区分大小写
+
+| 记录属性 | 候选字段 |
+| --- | --- |
+| 时间 | `timestamp`、`@timestamp`、`time`、`ts` |
+| 级别 | `level`、`severity`、`lvl` |
+| 消息 | `message`、`msg`、`log`、`error` |
+
+时间可以是日期、ISO 8601 时间或 Unix 时间戳。未识别到时间的记录仍会载入，但在时间范围筛选中不会命中，也不会进入时间桶。未识别到消息字段时使用整行 JSON 作为消息。
+
+### 普通文本
+
+非 JSON 行也会作为日志记录保存。Logloom 会启发式识别以下级别
+
+`TRACE`、`DEBUG`、`INFO`、`WARN`、`WARNING`、`ERROR`、`FATAL`、`CRITICAL`
+
+级别词需要出现在单词边界中，使用一行中最先出现的级别。时间识别会尝试常见的日期加时间写法和单独的时间戳。其他文本会保留为原始内容和消息，且可通过全文搜索查询。
+
+## 工作台筛选与导航
+
+网页结果区支持以下筛选
+
+- 关键词搜索同时检查原始日志和解析后的消息。关键词按空格拆分，所有词都需要出现，匹配不区分大小写。
+- 级别筛选不区分大小写。
+- JSON 字段筛选要求字段存在，可继续按字段值做不区分大小写的包含匹配。
+- 来源筛选按来源名称精确匹配。
+- 时间范围筛选支持日期、ISO 8601 时间和 Unix 时间戳。设置范围后，没有可识别时间的记录不会命中。
+
+点击结果可以查看同一来源的原始行及前后文。实时跟随时可以暂停页面更新，工作台仍会接收并缓存新日志，恢复后可以继续查看新增记录。
+
+工作台还提供以下排查页面和入口
+
+- 级别统计和时间分布。无法解析时间的记录会单独统计。
+- 错误日志分组。`ERROR`、`FATAL` 和 `CRITICAL` 会按规范化消息聚合，并显示次数和首次出现位置。
+- 异常堆栈。常见 Python Traceback 和 Java 多行堆栈会作为完整事件呈现。
+- 请求时间线。点击已识别的 `request_id` 或 `trace_id`，可以查看当前已载入来源中的关联记录。
+- 日志对比。可以比较两次运行，查看新增、消失、增多、减少和未变化的消息组。
+- 书签和已保存搜索。书签可以附加备注，搜索条件可以在重启后恢复。
+- 下载和诊断导出。网页导出使用当前筛选条件，并包含全部匹配记录，不受当前分页影响。
+
+请求标识按字段和值精确匹配。相似值例如 `demo-order-101` 和 `demo-order-1010` 会分别处理，消息正文中偶然出现的编号不会自动关联。
+
+## CLI 参数速查
+
+### 普通启动和筛选
+
+```text
+logloom <文件...> [选项]
+logloom - [选项]
+```
+
+| 参数 | 作用 |
+| --- | --- |
+| `--level <级别>` | 按级别筛选并打印命中的原始日志行，匹配不区分大小写 |
+| `--from <时间>` | 只保留此时间及之后的记录 |
+| `--to <时间>` | 只保留此时间及之前的记录 |
+| `--level-stats` | 输出级别数量和可识别时间范围内的峰值 |
+| `--context-before <N>` | 每条命中记录前显示同一来源的 `N` 条记录 |
+| `--context-after <N>` | 每条命中记录后显示同一来源的 `N` 条记录 |
+| `--follow` | 启动后跟随文件追加内容 |
+| `--no-open` | 启动工作台但不自动打开浏览器 |
+| `--check` | 载入并验证后退出 |
+
+时间参数支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳。上下文参数需要与 `--level`、`--from` 或 `--to` 至少一个筛选条件一起使用。命中行在带上下文的输出中以 `>` 标记。
+
+示例
 
 ```sh
 logloom --level ERROR ./app.jsonl
@@ -77,209 +140,214 @@ logloom --from '2026-12-10T09:00:00Z' --to '2026-12-10T09:05:00Z' ./app.jsonl
 logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 ```
 
-筛选命令可用 `--context-before` 和 `--context-after` 为每条命中日志显示同一来源文件中的相邻记录；上下文行按原始行号排列并标出来源与行号，命中行以 `>` 标记。上下文不会改变筛选命中数量；不指定这两个选项时，输出保持原样。
+### 其他子命令
 
-比较部署前后的日志，或将同一请求在多份日志中的记录串联起来：
+| 命令 | 用途 |
+| --- | --- |
+| `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
+| `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
+| `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
+| `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
+| `context` | 按来源文件和行号查看前后文 |
+| `diagnostic-export` | 生成带上下文的 Markdown 诊断报告 |
+| `export` | 按筛选条件生成 JSONL 或 CSV |
+| `error-summary` | 按规范化错误消息汇总多份日志，并输出 JSON 或 Markdown 报告 |
+| `saved-searches` | 列出或执行已保存搜索 |
+| `bookmarks` | 查询已保存的排查线索 |
+
+所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
+
+## 错误分组摘要
+
+`error-summary` 合并多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按错误类型和规范化消息分组。请求编号等易变化的值会归一化，报告保留每条记录的来源、原始行号、服务字段和原文。
 
 ```sh
-logloom compare ./release-before.log ./release-after.log
-logloom request-trail req-42 ./api.log ./worker.log
+logloom error-summary ./api.jsonl ./worker.jsonl \
+  --from '2026-12-14T10:00:00Z' \
+  --to '2026-12-14T10:00:10Z' \
+  --format json --output ./error-summary.json
+
+logloom error-summary ./api.jsonl ./worker.jsonl \
+  --from '2026-12-14T10:00:00Z' \
+  --to '2026-12-14T10:00:10Z' \
+  --level ERROR --service api \
+  --format markdown --output ./error-summary.md
 ```
 
-定位指定行的上下文、查看异常堆栈，或检索已保存的排查线索：
+| 参数 | 作用 |
+| --- | --- |
+| `<日志文件...>` | 要合并的一个或多个普通文本或 JSONL 日志文件 |
+| `--from <时间>`、`--to <时间>` | 按包含边界限定时间范围 |
+| `--level <级别>` | 只保留指定级别，例如 `ERROR` |
+| `--service <服务>` | 按 JSON 中的 `service` 或 `service.name` 字段筛选 |
+| `--format json\|markdown` | 选择 JSON 或 Markdown 报告格式 |
+| `--output <路径>` | 可选；指定报告文件，省略时输出到标准输出 |
+| `-h`、`--help` | 显示命令帮助 |
+
+JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、按日志时间计算的 `first_timestamp` 与 `last_timestamp`、首尾位置和完整 `entries`；没有可识别时间时对应字段为 `null`。Markdown 报告也会列出首次与最近出现时间、筛选条件（未设置时注明不限）、分组计数和每条记录的来源、行号与原文。无匹配时仍会输出含筛选条件和零计数的报告。省略 `--output` 时，JSON 或 Markdown 内容直接写到标准输出，便于管道处理。
+
+## Markdown 诊断报告
+
+`diagnostic-export` 必须通过 `--output` 或 `-o` 指定 Markdown 文件。它可以合并多份日志，使用关键词、级别和时间范围筛选，并为每条命中记录附加同一来源的前后文。上下文默认各 3 行
 
 ```sh
-logloom context --file ./app.log --line 42 --before 10 --after 10
-logloom stacktraces ./app.log
-logloom bookmarks --file ./app.log --query 数据库
-```
-
-### 导出诊断报告
-
-命令行可按时间范围和其他条件筛选多份日志，并将每条命中记录连同前后文导出为 Markdown 报告：
-
-```sh
-logloom diagnostic-export ./api.jsonl ./worker.log --output ./incident.md \
-  --query '数据库连接失败' --level ERROR \
-  --from '2026-12-10T09:00:00Z' --to '2026-12-10T09:05:00Z' \
+logloom diagnostic-export ./api.jsonl ./worker.log \
+  --output ./incident.md \
+  --query '数据库连接失败' \
+  --level ERROR \
+  --from '2026-12-10T09:00:00Z' \
+  --to '2026-12-10T09:05:00Z' \
   --before 5 --after 2
 ```
 
-`--output` 指定 Markdown 文件路径；可用 `--query`、`--level`、`--from` 和 `--to` 组合筛选。时间支持日期、ISO 8601 时间或 Unix 时间戳。`--before` 与 `--after` 分别设置每条命中日志附带的上下文行数，默认各 3 行；省略筛选条件时会导出全部匹配日志。报告包含筛选条件、匹配数量、来源、原始行号及日志内容。文件参数也可使用 `-` 从标准输入读取。
+可用选项如下
 
-JSONL 文件可直接在工作台中使用搜索栏进行全文和字段筛选。常见 JSON 字段包括时间、级别、消息和请求编号；具体取值取决于日志格式。
+| 参数 | 作用 |
+| --- | --- |
+| `--output <路径>`、`-o` | Markdown 输出文件，必填 |
+| `--query <关键词>`、`-q` | 匹配原始日志或消息 |
+| `--level <级别>` | 按日志级别筛选 |
+| `--from <时间>`、`--to <时间>` | 限定包含边界的时间范围 |
+| `--before <N>`、`--after <N>` | 设置每条命中记录的前后文数量 |
 
-### 导出筛选结果（JSONL / CSV）
+输入文件可以使用 `-` 从标准输入读取。报告包含筛选条件、命中数量、来源、原始行号、日志内容和上下文。没有命中时仍会写出 Markdown 报告，报告中的命中数量为 0。
 
-需要机器可读的命中记录时，可用 `export` 导出 JSONL 或 CSV；支持关键词、级别、来源、时间范围及 JSON 字段和值组合筛选。时间支持日期、ISO 8601 时间或 Unix 时间戳：
+## JSONL 和 CSV 导出
+
+`export` 必须同时提供 `--format jsonl|csv` 和 `--output` 或 `-o`。它支持关键词、级别、来源、时间、字段和值筛选
 
 ```sh
-logloom export ./api.jsonl ./worker.log --format jsonl --output ./errors.jsonl \
-  --query '连接超时' --level ERROR --from '2026-12-10T09:00:00Z' --to '2026-12-10T10:00:00Z'
-logloom export ./api.jsonl ./worker.log --format csv --output ./payments.csv \
+logloom export ./api.jsonl ./worker.log \
+  --format jsonl --output ./errors.jsonl \
+  --query '连接超时' --level ERROR \
+  --from '2026-12-10T09:00:00Z' --to '2026-12-10T10:00:00Z'
+
+logloom export ./api.jsonl ./worker.log \
+  --format csv --output ./payments.csv \
   --source ./worker.log --field service --value payments
 ```
 
-JSONL 每行是一条完整结构化记录；CSV 列为 `id`、`source`、`line_number`、`timestamp`、`level`、`message`、`raw` 和 `fields`。来源保留输入文件路径（标准输入显示为 `stdin`），行号是原文件行号；结果按输入文件及文件内原始顺序排列，不按时间重排。没有命中时命令仍成功，JSONL 文件为空，CSV 仍包含表头。
+筛选参数
 
-网页结果区也可选择 JSONL 或 CSV 下载；下载会使用当前关键词、级别、来源、时间和字段筛选，并包含所有匹配记录，而不只是当前显示的分页。
+| 参数 | 作用 |
+| --- | --- |
+| `--query <关键词>`、`-q` | 原始日志和消息的全文匹配，空格分隔的词需要全部出现 |
+| `--level <级别>` | 不区分大小写的级别匹配 |
+| `--source <文件>`、`--file` | 精确匹配来源 |
+| `--from <时间>`、`--to <时间>` | 按可识别时间戳筛选 |
+| `--field <字段>` | 要求字段存在，嵌套字段使用点号路径 |
+| `--value <值>` | 在字段值中做不区分大小写的包含匹配，需要同时提供 `--field` |
 
-### 收藏线索与已保存搜索
+JSONL 每行是一条结构化记录。CSV 列固定为 `id`、`source`、`line_number`、`timestamp`、`level`、`message`、`raw` 和 `fields`。来源保留输入路径，标准输入显示为 `stdin`，行号保留原文件行号。结果按输入文件和文件内原始顺序输出，不按时间重新排序。
 
-在普通日志列表或实时追踪中，可收藏关键日志行、添加或修改中文备注，也可取消收藏。每条线索会保留来源、行号、时间、原始内容及附近日志快照；工作台可按日志级别或来源筛选，也可搜索文件名、日志内容和备注，并跳回原日志位置查看上下文。
+网页中的 JSONL 和 CSV 下载使用当前关键词、级别、来源、时间和字段筛选，并导出全部匹配记录。
 
-线索默认保存在当前目录的 `.logloom-bookmarks.json`，重启后仍会保留；也可设置 `LOGLOOM_BOOKMARKS` 指定共享存储位置，工作台与 CLI 会读取同一份线索数据。CLI 支持按文件、级别和关键词筛选：
+## 无结果时的行为
 
-```sh
-LOGLOOM_BOOKMARKS="$HOME/.local/share/logloom/bookmarks.json" logloom ./app.log
-logloom bookmarks
-logloom bookmarks --file ./app.log --query 数据库
-logloom bookmarks --level ERROR
-logloom bookmarks --json
-```
+- 普通 CLI 筛选会打印 0 条结果。`--level-stats` 会显示没有可识别级别或时间峰值的状态。
+- `request` 和 `request-trail` 的文本输出会提示没有找到匹配日志。
+- `request-trail --json` 会返回空的 `events` 和 `undated_events` 数组。
+- `export` 生成的 JSONL 文件为空，CSV 文件仍保留表头。
+- `diagnostic-export` 仍然生成 Markdown 文件，并记录命中数量为 0。
+- 网页结果区显示无匹配状态，原有筛选条件仍可继续调整。
 
-工作台的“保存当前搜索”会记录关键词、级别和适用来源，便于重启后快速恢复。CLI 可列出、执行已保存的搜索，或通过 `LOGLOOM_SAVED_SEARCHES` 指定存储文件：
+## 请求、堆栈和上下文排查
 
-```sh
-logloom saved-searches list
-logloom saved-searches run '数据库连接失败' ./app.log
-LOGLOOM_SAVED_SEARCHES="$HOME/.local/share/logloom/searches.json" logloom ./app.log
-```
-
-### 异常堆栈与请求排查
-
-工作台会将常见 Python Traceback 和 Java 异常堆栈作为完整事件呈现，同时保留原始行号。可按摘要过滤、查看次数，或在 CLI 中导出事件：
-
-```sh
-logloom stacktraces ./worker.log
-logloom stacktraces ./app.log --summary 'ValueError: invalid input'
-logloom stacktraces ./app.log --json
-```
-
-### 错误日志分组
-
-运行 `logloom ./app.log` 打开工作台，在结果区域的“错误日志”面板中查看分组。分组仅汇总当前已载入日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按级别与规范化后的消息归并，并按出现次数从多到少排列。选择来源可限定分组范围；点击某个分组可筛选对应日志，再次点击当前分组或点击“清除筛选”可取消分组筛选。关键词、级别、时间和字段等其他筛选条件会与所选分组共同作用于结果。
-
-规范化会移除可识别的时间戳、统一大小写和空白，并将可识别的请求编号替换为 `<request_id>`；普通业务数字（例如重试次数）会保留，避免把不同错误合并。分组展示该组首次出现的消息作为示例，并标出首次出现的来源、行号和时间。相同消息模式不一定代表相同故障根因，也不会替代对原始日志的检查。结果可查看来源和行号，并展开上下文检查原始日志。
-
-查看某条错误的前后原文后，点击“返回错误分组”即可回到原来的分组筛选、展开状态和阅读位置。返回期间若切换来源或修改关键词、级别、时间、字段等筛选条件，旧阅读位置会失效，避免跳回不再对应的分组位置。
-
-![错误日志分组面板](examples/error_groups/screenshots/error-groups.png)
-
-![错误分组对应的原始日志上下文](examples/error_groups/screenshots/error-groups-context.png)
-
-在仓库根目录运行以下命令，可构建 release 版本并对真实网页工作台执行 smoke 检查，同时生成本文引用的网页截图。需要 Rust 工具链（含 Cargo）、Python 3、Playwright for Python 和 Playwright Chromium：
-
-```sh
-python3 -m pip install playwright
-python3 -m playwright install chromium
-cargo build --release --bin logloom
-python3 scripts/smoke_error_groups.py --screenshots-dir examples/error_groups/screenshots
-python3 scripts/smoke_group_navigation.py
-```
-
-错误分组烟雾测试会启动 release 版工作台并用 Chromium 验证错误分组排序与计数、首次出现位置、来源筛选、分组结果定位、时间筛选和原始日志上下文；分组导航烟雾测试使用临时多屏日志验证查看原文后返回时恢复筛选、展开状态、目标分组和阅读位置，并确认切换来源或修改筛选后不会恢复旧位置。全部通过后会输出逐项 `PASS` 结果；错误分组脚本只在指定截图目录写入真实网页截图，分组导航脚本会自动清理临时日志。
-
-按指定字段和值精确查找请求记录，适合递归排查目录中的多份日志。字段可来自 JSON 字段或文本键值；只有字段名和值都完全匹配才会命中，例如 `req-001` 不会匹配 `req-0010`，也不会命中仅在消息正文中提到该编号的记录。输出包含来源文件和原始行号，可据此回到对应日志位置：
+按字段和值精确查找请求记录
 
 ```sh
 logloom request --field request_id --value req-001 ./日志目录
 ```
 
-可识别时间戳的匹配记录会按时间排列，缺少可识别时间戳的记录单独显示。输出的观测时间跨度只是已匹配日志中最早与最晚可识别时间戳之差，不代表请求的准确处理耗时，也不应替代日志中的业务耗时字段。
+输出包含来源、行号、时间、级别、消息和原始日志。带可识别时间的记录会按时间排列，没有时间的记录会单独显示。时间跨度只代表匹配日志中最早和最晚时间戳之差。
 
-若要从 JSON 字段或常见文本键值（如 `request_id=req-42`、`trace_id=req-42`）自动识别编号并串联多个文件中的请求轨迹，可使用 `request-trail`。带可识别时间戳的事件按时间排列；无时间记录会单独显示，不推断先后关系：
+串联多个文件中的请求轨迹
 
 ```sh
-logloom ./api.log ./worker.log
 logloom request-trail req-42 ./api.log ./worker.log
-logloom request-trail req-42 ./api.log ./worker.log --json
+logloom request-trail trace-17 ./api.log ./jobs.log --kind trace_id --json
+logloom request-trail trace-17 ./api.log ./jobs.log \
+  --pattern 'trace[=: ]+([A-Za-z0-9-]+)'
 ```
 
-对非标准文本编号，可通过 `logloom request-trail --help` 查看 `--pattern` 参数。
-查询没有命中时，文本输出会显示“没有找到匹配日志”；`--json` 输出仍会返回空的 `events` 和 `undated_events` 数组，便于脚本判断。
+默认识别 JSON 中的 `request_id`、`trace_id` 字段，以及文本中的 `request_id=`、`trace_id=`、`request=` 和 `trace=` 等键值写法。带时间事件按时间排列，无时间事件单独列出，不推断先后关系。
 
-仓库还提供一个精简的真实 CLI 冒烟脚本。它会在临时目录创建多份日志，验证跨文件来源、时间排序、相似编号不误匹配以及无结果提示：
-
-```sh
-cargo build --release
-python scripts/smoke_request_trace.py
-```
-
-#### 请求上下文快速排查
-
-在仓库根目录运行以下命令，即可启动本地工作台并载入一份纯虚构的 JSONL 示例：
-
-```sh
-cargo run -- examples/request-context.jsonl
-```
-
-在日志列表中点击 `request_id=browser-smoke-42` 标签查看关联记录，再点击错误事件的“查看原日志上下文”回到原始行。网页关联只覆盖当前工作台已载入的日志记录；按明确的 `request_id` 或 `trace_id` 字段及完整值精确匹配，不会把消息正文中偶然出现的编号或相似编号 `browser-smoke-420` 纳入结果，并保留载入的原始顺序，不按时间戳重排。示例中该编号命中第 1、4、7 行，第 4 行是错误记录。
-
-若只需在终端查找命中行，可运行：
-
-```sh
-cargo run -- request --field request_id --value browser-smoke-42 examples/request-context.jsonl
-cargo run -- context --file examples/request-context.jsonl --line 4 --before 1 --after 1
-```
-
-#### 网页请求时间线演示
-
-在普通日志结果中，`request_id`、`trace_id` 等已识别编号会显示为可点击标签。点击标签后，工作台会从当前已载入的来源中精确查找该编号，并保留日志载入顺序展示来源文件、原始行号和日志原文。点击某个事件的“查看原日志上下文”，即可回到对应日志位置查看前后文。编号按完整值匹配，因此 `demo-order-101` 不会误收 `demo-order-1010`；正文里偶然提到编号但没有标识字段的日志也不会被当作该请求。
-
-仓库提供三份纯虚构、已脱敏的日志，覆盖正常请求、跨服务失败、相似编号干扰和无法解析的时间戳。先在仓库根目录构建 release 二进制，再运行演示脚本：
-
-```sh
-cargo build --release
-python3 examples/request_timeline/run_demo.py
-```
-
-脚本使用 Python 标准库启动真实的 release 二进制（默认位于 `target/release/logloom`；设置了 `CARGO_TARGET_DIR` 时会使用对应目录），一次载入 `gateway.jsonl`、`orders.log` 和 `payments.jsonl`，并由 Logloom 尝试打开浏览器；无需安装 Python 依赖。打开工作台后，在日志列表中点击 `request_id=demo-order-101` 查看正常请求，或点击 `request_id=demo-order-205` 查看网关、订单和支付服务间的失败轨迹。相似编号 `demo-order-1010`、`demo-order-2050` 不会混入对应时间线；支付日志中无法解析的时间戳会列在“缺少可识别时间”分组，不参与排序。最后点击轨迹事件的“查看原日志上下文”，即可定位到来源文件的原始行及其上下文。若浏览器未自动打开，请使用终端中 Logloom 打印的本地地址。
-
-演示日志路径也可直接传给工作台：
-
-```sh
-target/release/logloom examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
-```
-
-### 时间范围、级别与上下文
-
-工作台的时间分布会同时显示日志总量和错误量，并标明按 UTC 对齐的时间范围与每个桶的宽度。粒度可自动选择，也可切换分钟或小时；无法解析时间戳的记录不计入时间桶，会单独统计并可切换查看。点击有日志的时间桶可筛选对应区间并定位原始日志；清除时间范围会取消桶筛选、恢复进入桶筛选前的时间范围，其他筛选条件仍保留。
-
-可用脱敏演示样本运行时间峰值导航冒烟脚本：
-
-```sh
-bash scripts/smoke_time_spike_navigation.sh
-```
-
-命令行支持 ISO 8601 时间、日期和 Unix 时间戳：
-
-```sh
-logloom --level ERROR ./app.jsonl
-logloom --level-stats ./app.jsonl
-logloom --level WARN --from '2026-12-10T09:00:00Z' --to '2026-12-10T09:05:00Z' ./app.jsonl
-```
-
-在网页普通日志结果和收藏线索中可打开目标行上下文，默认显示前后各 5 行；点击“扩大查看范围”可每次将前后范围各增加 5 行，最多各显示 100 行。CLI 可按原始文件行号直接查看；`--before` 与 `--after` 分别设置目标行前后的行数，默认各 10 行：
+查看指定来源和行号的上下文
 
 ```sh
 logloom context --file ./app.log --line 42 --before 10 --after 10
 ```
 
-### 对比运行结果
+查看异常堆栈并按摘要过滤
 
-`compare` 按级别和消息模式对比两次运行中的新增、消失、增多、减少及未变化日志组。默认归一化常见时间戳与请求编号，但保留其他数字；需要逐字比较时使用 `--no-normalize`：
+```sh
+logloom stacktraces ./worker.log
+logloom stacktraces ./app.log --summary 'ValueError: invalid input' --json
+```
+
+`compare` 默认会归一化常见时间戳和请求编号，同时保留其他数字。需要逐字比较时使用 `--no-normalize`
 
 ```sh
 logloom compare ./release-before.log ./release-after.log
 logloom compare ./release-before.log ./release-after.log --no-normalize --json
 ```
 
-网页工作台的“日志对比”页支持选择已载入来源或导入文件、筛选变化类型与级别、查看两侧原文及上下文，并导出 Markdown 排查清单。
+## 书签和已保存搜索
+
+工作台可以收藏日志行并添加备注。书签默认保存在当前目录的 `.logloom-bookmarks.json`，也可以通过 `LOGLOOM_BOOKMARKS` 或 `--store` 指定文件。CLI 查询示例
+
+```sh
+logloom bookmarks
+logloom bookmarks --file ./app.log --query 数据库
+logloom bookmarks --level ERROR --json
+```
+
+工作台的“保存当前搜索”会记录关键词、级别和来源范围。默认文件为 `.logloom-saved-searches.json`，也可以通过 `LOGLOOM_SAVED_SEARCHES` 或 `--store` 指定文件
+
+```sh
+logloom saved-searches list
+logloom saved-searches run '数据库连接失败' ./app.log
+```
+
+## 示例和验证
+
+请求时间线示例使用仓库中脱敏的日志文件
+
+```sh
+cargo build --release
+python3 examples/request_timeline/run_demo.py
+```
+
+也可以直接载入示例
+
+```sh
+target/release/logloom \
+  examples/request_timeline/gateway.jsonl \
+  examples/request_timeline/orders.log \
+  examples/request_timeline/payments.jsonl
+```
+
+错误分组截图位于以下路径
+
+![错误日志分组面板](examples/error_groups/screenshots/error-groups.png)
+
+![错误分组对应的原始日志上下文](examples/error_groups/screenshots/error-groups-context.png)
+
+运行错误分组和导航烟雾测试需要 Rust、Python 3、Playwright for Python 及 Chromium
+
+```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
+cargo build --release --bin logloom
+python3 scripts/smoke_error_groups.py \
+  --screenshots-dir examples/error_groups/screenshots
+python3 scripts/smoke_group_navigation.py
+bash scripts/smoke_time_spike_navigation.sh
+```
 
 ## 数据与隐私
 
-Logloom 在本机读取日志，并通过回环地址提供网页工作台，不会主动将日志发送到远程服务。收藏线索和已保存搜索分别默认保存在当前工作目录的 `.logloom-bookmarks.json` 与 `.logloom-saved-searches.json`；可用 `LOGLOOM_BOOKMARKS` 和 `LOGLOOM_SAVED_SEARCHES` 环境变量指定其他存储文件。
+Logloom 在本机读取日志，并通过回环地址提供网页工作台，不会主动将日志发送到远程服务。书签和已保存搜索是本地 JSON 文件，可以使用环境变量指定存储位置。导出的报告和数据文件由命令调用方写入指定路径。
 
 ## CI 失败取证与恢复
 
@@ -327,14 +395,11 @@ cargo fmt --check
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
+python3 scripts/smoke_error_summary.py --binary target/release/logloom
 bash scripts/smoke_filtered_log_export.sh
 bash scripts/smoke_log_context.sh
 bash tests/e2e.sh target/release/logloom
-bash scripts/smoke_ci_recovery.sh
-python scripts/smoke_request_trace.py
+python3 scripts/smoke_request_trace.py
 ```
 
-`scripts/smoke_filtered_log_export.sh` 会验证筛选结果的 JSONL 与 CSV 导出、字段转义、原始顺序及无命中结果。
-`scripts/smoke_log_context.sh` 会用临时日志文件运行 CLI，检查上下文边界、命中标记、来源文件与原始行号。
-`tests/e2e.sh` 会在临时目录中运行真实 CLI 和本地工作台，验证命令输出与 HTTP 行为。
-`scripts/smoke_ci_recovery.sh` 会使用真实 release CLI 查询脱敏样例并保存完整输出，专门复核本次 CI 回归修复。
+`smoke_filtered_log_export.sh` 会验证 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果。`smoke_log_context.sh` 会检查上下文边界、命中标记、来源和原始行号。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。

@@ -6,6 +6,8 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use crate::time_navigation::{at_or_after, at_or_before, parse_timestamp};
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ErrorGroup {
     pub level: String,
@@ -17,7 +19,45 @@ pub struct ErrorGroup {
     pub last_id: usize,
     pub first_timestamp: Option<String>,
     pub last_timestamp: Option<String>,
+    /// The service represented by this group when every entry has one service.
+    /// A group containing entries from multiple services has `None` here and
+    /// exposes all values through [`ErrorGroup::services`].
+    pub service: Option<String>,
+    /// Distinct service values in entry order. This keeps cross-service groups
+    /// useful while preserving a compact singular `service` field for filtered
+    /// reports.
+    pub services: Vec<String>,
+    pub first_source: String,
+    pub first_line_number: usize,
+    pub last_source: String,
+    pub last_line_number: usize,
     pub entries: Vec<LogEntry>,
+}
+
+/// Filters applied before error fingerprints are grouped.
+///
+/// Time bounds use the same inclusive semantics as [`crate::LogStore::search`].
+/// A service is read from either a `service` or `service.name` JSON field and
+/// compared case-insensitively.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ErrorGroupFilter {
+    pub source: Option<String>,
+    pub service: Option<String>,
+    pub level: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// A filtered error summary suitable for JSON responses and CLI exports.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorGroupReport {
+    /// Number of fingerprints in `groups`, retained for API responses that use
+    /// the existing `{"total": ..., "groups": ...}` shape.
+    pub total: usize,
+    pub total_groups: usize,
+    /// Number of error entries contributing to all groups.
+    pub total_entries: usize,
+    pub groups: Vec<ErrorGroup>,
 }
 
 #[derive(Default)]
@@ -26,12 +66,55 @@ struct Group {
 }
 
 pub fn error_groups(entries: &[LogEntry], source: Option<&str>) -> Vec<ErrorGroup> {
+    let entries = entries
+        .iter()
+        .filter(|entry| source.is_none_or(|source| entry.source == source))
+        .cloned()
+        .collect::<Vec<_>>();
+    build_error_groups(&entries)
+}
+
+/// Return error entries matching `filter` in their original order.
+///
+/// Filtering occurs before grouping so that counts and first/last locations
+/// describe exactly the selected time window, level, and service.
+pub fn filter_error_entries(entries: &[LogEntry], filter: &ErrorGroupFilter) -> Vec<LogEntry> {
+    entries
+        .iter()
+        .filter(|entry| matches_error_filter(entry, filter))
+        .cloned()
+        .collect()
+}
+
+/// Group error entries after applying a time, level, source, and service filter.
+pub fn error_groups_with_filter(
+    entries: &[LogEntry],
+    filter: &ErrorGroupFilter,
+) -> Vec<ErrorGroup> {
+    let filtered = filter_error_entries(entries, filter);
+    build_error_groups(&filtered)
+}
+
+/// Build a filtered error summary with aggregate counts and source locations.
+pub fn error_group_report(entries: &[LogEntry], filter: &ErrorGroupFilter) -> ErrorGroupReport {
+    let groups = error_groups_with_filter(entries, filter);
+    let total_entries = groups.iter().map(|group| group.count).sum();
+    let total_groups = groups.len();
+    ErrorGroupReport {
+        total: total_groups,
+        total_groups,
+        total_entries,
+        groups,
+    }
+}
+
+fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
     let mut groups = BTreeMap::<(String, String, String), Group>::new();
 
-    for entry in entries.iter().filter(|entry| {
-        source.is_none_or(|source| entry.source == source)
-            && entry.level.as_deref().is_some_and(is_error_level)
-    }) {
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.level.as_deref().is_some_and(is_error_level))
+    {
         let level = entry
             .level
             .as_deref()
@@ -60,6 +143,10 @@ pub fn error_groups(entries: &[LogEntry], source: Option<&str>) -> Vec<ErrorGrou
                 .last()
                 .expect("groups are created from an entry");
             let (error_type, _) = error_type_and_body(first);
+            let services = distinct_services(&group.entries);
+            let service = (services.len() == 1).then(|| services[0].clone());
+            let first_timestamp = timestamp_extreme(&group.entries, true);
+            let last_timestamp = timestamp_extreme(&group.entries, false);
             ErrorGroup {
                 level,
                 error_type,
@@ -68,8 +155,14 @@ pub fn error_groups(entries: &[LogEntry], source: Option<&str>) -> Vec<ErrorGrou
                 count: group.entries.len(),
                 first_id: first.id,
                 last_id: last.id,
-                first_timestamp: first.timestamp.clone(),
-                last_timestamp: last.timestamp.clone(),
+                first_timestamp,
+                last_timestamp,
+                service,
+                services,
+                first_source: first.source.clone(),
+                first_line_number: first.line_number,
+                last_source: last.source.clone(),
+                last_line_number: last.line_number,
                 entries: group.entries,
             }
         })
@@ -83,6 +176,110 @@ pub fn error_groups(entries: &[LogEntry], source: Option<&str>) -> Vec<ErrorGrou
             .then_with(|| left.normalized_message.cmp(&right.normalized_message))
     });
     groups
+}
+
+fn timestamp_extreme(entries: &[LogEntry], earliest: bool) -> Option<String> {
+    let timestamps = entries.iter().filter_map(|entry| {
+        entry
+            .timestamp
+            .as_deref()
+            .and_then(|timestamp| parse_timestamp(timestamp).map(|instant| (instant, timestamp)))
+    });
+    let selected = if earliest {
+        timestamps.min_by(|(left, _), (right, _)| left.total_cmp(right))
+    } else {
+        timestamps.max_by(|(left, _), (right, _)| left.total_cmp(right))
+    };
+    selected.map(|(_, timestamp)| timestamp.to_string())
+}
+
+fn matches_error_filter(entry: &LogEntry, filter: &ErrorGroupFilter) -> bool {
+    if !entry.level.as_deref().is_some_and(is_error_level) {
+        return false;
+    }
+    if filter
+        .source
+        .as_deref()
+        .filter(|source| !source.trim().is_empty())
+        .is_some_and(|source| entry.source != source)
+    {
+        return false;
+    }
+    if filter
+        .level
+        .as_deref()
+        .filter(|level| !level.trim().is_empty())
+        .is_some_and(|level| {
+            !entry
+                .level
+                .as_deref()
+                .is_some_and(|entry_level| entry_level.trim().eq_ignore_ascii_case(level.trim()))
+        })
+    {
+        return false;
+    }
+    if filter
+        .service
+        .as_deref()
+        .filter(|service| !service.trim().is_empty())
+        .is_some_and(|service| !entry_has_service(entry, service.trim()))
+    {
+        return false;
+    }
+    if filter.from.as_deref().is_some_and(|from| {
+        entry
+            .timestamp
+            .as_deref()
+            .is_none_or(|timestamp| !at_or_after(timestamp, from))
+    }) {
+        return false;
+    }
+    if filter.to.as_deref().is_some_and(|to| {
+        entry
+            .timestamp
+            .as_deref()
+            .is_none_or(|timestamp| !at_or_before(timestamp, to))
+    }) {
+        return false;
+    }
+    true
+}
+
+fn entry_has_service(entry: &LogEntry, service: &str) -> bool {
+    entry.fields.iter().any(|(key, value)| {
+        is_service_field(key)
+            && !value.trim().is_empty()
+            && value.trim().eq_ignore_ascii_case(service)
+    })
+}
+
+fn distinct_services(entries: &[LogEntry]) -> Vec<String> {
+    let mut services = Vec::new();
+    for entry in entries {
+        let Some(service) = service_for_entry(entry) else {
+            continue;
+        };
+        if !services
+            .iter()
+            .any(|known: &String| known.eq_ignore_ascii_case(service))
+        {
+            services.push(service.to_string());
+        }
+    }
+    services
+}
+
+fn service_for_entry(entry: &LogEntry) -> Option<&str> {
+    entry
+        .fields
+        .iter()
+        .filter(|(key, _)| is_service_field(key))
+        .map(|(_, value)| value.trim())
+        .find(|value| !value.is_empty())
+}
+
+fn is_service_field(key: &str) -> bool {
+    key.eq_ignore_ascii_case("service") || key.eq_ignore_ascii_case("service.name")
 }
 
 pub fn matches_error_group(entry: &LogEntry, level: &str, normalized_message: &str) -> bool {
@@ -287,6 +484,35 @@ mod tests {
         );
         assert_eq!(groups[2].level, "FATAL");
         assert_eq!(groups[2].error_type, "RuntimeError");
+    }
+
+    #[test]
+    fn aggregate_timestamps_follow_chronology_not_input_order() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-14T10:00:05Z","level":"ERROR","msg":"connection failed request_id=one"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","msg":"connection failed request_id=two"}"#,
+        );
+
+        let groups = error_groups(&store.entries, None);
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].first_id, 0);
+        assert_eq!(groups[0].last_id, 1);
+        assert_eq!(
+            groups[0].first_timestamp.as_deref(),
+            Some("2026-12-14T10:00:00Z")
+        );
+        assert_eq!(
+            groups[0].last_timestamp.as_deref(),
+            Some("2026-12-14T10:00:05Z")
+        );
     }
 
     #[test]
