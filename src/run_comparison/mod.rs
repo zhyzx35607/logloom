@@ -675,4 +675,115 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn error_windows_classify_by_rate_and_mark_zero_baselines_as_added() {
+        let mut rows = vec![
+            (
+                "incident.log",
+                Some("2025-04-05T11:00:00Z"),
+                "ERROR",
+                "same rate",
+            ),
+            (
+                "incident.log",
+                Some("2025-04-05T11:00:10Z"),
+                "ERROR",
+                "higher rate",
+            ),
+            (
+                "incident.log",
+                Some("2025-04-05T11:00:20Z"),
+                "ERROR",
+                "higher rate",
+            ),
+            (
+                "incident.log",
+                Some("2025-04-05T11:00:30Z"),
+                "ERROR",
+                "new pattern",
+            ),
+            (
+                "baseline.log",
+                Some("2025-04-05T10:00:00Z"),
+                "ERROR",
+                "removed pattern",
+            ),
+        ];
+        rows.extend((0..10).map(|_| {
+            (
+                "baseline.log",
+                Some("2025-04-05T10:00:00Z"),
+                "ERROR",
+                "same rate",
+            )
+        }));
+        rows.extend((0..4).map(|_| {
+            (
+                "baseline.log",
+                Some("2025-04-05T10:00:00Z"),
+                "ERROR",
+                "higher rate",
+            )
+        }));
+        let entries = timestamped_entries(&rows);
+
+        let comparison = compare_error_windows(
+            &entries,
+            "2025-04-05T10:00",
+            "2025-04-05T10:09",
+            "2025-04-05T11:00",
+            "2025-04-05T11:00",
+        )
+        .unwrap();
+
+        assert_eq!(comparison.baseline.duration_seconds, 600.0);
+        assert_eq!(comparison.incident.duration_seconds, 60.0);
+
+        let same_rate = comparison
+            .groups
+            .iter()
+            .find(|group| group.normalized_message == "same rate")
+            .unwrap();
+        assert_eq!(same_rate.kind, ChangeKind::Unchanged);
+        assert_eq!(
+            (same_rate.baseline_count, same_rate.incident_count),
+            (10, 1)
+        );
+        assert_eq!(same_rate.baseline_per_minute, 1.0);
+        assert_eq!(same_rate.incident_per_minute, 1.0);
+        assert_eq!(same_rate.delta_per_minute, 0.0);
+
+        let higher_rate = comparison
+            .groups
+            .iter()
+            .find(|group| group.normalized_message == "higher rate")
+            .unwrap();
+        assert_eq!(higher_rate.kind, ChangeKind::Increased);
+        assert_eq!(
+            (higher_rate.baseline_count, higher_rate.incident_count),
+            (4, 2)
+        );
+        assert_eq!(higher_rate.baseline_per_minute, 0.4);
+        assert_eq!(higher_rate.incident_per_minute, 2.0);
+        assert_eq!(higher_rate.delta_per_minute, 1.6);
+
+        let added = comparison
+            .groups
+            .iter()
+            .find(|group| group.normalized_message == "new pattern")
+            .unwrap();
+        assert_eq!(added.kind, ChangeKind::Added);
+        assert_eq!(added.baseline_count, 0);
+        assert!(added.incident_per_minute > 0.0);
+
+        let removed = comparison
+            .groups
+            .iter()
+            .find(|group| group.normalized_message == "removed pattern")
+            .unwrap();
+        assert_eq!(removed.kind, ChangeKind::Removed);
+        assert_eq!(removed.incident_count, 0);
+        assert!(removed.delta_per_minute < 0.0);
+    }
 }

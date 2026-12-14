@@ -59,6 +59,7 @@
               <button id="bookmarks-button" class="button button-secondary" type="button" title="查看已收藏的排查线索">
                 <span aria-hidden="true">★</span> 排查线索
               </button>
+              <button id="window-comparison-return" class="button button-secondary" type="button" hidden>← 返回错误时段对比</button>
               <button id="compare-button" class="button button-secondary" type="button" title="并排比较两份日志">
                 <span aria-hidden="true">⇄</span> 日志对比
               </button>
@@ -185,6 +186,28 @@
           </section>
 
           <section id="compare-view" class="compare-view" aria-label="日志对比" hidden>
+            <section class="error-window-compare" aria-label="错误时段对比">
+              <div class="window-compare-heading">
+                <div><h2>错误时段对比</h2><p>比较两个时间窗口内 ERROR、FATAL 和 CRITICAL 日志的数量与速率变化。</p></div>
+                <button id="window-compare-run" class="button button-tail" type="button">比较错误时段</button>
+              </div>
+              <div class="window-compare-controls">
+                <fieldset class="window-compare-period baseline">
+                  <legend>基准时段</legend>
+                  <label class="window-time-control" for="window-baseline-from"><span>开始时间</span><input id="window-baseline-from" type="datetime-local" step="any" /></label>
+                  <label class="window-time-control" for="window-baseline-to"><span>结束时间</span><input id="window-baseline-to" type="datetime-local" step="any" /></label>
+                </fieldset>
+                <fieldset class="window-compare-period incident">
+                  <legend>故障时段</legend>
+                  <label class="window-time-control" for="window-incident-from"><span>开始时间</span><input id="window-incident-from" type="datetime-local" step="any" /></label>
+                  <label class="window-time-control" for="window-incident-to"><span>结束时间</span><input id="window-incident-to" type="datetime-local" step="any" /></label>
+                </fieldset>
+              </div>
+              <div id="window-compare-status" class="compare-status" role="status" aria-live="polite">设置基准时段和故障时段后，查看错误日志变化。</div>
+              <div id="window-compare-results" class="window-compare-results" aria-live="polite"></div>
+            </section>
+
+            <div class="compare-section-heading"><h2>日志文件对比</h2><p>比较两份日志中的新增、消失和数量变化。</p></div>
             <div class="compare-controls">
               <div class="compare-source-control">
                 <label class="compare-source-select" for="compare-baseline"><span>基准日志</span><select id="compare-baseline"><option value="">选择已载入日志</option></select></label>

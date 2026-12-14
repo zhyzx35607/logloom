@@ -35,6 +35,10 @@
     compareResults: [],
     compareCounts: { added: 0, removed: 0, increased: 0, decreased: 0, unchanged: 0 },
     compareExpanded: new Set(),
+    windowComparison: null,
+    windowComparisonExpanded: new Set(),
+    windowComparisonRequestVersion: 0,
+    returnToWindowComparison: false,
     timelineBuckets: [],
     timelineSelection: null,
     timelineVersion: 0,
@@ -124,6 +128,14 @@
     compareExport: document.querySelector('#compare-export'),
     compareStatus: document.querySelector('#compare-status'),
     compareResults: document.querySelector('#compare-results'),
+    windowBaselineFrom: document.querySelector('#window-baseline-from'),
+    windowBaselineTo: document.querySelector('#window-baseline-to'),
+    windowIncidentFrom: document.querySelector('#window-incident-from'),
+    windowIncidentTo: document.querySelector('#window-incident-to'),
+    windowCompareRun: document.querySelector('#window-compare-run'),
+    windowCompareStatus: document.querySelector('#window-compare-status'),
+    windowCompareResults: document.querySelector('#window-compare-results'),
+    windowComparisonReturn: document.querySelector('#window-comparison-return'),
     requestTrailTools: document.querySelector('#request-trail-tools'),
     requestTrailForm: document.querySelector('#request-trail-form'),
     requestTrailId: document.querySelector('#request-trail-id'),
@@ -868,6 +880,34 @@
     return `${seconds.toFixed(seconds < 10 ? 3 : 1)} 秒`;
   }
 
+  function formatWindowDuration(value) {
+    const seconds = Math.max(0, number(value));
+    if (seconds >= 86400) {
+      const days = Math.floor(seconds / 86400);
+      const hours = Math.floor((seconds % 86400) / 3600);
+      return `${days} 天 ${hours} 小时`;
+    }
+    if (seconds >= 3600) {
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      return `${hours} 小时 ${minutes} 分`;
+    }
+    return formatRequestInterval(seconds);
+  }
+
+  function formatWindowTime(value) {
+    const date = new Date(number(value) * 1000);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toLocaleString('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+  }
+
+  function formatRate(value) {
+    return number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+  }
+
   function renderRequestTrailEvent(event, undated = false) {
     const level = event.level || '未知';
     const location = `${event.source || '日志'} · 第 ${event.line_number ?? '—'} 行`;
@@ -1181,6 +1221,119 @@
     return asArray(item[`${side}_entries`]);
   }
 
+  function windowComparisonEntries(item, side) {
+    return asArray(item[`${side}_entries`]);
+  }
+
+  function renderWindowComparison(comparison) {
+    const kindLabels = { added: '新增', removed: '消失', increased: '速率上升', decreased: '速率下降', unchanged: '速率持平' };
+    const summaryCard = (window, label, side) => {
+      const duration = number(window.duration_seconds);
+      const rate = duration > 0 ? number(window.count) * 60 / duration : 0;
+      return `<article class="window-summary-card ${side}">
+        <div class="window-summary-heading"><strong>${label}</strong><span>${formatCount(window.count)} 条错误日志</span></div>
+        <div class="window-summary-times">${escapeHtml(formatWindowTime(window.start))} – ${escapeHtml(formatWindowTime(window.end))}</div>
+        <div class="window-summary-rate"><span>${escapeHtml(formatWindowDuration(duration))}</span><span>${formatRate(rate)} 条/分钟</span></div>
+      </article>`;
+    };
+    const summary = `<div class="window-comparison-summary">${summaryCard(comparison.baseline, '基准时段', 'baseline')}${summaryCard(comparison.incident, '故障时段', 'incident')}</div>`;
+    const groups = asArray(comparison.groups);
+    if (!groups.length) {
+      elements.windowCompareResults.innerHTML = `${summary}<div class="window-compare-empty"><strong>两个时段没有可比较的错误日志</strong><span>当前时段内未找到 ERROR、FATAL 或 CRITICAL 日志。</span></div>`;
+      return;
+    }
+    const renderEntries = (item, side, index) => {
+      const entries = windowComparisonEntries(item, side);
+      const label = side === 'baseline' ? '基准时段' : '故障时段';
+      const list = entries.length
+        ? `<div class="window-diff-entry-list">${entries.map((entry, entryIndex) => {
+          const source = entry.source || '日志';
+          const location = `${source} · 第 ${entry.line_number ?? '—'} 行`;
+          const timestamp = entry.timestamp ? formatTimestamp(entry.timestamp) : '无时间戳';
+          return `<article class="window-diff-entry">
+            <div class="window-diff-entry-meta"><span>${escapeHtml(location)}</span><span>${escapeHtml(timestamp)}</span></div>
+            <pre>${escapeHtml(entry.raw || entry.message || '')}</pre>
+            <button type="button" class="quiet-action" data-action="window-diff-search" data-index="${index}" data-side="${side}" data-entry-index="${entryIndex}">在日志中查看</button>
+          </article>`;
+        }).join('')}</div>`
+        : '<div class="window-diff-entry-empty">此时段没有对应日志</div>';
+      return `<section class="window-diff-side ${side}"><div class="window-diff-side-heading">${label}<span>${formatCount(entries.length)} 条</span></div>${list}</section>`;
+    };
+    const renderedGroups = groups.map((item, index) => {
+      const expanded = state.windowComparisonExpanded.has(index);
+      const baselineCount = number(item.baseline_count);
+      const incidentCount = number(item.incident_count);
+      const baselineRate = number(item.baseline_per_minute);
+      const incidentRate = number(item.incident_per_minute);
+      const deltaRate = number(item.delta_per_minute);
+      const message = item.normalized_message || item.message || '';
+      const sample = item.message && item.message !== message
+        ? `<span class="window-diff-message-sample">示例原文：${escapeHtml(item.message)}</span>` : '';
+      const details = expanded
+        ? `<div class="window-diff-context">${renderEntries(item, 'baseline', index)}${renderEntries(item, 'incident', index)}</div>`
+        : '';
+      const kind = item.kind || 'unchanged';
+      return `<article class="window-diff-card ${escapeHtml(kind)}${expanded ? ' expanded' : ''}">
+        <button type="button" class="window-diff-trigger" data-action="toggle-window-diff" data-index="${index}" aria-expanded="${expanded}">
+          <span class="window-diff-status">${escapeHtml(kindLabels[kind] || kind)}</span>
+          <span class="window-diff-message"><span>${escapeHtml(message)}</span>${sample}<span class="window-diff-counts"><span>基准 <strong>${formatCount(baselineCount)}</strong> 条 · ${formatRate(baselineRate)}/分钟</span><span>故障 <strong>${formatCount(incidentCount)}</strong> 条 · ${formatRate(incidentRate)}/分钟</span></span></span>
+          <span class="window-diff-rate">速率变化 <strong>${deltaRate > 0 ? '+' : ''}${formatRate(deltaRate)}</strong>/分钟</span>
+        </button>${details}
+      </article>`;
+    }).join('');
+    elements.windowCompareResults.innerHTML = `${summary}<div class="window-diff-list">${renderedGroups}</div>`;
+  }
+
+  function readErrorWindow(startInput, endInput, label) {
+    if (!startInput.value || !endInput.value) throw new Error(`请填写${label}的开始和结束时间。`);
+    const from = localTimeToUtc(startInput.value);
+    const to = localTimeToUtc(endInput.value, true);
+    if (!from || !to) throw new Error(`${label}时间无效，请检查输入。`);
+    if (new Date(from).getTime() > new Date(to).getTime()) throw new Error(`${label}的开始时间不能晚于结束时间。`);
+    return { from, to };
+  }
+
+  async function runWindowComparison() {
+    elements.windowCompareStatus.classList.remove('error');
+    let baseline;
+    let incident;
+    try {
+      baseline = readErrorWindow(elements.windowBaselineFrom, elements.windowBaselineTo, '基准时段');
+      incident = readErrorWindow(elements.windowIncidentFrom, elements.windowIncidentTo, '故障时段');
+    } catch (error) {
+      elements.windowCompareStatus.classList.add('error');
+      elements.windowCompareStatus.textContent = error.message;
+      return;
+    }
+    const version = ++state.windowComparisonRequestVersion;
+    elements.windowCompareStatus.textContent = '正在比较错误时段…';
+    elements.windowCompareResults.setAttribute('aria-busy', 'true');
+    elements.windowCompareRun.disabled = true;
+    try {
+      const params = new URLSearchParams({
+        baseline_from: baseline.from,
+        baseline_to: baseline.to,
+        incident_from: incident.from,
+        incident_to: incident.to,
+      });
+      const comparison = await api(`/api/error-window-comparison?${params}`);
+      if (version !== state.windowComparisonRequestVersion) return;
+      state.windowComparison = comparison;
+      state.windowComparisonExpanded.clear();
+      renderWindowComparison(comparison);
+      elements.windowCompareStatus.textContent = `比较完成：基准时段 ${formatCount(comparison.baseline?.count)} 条，故障时段 ${formatCount(comparison.incident?.count)} 条，共 ${formatCount(asArray(comparison.groups).length)} 种错误模式。`;
+    } catch (error) {
+      if (version !== state.windowComparisonRequestVersion) return;
+      elements.windowCompareStatus.classList.add('error');
+      elements.windowCompareStatus.textContent = `时段比较失败：${error.message}`;
+    } finally {
+      if (version === state.windowComparisonRequestVersion) {
+        elements.windowCompareResults.setAttribute('aria-busy', 'false');
+        elements.windowCompareRun.disabled = false;
+      }
+    }
+  }
+
   function compareLevel(item) {
     return String(item.level || compareEntries(item, 'left')[0]?.level
       || compareEntries(item, 'right')[0]?.level || '未标记').trim().toUpperCase();
@@ -1395,7 +1548,7 @@
     }
   }
 
-  async function jumpToCompareEntry(entry, fallbackSource) {
+  async function jumpToCompareEntry(entry, fallbackSource, returnToWindowComparison = false) {
     window.clearTimeout(searchTimer);
     const version = ++state.requestVersion;
     elements.followLatest.checked = false;
@@ -1403,11 +1556,14 @@
       source: entry.source || fallbackSource || '',
       line_number: String(entry.line_number ?? ''),
     });
-    elements.compareStatus.textContent = '正在定位原始日志行…';
+    const status = returnToWindowComparison ? elements.windowCompareStatus : elements.compareStatus;
+    status.classList.remove('error');
+    status.textContent = '正在定位原始日志行…';
     try {
       const response = await api(`/api/locate?${params}`);
       if (!response.entry) throw new Error('找不到对应日志行');
       if (version !== state.requestVersion) return;
+      state.returnToWindowComparison = returnToWindowComparison;
       setView('logs');
       state.untimestampedOnly = false;
       renderTimelineControls();
@@ -1421,8 +1577,8 @@
       if (cardElement) cardElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
       elements.indexStatus.textContent = `已定位到 ${response.entry.source || '日志'} 第 ${response.entry.line_number} 行。`;
     } catch (error) {
-      elements.compareStatus.classList.add('error');
-      elements.compareStatus.textContent = `原日志定位失败：${error.message}`;
+      status.classList.add('error');
+      status.textContent = `原日志定位失败：${error.message}`;
     }
   }
 
@@ -1448,6 +1604,7 @@
     elements.resultsSection.hidden = showBookmarks || showCompare;
     elements.bookmarksView.hidden = !showBookmarks;
     elements.compareView.hidden = !showCompare;
+    elements.windowComparisonReturn.hidden = view !== 'logs' || !state.returnToWindowComparison;
     elements.logsNav.classList.toggle('active', view === 'logs');
     elements.bookmarksNav.classList.toggle('active', showBookmarks);
     elements.compareNav.classList.toggle('active', showCompare);
@@ -2028,6 +2185,26 @@
   elements.bookmarksNav.addEventListener('click', () => setView('bookmarks'));
   elements.logsNav.addEventListener('click', () => setView('logs'));
   elements.compareRun.addEventListener('click', runCompare);
+  elements.windowCompareRun.addEventListener('click', runWindowComparison);
+  elements.windowCompareResults.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-action]');
+    if (!button || !state.windowComparison) return;
+    const index = number(button.dataset.index);
+    if (button.dataset.action === 'toggle-window-diff') {
+      if (state.windowComparisonExpanded.has(index)) state.windowComparisonExpanded.delete(index);
+      else state.windowComparisonExpanded.add(index);
+      renderWindowComparison(state.windowComparison);
+    } else if (button.dataset.action === 'window-diff-search') {
+      const item = asArray(state.windowComparison.groups)[index];
+      const side = button.dataset.side;
+      const entry = item && windowComparisonEntries(item, side)[number(button.dataset.entryIndex)];
+      if (entry) jumpToCompareEntry(entry, entry.source, true);
+    }
+  });
+  elements.windowComparisonReturn.addEventListener('click', () => {
+    state.returnToWindowComparison = false;
+    setView('compare');
+  });
   elements.compareKindFilter.addEventListener('change', renderCompare);
   elements.compareLevelFilter.addEventListener('change', renderCompare);
   elements.compareExport.addEventListener('click', exportCompareMarkdown);
