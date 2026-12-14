@@ -1083,6 +1083,18 @@ fn render_error_summary_markdown(report: &ErrorGroupReport, filter: &ErrorGroupF
             markdown_escape(&group.message)
         );
         let _ = writeln!(markdown, "- 次数：{}", group.count);
+        let first_timestamp = group
+            .first_timestamp
+            .as_deref()
+            .map(markdown_escape)
+            .unwrap_or_else(|| "无可识别时间".to_string());
+        let last_timestamp = group
+            .last_timestamp
+            .as_deref()
+            .map(markdown_escape)
+            .unwrap_or_else(|| "无可识别时间".to_string());
+        let _ = writeln!(markdown, "- 首次出现时间：{first_timestamp}");
+        let _ = writeln!(markdown, "- 最近出现时间：{last_timestamp}");
         if !group.error_type.is_empty() {
             let _ = writeln!(
                 markdown,

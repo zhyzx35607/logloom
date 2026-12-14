@@ -184,7 +184,7 @@ logloom error-summary ./api.jsonl ./worker.jsonl \
 | `--output <路径>` | 可选；指定报告文件，省略时输出到标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
 
-JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、首尾位置和完整 `entries`。Markdown 报告会列出时间范围、级别和服务筛选条件（未设置时注明不限），以及分组计数和每条记录的来源、行号与原文。无匹配时仍会输出含筛选条件和零计数的报告。省略 `--output` 时，JSON 或 Markdown 内容直接写到标准输出，便于管道处理。
+JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、按日志时间计算的 `first_timestamp` 与 `last_timestamp`、首尾位置和完整 `entries`；没有可识别时间时对应字段为 `null`。Markdown 报告也会列出首次与最近出现时间、筛选条件（未设置时注明不限）、分组计数和每条记录的来源、行号与原文。无匹配时仍会输出含筛选条件和零计数的报告。省略 `--output` 时，JSON 或 Markdown 内容直接写到标准输出，便于管道处理。
 
 ## Markdown 诊断报告
 

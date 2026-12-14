@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use crate::time_navigation::{at_or_after, at_or_before};
+use crate::time_navigation::{at_or_after, at_or_before, parse_timestamp};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ErrorGroup {
@@ -145,6 +145,8 @@ fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
             let (error_type, _) = error_type_and_body(first);
             let services = distinct_services(&group.entries);
             let service = (services.len() == 1).then(|| services[0].clone());
+            let first_timestamp = timestamp_extreme(&group.entries, true);
+            let last_timestamp = timestamp_extreme(&group.entries, false);
             ErrorGroup {
                 level,
                 error_type,
@@ -153,8 +155,8 @@ fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
                 count: group.entries.len(),
                 first_id: first.id,
                 last_id: last.id,
-                first_timestamp: first.timestamp.clone(),
-                last_timestamp: last.timestamp.clone(),
+                first_timestamp,
+                last_timestamp,
                 service,
                 services,
                 first_source: first.source.clone(),
@@ -174,6 +176,21 @@ fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
             .then_with(|| left.normalized_message.cmp(&right.normalized_message))
     });
     groups
+}
+
+fn timestamp_extreme(entries: &[LogEntry], earliest: bool) -> Option<String> {
+    let timestamps = entries.iter().filter_map(|entry| {
+        entry
+            .timestamp
+            .as_deref()
+            .and_then(|timestamp| parse_timestamp(timestamp).map(|instant| (instant, timestamp)))
+    });
+    let selected = if earliest {
+        timestamps.min_by(|(left, _), (right, _)| left.total_cmp(right))
+    } else {
+        timestamps.max_by(|(left, _), (right, _)| left.total_cmp(right))
+    };
+    selected.map(|(_, timestamp)| timestamp.to_string())
 }
 
 fn matches_error_filter(entry: &LogEntry, filter: &ErrorGroupFilter) -> bool {
@@ -467,6 +484,35 @@ mod tests {
         );
         assert_eq!(groups[2].level, "FATAL");
         assert_eq!(groups[2].error_type, "RuntimeError");
+    }
+
+    #[test]
+    fn aggregate_timestamps_follow_chronology_not_input_order() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-14T10:00:05Z","level":"ERROR","msg":"connection failed request_id=one"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","msg":"connection failed request_id=two"}"#,
+        );
+
+        let groups = error_groups(&store.entries, None);
+
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].first_id, 0);
+        assert_eq!(groups[0].last_id, 1);
+        assert_eq!(
+            groups[0].first_timestamp.as_deref(),
+            Some("2026-12-14T10:00:00Z")
+        );
+        assert_eq!(
+            groups[0].last_timestamp.as_deref(),
+            Some("2026-12-14T10:00:05Z")
+        );
     }
 
     #[test]

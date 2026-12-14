@@ -90,8 +90,8 @@ def write_logs(directory: Path) -> tuple[Path, Path]:
 
     api_lines = [
         record("2026-12-14T09:59:59Z", "ERROR", "api", ERROR_MESSAGE, "api-before"),
-        record(FROM_TIME, "ERROR", "api", ERROR_MESSAGE, "api-from"),
         record("2026-12-14T10:00:05Z", "ERROR", "api", ERROR_MESSAGE, "api-inside"),
+        record(FROM_TIME, "ERROR", "api", ERROR_MESSAGE, "api-from"),
         record(TO_TIME, "FATAL", "api", FATAL_MESSAGE, "api-fatal"),
         record("2026-12-14T10:00:11Z", "ERROR", "api", ERROR_MESSAGE, "api-after"),
     ]
@@ -227,6 +227,14 @@ def check_all_source_report(payload: dict[str, Any]) -> None:
     fatal_group = find_group(payload, "FATAL", "下游服务不可用")
     assert_group_count(error_group, 4, "cross-service ERROR group")
     assert_group_count(fatal_group, 2, "cross-service FATAL group")
+    if error_group.get("first_timestamp") != FROM_TIME:
+        raise AssertionError(
+            f"ERROR group first timestamp should be chronological, got {error_group.get('first_timestamp')!r}"
+        )
+    if error_group.get("last_timestamp") != "2026-12-14T10:00:05Z":
+        raise AssertionError(
+            f"ERROR group last timestamp should be chronological, got {error_group.get('last_timestamp')!r}"
+        )
     assert_all_locations(
         error_group,
         {("api.jsonl", 2), ("api.jsonl", 3), ("worker.jsonl", 2), ("worker.jsonl", 3)},
@@ -282,6 +290,8 @@ def check_markdown(path: Path) -> None:
         f"时间范围：{FROM_TIME} 至 {TO_TIME}（包含边界）",
         "级别：ERROR",
         "服务：api",
+        f"首次出现时间：{FROM_TIME}",
+        "最近出现时间：2026-12-14T10:00:05Z",
         "api.jsonl",
     ):
         if expected not in content:
