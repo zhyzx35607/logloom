@@ -46,6 +46,7 @@
     compareExpanded: new Set(),
     timelineBuckets: [],
     timelineSelection: null,
+    timelineRangeSnapshot: null,
     timelineVersion: 0,
     timelineUntimestampedCount: 0,
     untimestampedOnly: false,
@@ -712,14 +713,18 @@
     </div>`;
   }
 
-  function clearTimelineSelection({ clearRange = false } = {}) {
+  function clearTimelineSelection({ clearRange = false, restoreRange = false } = {}) {
     if (!state.timelineSelection && !clearRange) return;
     invalidateErrorGroupContextReturn();
     state.timelineSelection = null;
-    if (clearRange) {
+    if (restoreRange && state.timelineRangeSnapshot) {
+      elements.from.value = state.timelineRangeSnapshot.from;
+      elements.to.value = state.timelineRangeSnapshot.to;
+    } else if (clearRange) {
       elements.from.value = '';
       elements.to.value = '';
     }
+    state.timelineRangeSnapshot = null;
     renderTimeline();
   }
 
@@ -938,6 +943,9 @@
     const isLastBucket = bucket.index === state.timelineBuckets.at(-1)?.index;
     const end = bucket.end > bucket.start && !isLastBucket ? previousFloat(bucket.end) : bucket.end;
     const focusId = bucket.first_error_id ?? bucket.first_id;
+    if (!state.timelineSelection) {
+      state.timelineRangeSnapshot = { from: elements.from.value, to: elements.to.value };
+    }
     state.untimestampedOnly = false;
     renderTimelineControls();
     state.timelineSelection = { index: bucket.index, from: bucket.start, to: end, focusId };
@@ -2250,7 +2258,7 @@
   });
   elements.timelineGranularity.addEventListener('change', () => {
     if (state.timelineSelection) {
-      clearTimelineSelection({ clearRange: true });
+      clearTimelineSelection({ restoreRange: true });
       search();
     } else {
       loadTimeline();
@@ -2264,8 +2272,8 @@
     search();
   });
   elements.timelineReset.addEventListener('click', () => {
-    clearTimelineSelection({ clearRange: true });
-    elements.timelineStatus.textContent = '已清除时间范围。';
+    clearTimelineSelection({ restoreRange: true });
+    elements.timelineStatus.textContent = '已取消时间桶筛选，恢复原时间范围。';
     search();
   });
   elements.levelCounts.addEventListener('click', (event) => {
