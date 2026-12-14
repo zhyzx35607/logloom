@@ -106,6 +106,21 @@ logloom diagnostic-export ./api.jsonl ./worker.log --output ./incident.md \
 
 JSONL 文件可直接在工作台中使用搜索栏进行全文和字段筛选。常见 JSON 字段包括时间、级别、消息和请求编号；具体取值取决于日志格式。
 
+### 导出筛选结果（JSONL / CSV）
+
+需要机器可读的命中记录时，可用 `export` 导出 JSONL 或 CSV；支持关键词、级别、来源、时间范围及 JSON 字段和值组合筛选。时间支持日期、ISO 8601 时间或 Unix 时间戳：
+
+```sh
+logloom export ./api.jsonl ./worker.log --format jsonl --output ./errors.jsonl \
+  --query '连接超时' --level ERROR --from '2026-12-10T09:00:00Z' --to '2026-12-10T10:00:00Z'
+logloom export ./api.jsonl ./worker.log --format csv --output ./payments.csv \
+  --source ./worker.log --field service --value payments
+```
+
+JSONL 每行是一条完整结构化记录；CSV 列为 `id`、`source`、`line_number`、`timestamp`、`level`、`message`、`raw` 和 `fields`。来源保留输入文件路径（标准输入显示为 `stdin`），行号是原文件行号；结果按输入文件及文件内原始顺序排列，不按时间重排。没有命中时命令仍成功，JSONL 文件为空，CSV 仍包含表头。
+
+网页结果区也可选择 JSONL 或 CSV 下载；下载会使用当前关键词、级别、来源、时间和字段筛选，并包含所有匹配记录，而不只是当前显示的分页。
+
 ### 收藏线索与已保存搜索
 
 在普通日志列表或实时追踪中，可收藏关键日志行、添加或修改中文备注，也可取消收藏。每条线索会保留来源、行号、时间、原始内容及附近日志快照；工作台可按日志级别或来源筛选，也可搜索文件名、日志内容和备注，并跳回原日志位置查看上下文。
@@ -270,8 +285,10 @@ cargo fmt --check
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
+bash scripts/smoke_filtered_log_export.sh
 bash tests/e2e.sh target/release/logloom
 python scripts/smoke_request_trace.py
 ```
 
+`scripts/smoke_filtered_log_export.sh` 会验证筛选结果的 JSONL 与 CSV 导出、字段转义、原始顺序及无命中结果。
 `tests/e2e.sh` 会在临时目录中运行真实 CLI 和本地工作台，验证命令输出与 HTTP 行为。

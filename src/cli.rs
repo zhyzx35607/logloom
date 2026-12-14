@@ -54,6 +54,13 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_diagnostic_export(&args[1..])?;
         return Ok(true);
     }
+    if matches!(
+        command,
+        "export" | "log-export" | "filtered-log-export" | "日志导出"
+    ) {
+        run_filtered_log_export(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "saved-searches" | "saved-search" | "常用搜索") {
         run_saved_searches(&args[1..])?;
         return Ok(true);
@@ -1027,6 +1034,208 @@ fn print_diagnostic_export_help() {
     );
 }
 
+#[derive(Debug)]
+struct FilteredLogExportOptions {
+    files: Vec<String>,
+    format: Option<String>,
+    output: Option<PathBuf>,
+    query: String,
+    level: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    source: Option<String>,
+    field: Option<String>,
+    value: Option<String>,
+    help: bool,
+}
+
+fn run_filtered_log_export(args: &[String]) -> Result<(), String> {
+    let options = parse_filtered_log_export_options(args)?;
+    if options.help {
+        print_filtered_log_export_help();
+        return Ok(());
+    }
+
+    let format = options.format.as_deref().ok_or_else(|| {
+        "日志导出需要 --format jsonl|csv；运行 `logloom export --help` 查看用法".to_string()
+    })?;
+    let output = options.output.ok_or_else(|| {
+        "日志导出需要 --output 指定输出文件；运行 `logloom export --help` 查看用法".to_string()
+    })?;
+    if options.files.is_empty() {
+        return Err(
+            "日志导出至少需要一个日志文件；运行 `logloom export --help` 查看用法".to_string(),
+        );
+    }
+
+    let filter = SearchFilter {
+        query: options.query,
+        level: options.level,
+        source: options.source,
+        from: options.from,
+        to: options.to,
+        field: options.field,
+        value: options.value,
+    };
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(std::path::Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let matching_ids = store.search(&filter);
+    let matching_entries = matching_ids
+        .iter()
+        .filter_map(|id| store.entries.get(*id))
+        .collect::<Vec<_>>();
+    let content = match format {
+        "jsonl" => logloom::filtered_log_export::render_jsonl(&matching_entries)
+            .map_err(|error| format!("序列化 JSONL 导出失败：{error}"))?,
+        "csv" => logloom::filtered_log_export::render_csv(&matching_entries),
+        _ => unreachable!("export format was validated while parsing"),
+    };
+    std::fs::write(&output, content)
+        .map_err(|error| format!("写入日志导出文件 {} 失败：{error}", output.display()))?;
+
+    if matching_entries.is_empty() {
+        println!("没有匹配的日志；已写入空导出文件：{}", output.display());
+    } else {
+        println!(
+            "日志导出完成：命中 {} 条，输出到 {}",
+            matching_entries.len(),
+            output.display()
+        );
+    }
+    Ok(())
+}
+
+fn parse_filtered_log_export_options(args: &[String]) -> Result<FilteredLogExportOptions, String> {
+    let mut options = FilteredLogExportOptions {
+        files: Vec::new(),
+        format: None,
+        output: None,
+        query: String::new(),
+        level: None,
+        from: None,
+        to: None,
+        source: None,
+        field: None,
+        value: None,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--format" | "-f" => {
+                let format = next_value(args, &mut index, argument)?;
+                if !matches!(format.as_str(), "jsonl" | "csv") {
+                    return Err(format!(
+                        "不支持的日志导出格式：{format}；请选择 jsonl 或 csv"
+                    ));
+                }
+                options.format = Some(format);
+            }
+            "--output" | "-o" => {
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            "--query" | "-q" => {
+                options.query = next_value(args, &mut index, argument)?;
+            }
+            "--level" | "--级别" => {
+                let level = next_value(args, &mut index, argument)?;
+                if level.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(level);
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "--source" | "--file" => {
+                let source = next_value(args, &mut index, argument)?;
+                if source.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空文件来源"));
+                }
+                options.source = Some(source);
+            }
+            "--field" | "--字段" => {
+                let field = next_value(args, &mut index, argument)?;
+                if field.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空字段名"));
+                }
+                options.field = Some(field);
+            }
+            "--value" | "--值" => {
+                options.value = Some(next_value(args, &mut index, argument)?);
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知日志导出选项：{value}\n运行 `logloom export --help` 查看用法"
+                ));
+            }
+            path => options.files.push(path.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
+    if options.value.is_some() && options.field.is_none() {
+        return Err("选项 --value 需要同时指定 --field".to_string());
+    }
+    if options.format.is_none() && !options.help {
+        return Err(
+            "日志导出需要 --format jsonl|csv；运行 `logloom export --help` 查看用法".to_string(),
+        );
+    }
+    Ok(options)
+}
+
+fn print_filtered_log_export_help() {
+    println!(
+        "logloom export — 按筛选条件导出日志为 JSONL 或 CSV\n\n用法：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]\n  logloom 日志导出 <日志文件...> --format jsonl|csv --output <路径> [筛选选项]\n\n筛选选项：\n  --query <关键词>    匹配日志原文或消息（兼容 -q）\n  --level <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选\n  --from <时间>       筛选此时间及之后的日志\n  --to <时间>         筛选此时间及之前的日志\n  --source <文件>     仅筛选指定来源（兼容 --file）\n  --field <字段>      要求日志包含指定字段\n  --value <值>        筛选字段值包含的文本，需同时指定 --field\n  -h, --help          显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。无匹配时 JSONL 输出空文件，CSV 仍包含标题行。\n\n示例：\n  logloom export ./app.log ./worker.log --format jsonl --output ./errors.jsonl --level ERROR --query '连接超时'\n  logloom export ./app.jsonl --format csv --output ./auth.csv --field user --value alice"
+    );
+}
+
 #[derive(Default)]
 struct Options {
     source: Option<String>,
@@ -1133,7 +1342,9 @@ fn print_help() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_diagnostic_export_options, parse_options};
+    use super::{
+        parse_diagnostic_export_options, parse_filtered_log_export_options, parse_options,
+    };
 
     #[test]
     fn parses_bookmark_level_options_in_english_and_chinese() {
@@ -1205,5 +1416,14 @@ mod tests {
         assert!(parse_diagnostic_export_options(&invalid_context)
             .unwrap_err()
             .contains("需要非负整数"));
+    }
+
+    #[test]
+    fn filtered_log_export_help_does_not_require_format() {
+        let args = ["--help"].map(str::to_string);
+
+        let options = parse_filtered_log_export_options(&args).unwrap();
+        assert!(options.help);
+        assert!(options.format.is_none());
     }
 }

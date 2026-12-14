@@ -1,7 +1,7 @@
 use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
-    error_groups::{error_groups, matches_error_group, ErrorGroup},
+    filtered_log_export::{render_csv, render_jsonl},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
@@ -243,6 +243,7 @@ fn print_help() {
     println!(
         "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  request          按字段和值精确查找跨文件请求记录\n  request-trail    汇总跨文件的请求轨迹（兼容 trail）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
+    println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
 }
 
 impl Options {
@@ -1141,36 +1142,83 @@ fn serve_request(mut request: Request, state: &SharedState) {
             respond(request, json_response(&json!({"results": results})));
         }
         (Method::Get, "/api/export") => {
-            let state = state.read().unwrap();
-            let ids = filtered_search_ids(&state.store, &query);
-            let mut csv =
-                String::from("id,source,line_number,timestamp,level,message,raw,fields\n");
-            for id in ids {
-                if let Some(entry) = state.store.entries.get(id) {
-                    let fields = serde_json::to_string(&entry.fields).unwrap_or_default();
-                    csv.push_str(
-                        &[
-                            entry.id.to_string(),
-                            entry.source.clone(),
-                            entry.line_number.to_string(),
-                            entry.timestamp.clone().unwrap_or_default(),
-                            entry.level.clone().unwrap_or_default(),
-                            entry.message.clone(),
-                            entry.raw.clone(),
-                            fields,
-                        ]
-                        .iter()
-                        .map(|field| csv_cell(field))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    );
-                    csv.push('\n');
-                }
+            let format = query.get("format").map(String::as_str).unwrap_or("csv");
+            if !matches!(format, "csv" | "jsonl") {
+                respond(
+                    request,
+                    Response::from_string("format must be csv or jsonl")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
             }
-            let response = text_response(csv, "text/csv; charset=utf-8").with_header(
+
+            let state = state.read().unwrap();
+            let filter = search_filter(&query);
+            let summary_filter = query.get("summary").filter(|value| !value.is_empty());
+            let allowed_event_ids = summary_filter.map(|summary| {
+                let (_, results) = event_aware_search(&state.store, &filter, Some(summary));
+                results
+                    .iter()
+                    .flat_map(|result| {
+                        let mut ids = Vec::new();
+                        if let Some(id) = result
+                            .get("id")
+                            .and_then(serde_json::Value::as_u64)
+                            .and_then(|id| usize::try_from(id).ok())
+                        {
+                            ids.push(id);
+                        }
+                        if let Some(lines) = result
+                            .get("event")
+                            .and_then(|event| event.get("lines"))
+                            .and_then(serde_json::Value::as_array)
+                        {
+                            ids.extend(lines.iter().filter_map(|line| {
+                                line.get("id")
+                                    .and_then(serde_json::Value::as_u64)
+                                    .and_then(|id| usize::try_from(id).ok())
+                            }));
+                        }
+                        ids
+                    })
+                    .collect::<HashSet<_>>()
+            });
+            let entries = filtered_search_ids(&state.store, &query)
+                .into_iter()
+                .filter(|id| {
+                    allowed_event_ids
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(id))
+                })
+                .filter_map(|id| state.store.entries.get(id))
+                .collect::<Vec<_>>();
+            let (body, content_type, filename) = match format {
+                "csv" => (
+                    render_csv(&entries),
+                    "text/csv; charset=utf-8",
+                    "logloom-results.csv",
+                ),
+                "jsonl" => match render_jsonl(&entries) {
+                    Ok(body) => (
+                        body,
+                        "application/x-ndjson; charset=utf-8",
+                        "logloom-results.jsonl",
+                    ),
+                    Err(error) => {
+                        respond(
+                            request,
+                            Response::from_string(format!("failed to serialize JSONL: {error}"))
+                                .with_status_code(StatusCode(500)),
+                        );
+                        return;
+                    }
+                },
+                _ => unreachable!("export format was validated above"),
+            };
+            let response = text_response(body, content_type).with_header(
                 Header::from_bytes(
                     "Content-Disposition",
-                    "attachment; filename=logloom-results.csv",
+                    format!("attachment; filename={filename}"),
                 )
                 .unwrap(),
             );
@@ -1686,10 +1734,6 @@ fn hex_digit(byte: u8) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
-}
-
-fn csv_cell(value: &str) -> String {
-    format!("\"{}\"", value.replace('"', "\"\""))
 }
 
 fn json_response(value: &impl Serialize) -> Response<std::io::Cursor<Vec<u8>>> {
