@@ -570,6 +570,10 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
 
 fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
     println!("请求编号：{}", trail.request_id);
+    if trail.events.is_empty() && trail.undated_events.is_empty() {
+        println!("没有找到匹配日志");
+        return;
+    }
     println!(
         "可识别时间的事件（{} 条，按时间排列）：",
         trail.events.len()
