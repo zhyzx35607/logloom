@@ -1,6 +1,7 @@
 use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
+    error_groups::{error_groups, matches_error_group, ErrorGroup},
     filtered_log_export::{render_csv, render_jsonl},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},

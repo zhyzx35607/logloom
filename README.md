@@ -278,6 +278,45 @@ logloom compare ./release-before.log ./release-after.log --no-normalize --json
 
 Logloom 在本机读取日志，并通过回环地址提供网页工作台，不会主动将日志发送到远程服务。收藏线索和已保存搜索分别默认保存在当前工作目录的 `.logloom-bookmarks.json` 与 `.logloom-saved-searches.json`；可用 `LOGLOOM_BOOKMARKS` 和 `LOGLOOM_SAVED_SEARCHES` 环境变量指定其他存储文件。
 
+## CI 失败取证与恢复
+
+本次修复针对提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242` 的真实失败，而不是引用历史绿灯：
+
+- 失败工作流：[CI run 49348596233](https://github.com/zhyzx35607/logloom/actions/runs/49348596233)，失败 Job：[rust 151863270821](https://github.com/zhyzx35607/logloom/actions/runs/49348596233/job/151863270821)。
+- 失败步骤和命令：`测试` 步骤执行 `cargo test`；格式检查成功，后续 Clippy、发布构建和冒烟检查因前置失败而跳过。
+- 认证 GitHub REST API 下载了该 Job 的完整日志。关键编译输出为：
+
+  ```text
+  error[E0425]: cannot find type `ErrorGroup` in this scope at src/main.rs:1520:84
+  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1484:34
+  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1511:46
+  error[E0425]: cannot find function `error_groups` in this scope at src/main.rs:1525:5
+  error: could not compile `logloom` (bin "logloom" test) due to 4 previous errors
+  error: could not compile `logloom` (bin "logloom") due to 4 previous errors
+  ##[error]Process completed with exit code 101.
+  ```
+
+根因是 `src/error_groups.rs` 仍在提交中，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。修复恢复了 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；没有删除测试、断言或 CI 门禁。
+
+### 一键恢复验证
+
+先构建真实 CLI，再运行仓库提供的恢复脚本。脚本使用 `tests/fixtures/release-failure.jsonl`，把标准输出和错误输出完整保存到 `${TMPDIR}`，并断言筛选结果数量、原始行号和错误消息：
+
+```sh
+cargo build --release
+bash scripts/smoke_ci_recovery.sh
+```
+
+也可以显式指定二进制和临时目录：
+
+```sh
+LOGLOOM_BIN="${CARGO_TARGET_DIR:-target}/release/logloom" \
+TMPDIR="${TMPDIR:-/tmp}" \
+bash scripts/smoke_ci_recovery.sh
+```
+
+成功时脚本输出结果文件路径，例如 `logloom-ci-recovery.<随机后缀>.log`；使用 `cat` 查看完整 CLI 输出。预期命中 1 条 `ERROR` 记录，即样例第 6 行“数据库连接池耗尽，等待连接超时 30 秒”。
+
 ## 开发与验证
 
 ```sh
@@ -287,8 +326,10 @@ cargo clippy -- -D warnings
 cargo build --release
 bash scripts/smoke_filtered_log_export.sh
 bash tests/e2e.sh target/release/logloom
+bash scripts/smoke_ci_recovery.sh
 python scripts/smoke_request_trace.py
 ```
 
 `scripts/smoke_filtered_log_export.sh` 会验证筛选结果的 JSONL 与 CSV 导出、字段转义、原始顺序及无命中结果。
 `tests/e2e.sh` 会在临时目录中运行真实 CLI 和本地工作台，验证命令输出与 HTTP 行为。
+`scripts/smoke_ci_recovery.sh` 会使用真实 release CLI 查询脱敏样例并保存完整输出，专门复核本次 CI 回归修复。
