@@ -181,10 +181,10 @@ logloom error-summary ./api.jsonl ./worker.jsonl \
 | `--level <级别>` | 只保留指定级别，例如 `ERROR` |
 | `--service <服务>` | 按 JSON 中的 `service` 或 `service.name` 字段筛选 |
 | `--format json\|markdown` | 选择 JSON 或 Markdown 报告格式 |
-| `--output <路径>` | 报告输出文件，必填 |
+| `--output <路径>` | 可选；指定报告文件，省略时输出到标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
 
-JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、首尾位置和完整 `entries`。Markdown 报告包含筛选条件、分组计数及每条记录的来源、行号和原文。
+JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、首尾位置和完整 `entries`。Markdown 报告会列出时间范围、级别和服务筛选条件（未设置时注明不限），以及分组计数和每条记录的来源、行号与原文。无匹配时仍会输出含筛选条件和零计数的报告。省略 `--output` 时，JSON 或 Markdown 内容直接写到标准输出，便于管道处理。
 
 ## Markdown 诊断报告
 

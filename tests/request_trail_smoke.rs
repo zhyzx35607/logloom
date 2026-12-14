@@ -100,7 +100,7 @@ fn request_trail(logs: &TempLogs, kind: Option<&str>) -> Value {
     serde_json::from_slice(&output.stdout).expect("解析请求轨迹 JSON 输出")
 }
 
-fn event_sources_and_lines<'a>(events: &'a [Value]) -> Vec<(&'a str, u64)> {
+fn event_sources_and_lines(events: &[Value]) -> Vec<(&str, u64)> {
     events
         .iter()
         .map(|event| {

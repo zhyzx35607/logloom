@@ -277,15 +277,25 @@ def check_markdown(path: Path) -> None:
     if not path.is_file():
         raise AssertionError(f"Markdown report was not created at {path}")
     content = path.read_text(encoding="utf-8")
-    for expected in ("数据库连接池耗尽", "api.jsonl", "worker.jsonl"):
+    for expected in (
+        "数据库连接池耗尽",
+        f"时间范围：{FROM_TIME} 至 {TO_TIME}（包含边界）",
+        "级别：ERROR",
+        "服务：api",
+        "api.jsonl",
+    ):
         if expected not in content:
             raise AssertionError(f"Markdown report is missing {expected!r}:\n{content}")
-    # Source and line columns can be rendered in different Markdown layouts.
-    for filename, line_number in (("api.jsonl", 2), ("worker.jsonl", 3)):
-        if filename not in content or str(line_number) not in content:
-            raise AssertionError(
-                f"Markdown report is missing original location {filename}:{line_number}:\n{content}"
-            )
+    has_api_line_two = any(
+        len(columns := [column.strip() for column in line.strip().strip("|").split("|")]) >= 2
+        and Path(columns[0]).name == "api.jsonl"
+        and columns[1] == "2"
+        for line in content.splitlines()
+    )
+    if not has_api_line_two:
+        raise AssertionError(f"Markdown report is missing original location api.jsonl:2:\n{content}")
+    if "worker.jsonl" in content:
+        raise AssertionError(f"Markdown report ignored the --service api filter:\n{content}")
 
 
 def main() -> int:
@@ -313,7 +323,14 @@ def main() -> int:
         print("PASS: --service api isolates API groups and locations")
 
         markdown_path = directory / "summary.md"
-        result = run_report(binary, logs, markdown_path, report_format="markdown")
+        result = run_report(
+            binary,
+            logs,
+            markdown_path,
+            report_format="markdown",
+            level="ERROR",
+            service="api",
+        )
         require_success(result, "Markdown error-summary smoke check")
         check_markdown(markdown_path)
         print("PASS: Markdown output contains Chinese messages and original source locations")

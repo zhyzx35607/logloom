@@ -935,20 +935,18 @@ fn run_error_summary(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
 
-    let report = error_group_report(
-        &store.entries,
-        &ErrorGroupFilter {
-            level: options.level,
-            service: options.service,
-            from: options.from,
-            to: options.to,
-            ..ErrorGroupFilter::default()
-        },
-    );
+    let filter = ErrorGroupFilter {
+        level: options.level,
+        service: options.service,
+        from: options.from,
+        to: options.to,
+        ..ErrorGroupFilter::default()
+    };
+    let report = error_group_report(&store.entries, &filter);
     let rendered = match format {
         "json" => serde_json::to_string_pretty(&report)
             .map_err(|error| format!("序列化错误摘要失败：{error}"))?,
-        "markdown" => render_error_summary_markdown(&report),
+        "markdown" => render_error_summary_markdown(&report, &filter),
         _ => unreachable!("error-summary parser validates --format"),
     };
 
@@ -1043,11 +1041,34 @@ fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, S
     Ok(options)
 }
 
-fn render_error_summary_markdown(report: &ErrorGroupReport) -> String {
+fn render_error_summary_markdown(report: &ErrorGroupReport, filter: &ErrorGroupFilter) -> String {
     let mut markdown = String::new();
     let _ = writeln!(markdown, "# 错误摘要\n");
     let _ = writeln!(markdown, "- 错误条目：{}", report.total_entries);
-    let _ = writeln!(markdown, "- 错误分组：{}\n", report.total_groups);
+    let _ = writeln!(markdown, "- 错误分组：{}", report.total_groups);
+    let from = filter
+        .from
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "不限".to_string());
+    let to = filter
+        .to
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "不限".to_string());
+    let level = filter
+        .level
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "全部错误级别".to_string());
+    let service = filter
+        .service
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "全部服务".to_string());
+    let _ = writeln!(markdown, "- 时间范围：{from} 至 {to}（包含边界）");
+    let _ = writeln!(markdown, "- 级别：{level}");
+    let _ = writeln!(markdown, "- 服务：{service}\n");
     if report.groups.is_empty() {
         markdown.push_str("没有匹配的 ERROR、FATAL 或 CRITICAL 日志。\n");
         return markdown;
