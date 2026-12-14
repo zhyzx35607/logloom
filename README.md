@@ -179,6 +179,14 @@ logloom request-trail req-42 ./api.log ./worker.log --json
 ```
 
 对非标准文本编号，可通过 `logloom request-trail --help` 查看 `--pattern` 参数。
+查询没有命中时，文本输出会显示“没有找到匹配日志”；`--json` 输出仍会返回空的 `events` 和 `undated_events` 数组，便于脚本判断。
+
+仓库还提供一个精简的真实 CLI 冒烟脚本。它会在临时目录创建多份日志，验证跨文件来源、时间排序、相似编号不误匹配以及无结果提示：
+
+```sh
+cargo build --release
+python scripts/smoke_request_trace.py
+```
 
 #### 请求上下文快速排查
 
@@ -263,6 +271,7 @@ cargo test
 cargo clippy -- -D warnings
 cargo build --release
 bash tests/e2e.sh target/release/logloom
+python scripts/smoke_request_trace.py
 ```
 
 `tests/e2e.sh` 会在临时目录中运行真实 CLI 和本地工作台，验证命令输出与 HTTP 行为。

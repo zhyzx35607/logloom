@@ -1,6 +1,9 @@
 //! 按请求编号汇总多个日志来源中的事件。
 
-use crate::{time_navigation::parse_timestamp, LogEntry, LogStore};
+use crate::{
+    request_timeline::extract_request_identifiers, time_navigation::parse_timestamp, LogEntry,
+    LogStore,
+};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -115,25 +118,29 @@ fn round_seconds(seconds: f64) -> f64 {
 }
 
 fn matches_request_id(entry: &LogEntry, request_id: &str, pattern: Option<&Regex>) -> bool {
-    let has_json_identifier = entry.fields.iter().any(|(key, value)| {
-        let field_name = key.rsplit('.').next().unwrap_or(key);
-        matches!(
-            field_name.to_ascii_lowercase().as_str(),
-            "request_id" | "trace_id"
-        ) && value == request_id
-    });
-    if has_json_identifier {
-        return true;
-    }
+    if let Some(pattern) = pattern {
+        let has_json_identifier = entry.fields.iter().any(|(key, value)| {
+            let field_name = key.rsplit('.').next().unwrap_or(key);
+            matches!(
+                field_name.to_ascii_lowercase().as_str(),
+                "request_id" | "trace_id"
+            ) && value == request_id
+        });
+        if has_json_identifier {
+            return true;
+        }
 
-    pattern.is_some_and(|pattern| {
-        pattern.captures_iter(&entry.raw).any(|captures| {
+        return pattern.captures_iter(&entry.raw).any(|captures| {
             captures
                 .get(1)
                 .or_else(|| captures.get(0))
                 .is_some_and(|capture| capture.as_str() == request_id)
-        })
-    })
+        });
+    }
+
+    extract_request_identifiers(entry)
+        .iter()
+        .any(|identifier| identifier.value == request_id)
 }
 
 #[cfg(test)]
