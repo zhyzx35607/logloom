@@ -4,7 +4,7 @@ use logloom::{
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
-    run_comparison::compare_entries_with_sources,
+    run_comparison::{compare_entries_with_sources, compare_error_windows},
     time_navigation::parse_timestamp,
     Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter,
     VolumeTimelineGranularity,
@@ -774,6 +774,38 @@ fn serve_request(mut request: Request, state: &SharedState) {
                     "groups": groups,
                 })),
             );
+        }
+        (Method::Get, "/api/error-window-comparison") => {
+            let baseline_from = query
+                .get("baseline_from")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let baseline_to = query
+                .get("baseline_to")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let incident_from = query
+                .get("incident_from")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let incident_to = query
+                .get("incident_to")
+                .map(String::as_str)
+                .unwrap_or_default();
+            let state = state.read().unwrap();
+            match compare_error_windows(
+                &state.store.entries,
+                baseline_from,
+                baseline_to,
+                incident_from,
+                incident_to,
+            ) {
+                Ok(comparison) => respond(request, json_response(&comparison)),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(error).with_status_code(StatusCode(400)),
+                ),
+            }
         }
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();

@@ -4,6 +4,7 @@
 //! 以及 `request_id`、`traceId`、`correlation-id` 等命名字段后面的值。
 //! 其他数字与消息内容保持原样，便于避免把有意义的差异合并。
 
+use crate::time_navigation::{at_or_after, at_or_before, parse_timestamp};
 use crate::{LogEntry, LogStore};
 use regex::Regex;
 use serde::Serialize;
@@ -67,6 +68,195 @@ pub struct ChangeCounts {
     pub increased: usize,
     pub decreased: usize,
     pub unchanged: usize,
+}
+
+/// A requested error-log time window and its matching entry count.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorWindow {
+    /// Unix timestamp in seconds for the requested lower boundary.
+    pub start: f64,
+    /// Unix timestamp in seconds for the requested upper boundary.
+    pub end: f64,
+    pub duration_seconds: f64,
+    pub count: usize,
+}
+
+/// A normalized error pattern compared across two time windows.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorWindowComparisonGroup {
+    pub kind: ChangeKind,
+    pub level: Option<String>,
+    pub message: String,
+    pub normalized_message: String,
+    pub baseline_count: usize,
+    pub incident_count: usize,
+    pub baseline_per_minute: f64,
+    pub incident_per_minute: f64,
+    pub delta_per_minute: f64,
+    pub baseline_entries: Vec<LogEntry>,
+    pub incident_entries: Vec<LogEntry>,
+}
+
+/// Error counts and normalized groups for the baseline and incident windows.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorWindowComparison {
+    pub baseline: ErrorWindow,
+    pub incident: ErrorWindow,
+    pub groups: Vec<ErrorWindowComparisonGroup>,
+}
+
+/// Compare ERROR/FATAL/CRITICAL entries in two inclusive time windows.
+///
+/// Date-only and minute-precision upper boundaries have their existing inclusive
+/// filtering semantics reflected in `duration_seconds`.
+pub fn compare_error_windows(
+    entries: &[LogEntry],
+    baseline_from: &str,
+    baseline_to: &str,
+    incident_from: &str,
+    incident_to: &str,
+) -> Result<ErrorWindowComparison, String> {
+    let (baseline_start, baseline_end, baseline_duration) =
+        parse_window_bounds("baseline", baseline_from, baseline_to)?;
+    let (incident_start, incident_end, incident_duration) =
+        parse_window_bounds("incident", incident_from, incident_to)?;
+
+    let baseline_entries = entries
+        .iter()
+        .filter(|entry| is_error_level(entry.level.as_deref()))
+        .filter(|entry| timestamp_in_window(entry, baseline_from, baseline_to))
+        .cloned()
+        .collect::<Vec<_>>();
+    let incident_entries = entries
+        .iter()
+        .filter(|entry| is_error_level(entry.level.as_deref()))
+        .filter(|entry| timestamp_in_window(entry, incident_from, incident_to))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    let comparison = compare_entries_with_sources(
+        &baseline_entries,
+        &incident_entries,
+        "baseline",
+        "incident",
+        true,
+    );
+    let groups = comparison
+        .groups
+        .into_iter()
+        .map(|group| {
+            let baseline_count = group.left_count;
+            let incident_count = group.right_count;
+            let baseline_per_minute = per_minute_rate(baseline_count, baseline_duration);
+            let incident_per_minute = per_minute_rate(incident_count, incident_duration);
+            let kind = error_window_change_kind(
+                baseline_count,
+                incident_count,
+                baseline_per_minute,
+                incident_per_minute,
+                baseline_duration,
+                incident_duration,
+            );
+            ErrorWindowComparisonGroup {
+                kind,
+                level: group.level,
+                message: group.message,
+                normalized_message: group.normalized_message,
+                baseline_count,
+                incident_count,
+                baseline_per_minute,
+                incident_per_minute,
+                delta_per_minute: incident_per_minute - baseline_per_minute,
+                baseline_entries: group.left_entries,
+                incident_entries: group.right_entries,
+            }
+        })
+        .collect();
+
+    Ok(ErrorWindowComparison {
+        baseline: ErrorWindow {
+            start: baseline_start,
+            end: baseline_end,
+            duration_seconds: baseline_duration,
+            count: baseline_entries.len(),
+        },
+        incident: ErrorWindow {
+            start: incident_start,
+            end: incident_end,
+            duration_seconds: incident_duration,
+            count: incident_entries.len(),
+        },
+        groups,
+    })
+}
+
+fn parse_window_bounds(name: &str, from: &str, to: &str) -> Result<(f64, f64, f64), String> {
+    let start =
+        parse_timestamp(from).ok_or_else(|| format!("参数 {name}_from 缺失或不是有效时间戳"))?;
+    let end = parse_timestamp(to).ok_or_else(|| format!("参数 {name}_to 缺失或不是有效时间戳"))?;
+    let effective_end = if to.len() == 10 {
+        end + 86_400.0
+    } else if to.len() == 16 && matches!(to.as_bytes().get(10), Some(b'T' | b't' | b' ')) {
+        end + 60.0
+    } else {
+        end
+    };
+    if !at_or_before(from, to) {
+        return Err(format!("参数 {name}_from 不能晚于 {name}_to"));
+    }
+    Ok((start, end, effective_end - start))
+}
+
+fn timestamp_in_window(entry: &LogEntry, from: &str, to: &str) -> bool {
+    entry
+        .timestamp
+        .as_deref()
+        .is_some_and(|timestamp| at_or_after(timestamp, from) && at_or_before(timestamp, to))
+}
+
+fn is_error_level(level: Option<&str>) -> bool {
+    level.is_some_and(|level| {
+        matches!(
+            level.trim().to_ascii_uppercase().as_str(),
+            "ERROR" | "FATAL" | "CRITICAL"
+        )
+    })
+}
+
+fn per_minute_rate(count: usize, duration_seconds: f64) -> f64 {
+    if duration_seconds <= 0.0 {
+        return 0.0;
+    }
+    let rate = count as f64 * 60.0 / duration_seconds;
+    if rate.is_finite() {
+        rate
+    } else {
+        f64::MAX
+    }
+}
+
+fn error_window_change_kind(
+    baseline_count: usize,
+    incident_count: usize,
+    baseline_per_minute: f64,
+    incident_per_minute: f64,
+    baseline_duration: f64,
+    incident_duration: f64,
+) -> ChangeKind {
+    match (baseline_count, incident_count) {
+        (0, _) => ChangeKind::Added,
+        (_, 0) => ChangeKind::Removed,
+        _ if baseline_duration <= 0.0 || incident_duration <= 0.0 => {
+            match incident_count.cmp(&baseline_count) {
+                std::cmp::Ordering::Greater => ChangeKind::Increased,
+                std::cmp::Ordering::Less => ChangeKind::Decreased,
+                std::cmp::Ordering::Equal => ChangeKind::Unchanged,
+            }
+        }
+        _ if incident_per_minute > baseline_per_minute => ChangeKind::Increased,
+        _ if incident_per_minute < baseline_per_minute => ChangeKind::Decreased,
+        _ => ChangeKind::Unchanged,
+    }
 }
 
 /// 比较两份已经载入的日志。`normalize_dynamic` 开启时只归一化常见时间和请求/追踪 ID。
@@ -259,6 +449,22 @@ mod tests {
         store.entries
     }
 
+    fn timestamped_entries(rows: &[(&str, Option<&str>, &str, &str)]) -> Vec<LogEntry> {
+        rows.iter()
+            .enumerate()
+            .map(|(index, (source, timestamp, level, message))| LogEntry {
+                id: index + 1,
+                source: (*source).to_string(),
+                line_number: index + 10,
+                timestamp: timestamp.map(str::to_string),
+                level: Some((*level).to_string()),
+                message: (*message).to_string(),
+                raw: format!("{level} {message}"),
+                fields: BTreeMap::new(),
+            })
+            .collect()
+    }
+
     #[test]
     fn classifies_count_changes_and_keeps_locations() {
         let left = entries(
@@ -338,5 +544,135 @@ mod tests {
             comparison.groups[0].normalized_message,
             "error äußerer fehler"
         );
+    }
+
+    #[test]
+    fn error_windows_compare_normalized_rates_and_keep_original_entries() {
+        let entries = timestamped_entries(&[
+            (
+                "app.log",
+                Some("2025-04-05T10:00:00Z"),
+                "ERROR",
+                "request_id=base-a connection failed",
+            ),
+            (
+                "app.log",
+                Some("2025-04-05T10:02:00Z"),
+                "error",
+                "request_id=base-b connection failed",
+            ),
+            (
+                "app.log",
+                Some("2025-04-05T10:01:00Z"),
+                "INFO",
+                "request_id=ignored connection failed",
+            ),
+            (
+                "other.log",
+                Some("2025-04-05T11:00:00Z"),
+                "ERROR",
+                "request_id=incident-a connection failed",
+            ),
+            (
+                "other.log",
+                Some("2025-04-05T11:00:30Z"),
+                "ERROR",
+                "request_id=incident-b connection failed",
+            ),
+            (
+                "other.log",
+                Some("2025-04-05T11:01:00Z"),
+                "ERROR",
+                "request_id=incident-c connection failed",
+            ),
+            (
+                "other.log",
+                Some("2025-04-05T11:00:30Z"),
+                "WARN",
+                "connection failed",
+            ),
+            (
+                "other.log",
+                None,
+                "CRITICAL",
+                "untimestamped connection failed",
+            ),
+        ]);
+
+        let comparison = compare_error_windows(
+            &entries,
+            "2025-04-05T10:00:00Z",
+            "2025-04-05T10:02:00Z",
+            "2025-04-05T11:00:00Z",
+            "2025-04-05T11:01:00Z",
+        )
+        .unwrap();
+
+        assert_eq!(comparison.baseline.count, 2);
+        assert_eq!(comparison.incident.count, 3);
+        assert_eq!(comparison.baseline.duration_seconds, 120.0);
+        assert_eq!(comparison.incident.duration_seconds, 60.0);
+        assert_eq!(comparison.groups.len(), 1);
+        let group = &comparison.groups[0];
+        assert_eq!(group.kind, ChangeKind::Increased);
+        assert_eq!(group.level.as_deref(), Some("error"));
+        assert_eq!(group.baseline_count, 2);
+        assert_eq!(group.incident_count, 3);
+        assert_eq!(group.baseline_per_minute, 1.0);
+        assert_eq!(group.incident_per_minute, 3.0);
+        assert_eq!(group.delta_per_minute, 2.0);
+        assert_eq!(group.baseline_entries[0].line_number, 10);
+        assert_eq!(group.incident_entries[0].source, "other.log");
+        assert_eq!(
+            group.normalized_message,
+            "request_id=<请求编号> connection failed"
+        );
+    }
+
+    #[test]
+    fn error_windows_preserve_inclusive_date_boundaries_and_validate_ranges() {
+        let entries = timestamped_entries(&[
+            (
+                "app.log",
+                Some("2025-04-05T23:59:59Z"),
+                "FATAL",
+                "last second",
+            ),
+            (
+                "app.log",
+                Some("2025-04-06T00:00:00Z"),
+                "CRITICAL",
+                "next day",
+            ),
+        ]);
+
+        let comparison = compare_error_windows(
+            &entries,
+            "2025-04-05",
+            "2025-04-05",
+            "2025-04-06",
+            "2025-04-06",
+        )
+        .unwrap();
+
+        assert_eq!(comparison.baseline.count, 1);
+        assert_eq!(comparison.incident.count, 1);
+        assert_eq!(comparison.baseline.duration_seconds, 86_400.0);
+        assert!(compare_error_windows(
+            &entries,
+            "invalid",
+            "2025-04-05",
+            "2025-04-06",
+            "2025-04-06",
+        )
+        .is_err());
+        assert!(compare_error_windows(
+            &entries,
+            "2025-04-06",
+            "2025-04-05",
+            "2025-04-06",
+            "2025-04-06",
+        )
+        .is_err());
     }
 }
