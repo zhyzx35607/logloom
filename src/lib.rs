@@ -7,6 +7,7 @@ use std::path::Path;
 
 pub mod context_window;
 pub mod diagnostic_exports;
+pub mod error_groups;
 pub mod filtered_log_export;
 pub mod log_bookmarks;
 pub mod log_comparison;
@@ -176,15 +177,47 @@ impl LogStore {
     }
 
     pub fn context(&self, id: usize, before: usize, after: usize) -> Vec<&LogEntry> {
-        if id >= self.entries.len() {
+        let Some(target) = self.entries.iter().find(|entry| entry.id == id) else {
             return Vec::new();
-        }
-        let start = id.saturating_sub(before);
-        let end = id
+        };
+        self.context_for_entry(target, before, after)
+    }
+
+    pub fn context_for_source_line(
+        &self,
+        source: &str,
+        line_number: usize,
+        before: usize,
+        after: usize,
+    ) -> Option<Vec<&LogEntry>> {
+        let entries = self.source_entries(source);
+        let target = entries
+            .iter()
+            .find(|entry| entry.line_number == line_number)?;
+        Some(self.context_for_entry(target, before, after))
+    }
+
+    fn source_entries(&self, source: &str) -> Vec<&LogEntry> {
+        let mut entries = self
+            .entries
+            .iter()
+            .filter(|entry| entry.source == source)
+            .collect::<Vec<_>>();
+        entries.sort_by_key(|entry| (entry.line_number, entry.id));
+        entries
+    }
+
+    fn context_for_entry(&self, target: &LogEntry, before: usize, after: usize) -> Vec<&LogEntry> {
+        let entries = self.source_entries(&target.source);
+        let Some(position) = entries.iter().position(|entry| entry.id == target.id) else {
+            return Vec::new();
+        };
+        let start = position.saturating_sub(before);
+        let end = position
             .saturating_add(after)
             .saturating_add(1)
-            .min(self.entries.len());
-        self.entries[start..end].iter().collect()
+            .min(entries.len());
+        entries[start..end].to_vec()
     }
 
     pub fn level_counts(&self) -> BTreeMap<String, usize> {
@@ -316,6 +349,13 @@ mod tests {
     use super::{LogStore, SearchFilter};
     use std::io::Cursor;
 
+    fn context_lines(context: Vec<&super::LogEntry>) -> Vec<(String, usize, String)> {
+        context
+            .into_iter()
+            .map(|entry| (entry.source.clone(), entry.line_number, entry.raw.clone()))
+            .collect()
+    }
+
     #[test]
     fn search_filters_by_source() {
         let mut store = LogStore::new();
@@ -364,5 +404,72 @@ mod tests {
 
         assert_eq!(store.entries[0].level.as_deref(), Some("ERROR"));
         assert_eq!(store.entries[1].level.as_deref(), Some("INFO"));
+    }
+
+    #[test]
+    fn context_stays_with_source_and_follows_source_line_order() {
+        let mut store = LogStore::new();
+        let target_id = store.append_line("api.log", 30, "api 30");
+        store.append_line("worker.log", 1, "worker 1");
+        store.append_line("api.log", 10, "api 10");
+        store.append_line("worker.log", 2, "worker 2");
+        store.append_line("api.log", 20, "api 20");
+
+        assert_eq!(
+            context_lines(store.context(target_id, 1, 1)),
+            vec![
+                ("api.log".to_string(), 20, "api 20".to_string()),
+                ("api.log".to_string(), 30, "api 30".to_string()),
+            ]
+        );
+        assert_eq!(
+            context_lines(store.context_for_source_line("api.log", 10, 1, 1).unwrap()),
+            vec![
+                ("api.log".to_string(), 10, "api 10".to_string()),
+                ("api.log".to_string(), 20, "api 20".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn context_counts_records_for_non_contiguous_lines_and_handles_boundaries() {
+        let mut store = LogStore::new();
+        let first_id = store.append_line("api.log", 2, "api 2");
+        store.append_line("api.log", 7, "api 7");
+        let last_id = store.append_line("api.log", 100, "api 100");
+
+        assert_eq!(
+            context_lines(store.context(first_id, 10, 0)),
+            vec![("api.log".to_string(), 2, "api 2".to_string())]
+        );
+        assert_eq!(
+            context_lines(store.context(last_id, 0, 10)),
+            vec![("api.log".to_string(), 100, "api 100".to_string())]
+        );
+        assert!(store.context(999, 1, 1).is_empty());
+        assert!(store
+            .context_for_source_line("missing.log", 1, 1, 1)
+            .is_none());
+    }
+
+    #[test]
+    fn duplicate_source_lines_use_insertion_order_for_stable_windows() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 2, "api first 2");
+        let second_id = store.append_line("api.log", 2, "api second 2");
+        store.append_line("api.log", 3, "api 3");
+
+        assert_eq!(
+            context_lines(store.context_for_source_line("api.log", 2, 0, 0).unwrap()),
+            vec![("api.log".to_string(), 2, "api first 2".to_string())]
+        );
+        assert_eq!(
+            context_lines(store.context(second_id, 1, 1)),
+            vec![
+                ("api.log".to_string(), 2, "api first 2".to_string()),
+                ("api.log".to_string(), 2, "api second 2".to_string()),
+                ("api.log".to_string(), 3, "api 3".to_string()),
+            ]
+        );
     }
 }

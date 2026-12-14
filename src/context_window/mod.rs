@@ -13,23 +13,7 @@ pub fn context_for_line<'a>(
     before: usize,
     after: usize,
 ) -> Option<Vec<&'a LogEntry>> {
-    let target = store
-        .entries
-        .iter()
-        .find(|entry| entry.source == source && entry.line_number == line_number)?;
-    let start_line = line_number.saturating_sub(before);
-    let end_line = line_number.saturating_add(after);
-
-    Some(
-        store
-            .entries
-            .iter()
-            .filter(|entry| {
-                entry.source == target.source
-                    && (start_line..=end_line).contains(&entry.line_number)
-            })
-            .collect(),
-    )
+    store.context_for_source_line(source, line_number, before, after)
 }
 
 #[cfg(test)]
