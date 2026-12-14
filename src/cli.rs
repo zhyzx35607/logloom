@@ -6,6 +6,7 @@
 use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export, render_markdown},
+    error_groups::{error_group_report, ErrorGroupFilter, ErrorGroupReport},
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
     request_timeline::{
@@ -16,10 +17,12 @@ use logloom::{
     run_comparison::{
         compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
     },
-    Bookmark, BookmarkFilter, BookmarkStore, LogStore, SavedSearch, SavedSearchStore, SearchFilter,
+    Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearch, SavedSearchStore,
+    SearchFilter,
 };
 use serde_json::json;
 use std::collections::HashMap;
+use std::fmt::Write as FmtWrite;
 use std::path::{Path, PathBuf};
 
 /// 运行书签查看命令。
@@ -52,6 +55,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "diagnostic-export" | "导出诊断") {
         run_diagnostic_export(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "error-summary" | "errors" | "错误摘要") {
+        run_error_summary(&args[1..])?;
         return Ok(true);
     }
     if matches!(
@@ -876,6 +883,255 @@ fn parse_context_count(value: &str, option: &str) -> Result<usize, String> {
 fn print_context_help() {
     println!(
         "logloom context — 查看指定日志行的前后上下文\n\n用法：\n  logloom context --file <文件> --line <行号> [选项]\n\n选项：\n  --file <文件>      指定日志文件（兼容 --文件）\n  --line <行号>      指定目标行，从 1 开始（兼容 --行号）\n  --before <数量>    显示目标行之前的行数，默认 10（兼容 --前）\n  --after <数量>     显示目标行之后的行数，默认 10（兼容 --后）\n  -h, --help         显示此帮助\n\n示例：\n  logloom context --file ./app.log --line 42 --before 10 --after 10"
+    );
+}
+
+#[derive(Debug, Default)]
+struct ErrorSummaryOptions {
+    files: Vec<String>,
+    format: Option<String>,
+    output: Option<PathBuf>,
+    level: Option<String>,
+    service: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    help: bool,
+}
+
+fn run_error_summary(args: &[String]) -> Result<(), String> {
+    let options = parse_error_summary_options(args)?;
+    if options.help {
+        print_error_summary_help();
+        return Ok(());
+    }
+
+    let format = options
+        .format
+        .as_deref()
+        .expect("error-summary parser validates --format");
+    if options.files.is_empty() {
+        return Err(
+            "错误摘要至少需要一个日志文件；运行 `logloom error-summary --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let report = error_group_report(
+        &store.entries,
+        &ErrorGroupFilter {
+            level: options.level,
+            service: options.service,
+            from: options.from,
+            to: options.to,
+            ..ErrorGroupFilter::default()
+        },
+    );
+    let rendered = match format {
+        "json" => serde_json::to_string_pretty(&report)
+            .map_err(|error| format!("序列化错误摘要失败：{error}"))?,
+        "markdown" => render_error_summary_markdown(&report),
+        _ => unreachable!("error-summary parser validates --format"),
+    };
+
+    if let Some(output) = options.output {
+        std::fs::write(&output, rendered)
+            .map_err(|error| format!("写入错误摘要文件 {} 失败：{error}", output.display()))?;
+        println!("错误摘要已输出到 {}", output.display());
+    } else {
+        println!("{rendered}");
+    }
+    Ok(())
+}
+
+fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, String> {
+    let mut options = ErrorSummaryOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--format" => options.format = Some(next_value(args, &mut index, argument)?),
+            "--output" | "-o" => {
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            "--level" | "--级别" => {
+                let level = next_value(args, &mut index, argument)?;
+                if level.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(level);
+            }
+            "--service" | "--服务" => {
+                let service = next_value(args, &mut index, argument)?;
+                if service.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空服务名"));
+                }
+                options.service = Some(service);
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误摘要选项：{value}\n运行 `logloom error-summary --help` 查看用法"
+                ));
+            }
+            value => options.files.push(value.to_string()),
+        }
+        index += 1;
+    }
+
+    if let Some(format) = options.format.as_mut() {
+        *format = format.trim().to_ascii_lowercase();
+        if !matches!(format.as_str(), "json" | "markdown") {
+            return Err(format!(
+                "错误摘要格式必须是 json 或 markdown，收到：{format}"
+            ));
+        }
+    } else if !options.help {
+        return Err(
+            "错误摘要需要 --format json|markdown；运行 `logloom error-summary --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
+    Ok(options)
+}
+
+fn render_error_summary_markdown(report: &ErrorGroupReport) -> String {
+    let mut markdown = String::new();
+    let _ = writeln!(markdown, "# 错误摘要\n");
+    let _ = writeln!(markdown, "- 错误条目：{}", report.total_entries);
+    let _ = writeln!(markdown, "- 错误分组：{}\n", report.total_groups);
+    if report.groups.is_empty() {
+        markdown.push_str("没有匹配的 ERROR、FATAL 或 CRITICAL 日志。\n");
+        return markdown;
+    }
+
+    for (index, group) in report.groups.iter().enumerate() {
+        let _ = writeln!(
+            markdown,
+            "## {}. [{}] {}\n",
+            index + 1,
+            markdown_escape(&group.level),
+            markdown_escape(&group.message)
+        );
+        let _ = writeln!(markdown, "- 次数：{}", group.count);
+        if !group.error_type.is_empty() {
+            let _ = writeln!(
+                markdown,
+                "- 错误类型：{}",
+                markdown_escape(&group.error_type)
+            );
+        }
+        if !group.services.is_empty() {
+            let services = group
+                .services
+                .iter()
+                .map(|service| markdown_escape(service))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(markdown, "- 服务：{services}");
+        }
+        let _ = writeln!(
+            markdown,
+            "- 首次位置：{}:{}",
+            markdown_escape(&group.first_source),
+            group.first_line_number
+        );
+        let _ = writeln!(
+            markdown,
+            "- 最后位置：{}:{}\n",
+            markdown_escape(&group.last_source),
+            group.last_line_number
+        );
+        markdown.push_str("| 来源 | 行号 | 时间 | 服务 | 原始日志 |\n");
+        markdown.push_str("| --- | ---: | --- | --- | --- |\n");
+        for entry in &group.entries {
+            let service = service_for_entry(entry).unwrap_or_default();
+            let timestamp = entry.timestamp.as_deref().unwrap_or_default();
+            let _ = writeln!(
+                markdown,
+                "| {} | {} | {} | {} | {} |",
+                markdown_escape(&entry.source),
+                entry.line_number,
+                markdown_escape(timestamp),
+                markdown_escape(service),
+                markdown_escape(&entry.raw)
+            );
+        }
+        markdown.push('\n');
+    }
+    markdown
+}
+
+fn markdown_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('\n', "<br>")
+        .replace('\r', "")
+}
+
+fn service_for_entry(entry: &LogEntry) -> Option<&str> {
+    entry
+        .fields
+        .iter()
+        .filter(|(key, _)| {
+            key.eq_ignore_ascii_case("service") || key.eq_ignore_ascii_case("service.name")
+        })
+        .map(|(_, value)| value.trim())
+        .find(|value| !value.is_empty())
+}
+
+fn print_error_summary_help() {
+    println!(
+        "logloom error-summary — 汇总 ERROR、FATAL 和 CRITICAL 日志\n\n用法：\n  logloom error-summary <日志文件...> --format json|markdown [选项]\n  logloom 错误摘要 <日志文件...> --format json|markdown [选项]\n\n选项：\n  --format <格式>      输出 json 或 markdown\n  --output <路径>      写入指定文件，省略时输出到标准输出（兼容 -o）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --level <级别>        仅汇总指定级别（兼容 --级别）\n  --service <服务>      仅汇总指定服务（兼容 --服务）\n  -h, --help            显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳，边界包含在结果中。分组会归一化 request_id、trace_id 等动态编号，并保留每条日志的来源和行号。\n\n示例：\n  logloom error-summary ./api.log ./worker.log --format json --output ./errors.json\n  logloom error-summary ./app.log --format markdown --level ERROR --service api"
     );
 }
 
