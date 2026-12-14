@@ -177,7 +177,15 @@ target/release/logloom examples/request_timeline/gateway.jsonl examples/request_
 
 ### 时间范围、级别与上下文
 
-工作台的时间分布会按日志跨度汇总数量和异常峰值；点击峰值可筛选对应时间段并定位原始日志。筛选条件可以组合使用，清除时间范围不会清除关键词或级别。命令行支持 ISO 8601 时间、日期和 Unix 时间戳：
+工作台的时间分布会同时显示日志总量和错误量，并标明按 UTC 对齐的时间范围与每个桶的宽度。粒度可自动选择，也可切换分钟或小时；无法解析时间戳的记录不计入时间桶，会单独统计并可切换查看。点击有日志的时间桶可筛选对应区间并定位原始日志；清除时间范围会取消桶筛选、恢复进入桶筛选前的时间范围，其他筛选条件仍保留。
+
+可用脱敏演示样本运行时间峰值导航冒烟脚本：
+
+```sh
+bash scripts/smoke_time_spike_navigation.sh
+```
+
+命令行支持 ISO 8601 时间、日期和 Unix 时间戳：
 
 ```sh
 logloom --level ERROR ./app.jsonl
