@@ -1,0 +1,5 @@
+[2026-12-15T14:27:47Z] $ python3 scripts/smoke_multi_provider.py
+PASS: local ApiKeyCasa and WorkBuddy smoke checks
+PASS: model catalogs, fenced JSON, explicit selection, 429 and timeout fallback
+PASS: status and logs omit API credentials and upstream error bodies
+[2026-12-15T14:27:50Z] exit=0

@@ -196,6 +196,35 @@ logloom ./examples/error_groups/api.jsonl ./examples/error_groups/worker.jsonl
 
 浏览器打开终端打印的本机地址后，在结果区的“错误日志”面板展开分组，可以查看各条原始记录的来源、行号和内容。点击“查看前后原文”可打开该记录的上下文，点击“筛选此组”可将结果限制为该错误组。分组会根据当前关键词、级别、来源、时间和字段筛选更新。当前筛选下没有错误记录时，面板显示“当前查询结果中没有可分组的 ERROR、FATAL 或 CRITICAL 日志”。
 
+## 错误日志时间段比较
+
+`error-window-compare` 将两个时间段内带有可识别时间戳的 `ERROR`、`FATAL` 和 `CRITICAL` 日志分别按级别、错误类型和规范化消息分组，再统计错误组新增、消失、次数增加、次数减少或未变化。其他级别、缺少可识别时间戳的日志以及时间段之外的记录不会计入。请求编号等动态值会归一化，展开结果可查看两侧的原始日志行、来源和行号。两个时间段都包含开始和结束时刻。
+
+以下示例使用 UTC 时间比较同一错误在前后时间段的次数变化：
+
+```sh
+cat > /tmp/error-windows.jsonl <<'EOF'
+{"timestamp":"2026-12-01T10:00:00Z","level":"ERROR","msg":"ValueError: database unavailable request_id=before-1"}
+{"timestamp":"2026-12-01T10:30:00Z","level":"ERROR","msg":"ValueError: database unavailable request_id=before-2"}
+{"timestamp":"2026-12-01T12:00:00Z","level":"ERROR","msg":"ValueError: database unavailable request_id=after-1"}
+{"timestamp":"2026-12-01T12:15:00Z","level":"ERROR","msg":"TypeError: request expired"}
+EOF
+
+logloom error-window-compare /tmp/error-windows.jsonl \
+  --before-from '2026-12-01T10:00:00Z' --before-to '2026-12-01T11:00:00Z' \
+  --after-from '2026-12-01T12:00:00Z' --after-to '2026-12-01T13:00:00Z'
+```
+
+四个时间参数均为必需项，支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳；`--json` 可输出包含两侧分组和原始日志行的 JSON。命令行时间示例使用 UTC。网页工作台在“错误日志”区域的“比较两个时间段”表单中分别填写左侧和右侧的开始、结束时间，再点击“比较错误日志”；输入框按浏览器本地时区显示，结束时间包含所选分钟内的记录。展开变化行可查看两侧的来源、行号和原文。
+
+| 参数 | 作用 |
+| --- | --- |
+| `<日志文件...>` | 要比较的一个或多个普通文本或 JSONL 日志文件 |
+| `--before-from <时间>`、`--before-to <时间>` | 左侧（之前）时间段的起止时间，包含边界 |
+| `--after-from <时间>`、`--after-to <时间>` | 右侧（之后）时间段的起止时间，包含边界 |
+| `--json` | 以 JSON 输出统计、两侧分组和原始记录 |
+| `-h`、`--help` | 显示命令帮助 |
+
 ## Markdown 诊断报告
 
 `diagnostic-export` 必须通过 `--output` 或 `-o` 指定 Markdown 文件。它可以合并多份日志，使用关键词、级别和时间范围筛选，并为每条命中记录附加同一来源的前后文。上下文默认各 3 行

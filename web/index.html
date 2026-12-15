@@ -160,6 +160,27 @@
               <div class="exception-summary-heading"><strong>错误日志</strong><span>按 ERROR、FATAL、CRITICAL 消息模式分组</span><button id="clear-error-group-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
               <div id="error-group-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在汇总错误日志…</span></div>
               <div id="error-group-context" class="error-group-context" aria-live="polite" hidden></div>
+              <section class="error-window-compare" aria-label="错误日志时间段比较">
+                <div class="error-window-compare-heading">
+                  <strong>比较两个时间段</strong>
+                  <span>时间范围按闭区间统计，同级别且归一化消息一致时视为同一错误指纹</span>
+                </div>
+                <form id="error-window-compare-form" class="error-window-form">
+                  <fieldset class="error-window-range">
+                    <legend>左侧时间段</legend>
+                    <label><span>开始时间</span><input id="error-window-before-from" type="datetime-local" step="60" required /></label>
+                    <label><span>结束时间</span><input id="error-window-before-to" type="datetime-local" step="60" required /></label>
+                  </fieldset>
+                  <fieldset class="error-window-range">
+                    <legend>右侧时间段</legend>
+                    <label><span>开始时间</span><input id="error-window-after-from" type="datetime-local" step="60" required /></label>
+                    <label><span>结束时间</span><input id="error-window-after-to" type="datetime-local" step="60" required /></label>
+                  </fieldset>
+                  <button id="compare-error-windows-button" class="button button-secondary" type="submit">比较错误日志</button>
+                </form>
+                <p id="error-window-compare-status" class="error-window-compare-status" role="status" aria-live="polite">请选择两侧的开始和结束时间。</p>
+                <div id="error-window-compare-results" class="error-window-compare-results" aria-live="polite"></div>
+              </section>
             </section>
             <details id="request-trail-tools" class="request-trail-tools">
               <summary>按请求编号查看跨文件轨迹</summary>

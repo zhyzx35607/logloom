@@ -13,6 +13,12 @@ pub struct ErrorGroup {
     pub level: String,
     pub error_type: String,
     pub message: String,
+    /// 分组身份使用的小写错误类型。
+    #[serde(skip)]
+    pub normalized_type: String,
+    /// 分组身份使用的规范化消息正文。
+    #[serde(skip)]
+    pub normalized_body: String,
     pub normalized_message: String,
     pub count: usize,
     pub first_id: usize,
@@ -152,6 +158,8 @@ fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
                 error_type,
                 message: first.message.clone(),
                 normalized_message: group_signature(&normalized_type, &normalized_body),
+                normalized_type,
+                normalized_body,
                 count: group.entries.len(),
                 first_id: first.id,
                 last_id: last.id,
