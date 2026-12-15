@@ -185,6 +185,17 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
                 raise AssertionError("网页未标明无时间事件不参与排序")
             page.screenshot(path=str(screenshots_dir / "request-timeline.png"), full_page=True)
 
+            raw_details = events.first.locator("details.request-trail-raw-details")
+            raw_text = raw_details.locator(".request-trail-raw")
+            if raw_details.evaluate("element => element.open") or raw_text.is_visible():
+                raise AssertionError("网页原始日志详情初始状态应为收起")
+            raw_details.get_by_role("button", name="展开原始日志").click()
+            if not raw_details.evaluate("element => element.open") or not raw_text.is_visible():
+                raise AssertionError("点击后网页原始日志详情未展开")
+            if raw_text.inner_text() != raw_lines[paths[1]][0]:
+                raise AssertionError("点击展开后的网页原始日志内容错误")
+            page.screenshot(path=str(screenshots_dir / "request-timeline-expanded-raw.png"), full_page=True)
+
             page.locator("#request-trail-kind").select_option("trace_id")
             page.get_by_role("button", name="查询轨迹").click()
             page.get_by_text(f"编号 {REQUEST_ID}：找到 1 条日志事件", exact=True).wait_for()
