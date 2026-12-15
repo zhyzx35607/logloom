@@ -37,6 +37,9 @@
     tailCount: 0,
     tailTimer: null,
     lastTailId: -1,
+    tailStatusMessage: '',
+    tailStatusMessageUntil: 0,
+    tailAckGeneration: 0,
     requestVersion: 0,
     searching: false,
     resultsMatchFilters: false,
@@ -2196,71 +2199,128 @@
     loadEventNeighbors(entry, updatedCard);
   }
 
-  function currentFiltersMatch(entry) {
-    const query = elements.query.value.trim().toLowerCase();
-    const haystack = `${entry.raw || ''} ${entry.message || ''} ${JSON.stringify(entry.fields || {})}`.toLowerCase();
-    if (query && !query.split(/\s+/).every((term) => haystack.includes(term.toLowerCase()))) return false;
-    if (elements.level.value && String(entry.level || '').toLowerCase() !== elements.level.value.toLowerCase()) return false;
-    if (elements.source.value && String(entry.source || '') !== elements.source.value) return false;
-    if (elements.field.value.trim()) {
-      const key = elements.field.value.trim();
-      const value = entry.fields?.[key];
-      if (value === undefined) return false;
-      if (elements.value.value.trim() && !String(typeof value === 'object' ? JSON.stringify(value) : value).toLowerCase().includes(elements.value.value.trim().toLowerCase())) return false;
-    }
-    const timestamp = String(entry.timestamp || '');
-    if (elements.from.value && (!timestamp || timestamp < elements.from.value)) return false;
-    if (elements.to.value && (!timestamp || timestamp > elements.to.value)) return false;
-    return true;
+  function tailStatusMessage(tailers) {
+    const messages = asArray(tailers).flatMap((tailer) => {
+      const source = String(tailer.source || '日志文件');
+      const status = String(tailer.event?.status || tailer.status || 'watching');
+      if (status === 'missing') return [`${source} 暂时无法读取，文件恢复后会继续读取新增日志`];
+      if (status === 'unreadable' || status === 'read_error') return [`${source} 暂时无法读取，恢复访问后会继续读取新增日志`];
+      if (status === 'replaced') return [`${source} 已轮转，正在继续读取新文件`];
+      if (status === 'truncated') return [`${source} 已截断，正在从文件开头继续读取`];
+      return [];
+    });
+    return messages.join('；');
   }
 
   async function pollTail() {
     if (!state.tailing) return;
+    let nextDelay = 1200;
     try {
-      const params = new URLSearchParams({ after: String(state.lastTailId) });
-      if (state.untimestampedOnly) params.set('untimestamped', '1');
+      const filterVersion = state.requestVersion;
+      const filters = queryParams();
+      const params = new URLSearchParams({ after: String(state.lastTailId), limit: '250' });
+      if (state.tailAckGeneration) params.set('ack_generation', String(state.tailAckGeneration));
       const response = await api(`/api/tail?${params}`);
       if (!state.tailing) return;
-      const incoming = asArray(response.results);
-      if (incoming.length) {
-        for (const entry of incoming) state.lastTailId = Math.max(state.lastTailId, number(entry.id));
-        state.tailCount += incoming.length;
-        elements.tailNewCount.hidden = false;
-        elements.tailNewCount.querySelector('strong').textContent = formatCount(state.tailCount);
-        if (state.tailPaused) {
-          state.tailPending.push(...incoming);
-        } else {
-          const added = appendTailEntries(incoming);
-          if (added.length) renderResults();
-          if (added.length && elements.followLatest.checked) scrollToLatest();
-        }
-        elements.indexStatus.textContent = state.tailPaused
-          ? `已缓存 ${formatCount(state.tailPending.length)} 条新日志，等待继续`
-          : `实时载入 ${formatCount(incoming.length)} 条新日志`;
-        elements.updatedAt.textContent = `刚刚更新 · ${new Date().toLocaleTimeString('zh-CN')}`;
-        loadLevelInsights();
+      const scanned = asArray(response.results);
+      const scanEnd = Number(response.next_after);
+      nextDelay = response.has_more ? 20 : 1200;
+
+      const tailers = asArray(response.tailers);
+      state.tailAckGeneration = Math.max(
+        state.tailAckGeneration,
+        ...tailers.map((tailer) => number(tailer.event?.generation)),
+      );
+      const tailStatus = tailStatusMessage(tailers);
+      if (tailStatus) {
+        state.tailStatusMessage = tailStatus;
+        state.tailStatusMessageUntil = Date.now() + 5000;
+      } else if (Date.now() >= state.tailStatusMessageUntil
+        && tailers.every((tailer) => String(tailer.status || 'watching') === 'watching')) {
+        state.tailStatusMessage = '';
       }
+
+      if (!scanned.length) {
+        if (Number.isFinite(scanEnd)) state.lastTailId = Math.max(state.lastTailId, scanEnd);
+      } else if (filterVersion === state.requestVersion) {
+        const matchingParams = new URLSearchParams(filters);
+        matchingParams.set('ids', scanned.map((entry) => String(entry.id)).join(','));
+        matchingParams.set('limit', '1000');
+        matchingParams.set('offset', '0');
+        const matches = await api(`/api/search?${matchingParams}`);
+        if (!state.tailing) return;
+        const incoming = asArray(matches.results);
+        if (filterVersion !== state.requestVersion) {
+          nextDelay = 20;
+          return;
+        }
+        if (Number.isFinite(scanEnd)) state.lastTailId = Math.max(state.lastTailId, scanEnd);
+        else state.lastTailId = Math.max(state.lastTailId, ...scanned.map((entry) => number(entry.id)));
+        let changed = { added: [], updated: [] };
+        if (state.tailPaused) {
+          queueTailEntries(incoming);
+        } else {
+          changed = appendTailEntries(incoming);
+          if (changed.updated.length || changed.added.length) {
+            state.resultsMatchFilters = true;
+            updateFilteredExportButtons();
+            renderResults();
+            if (changed.added.length && elements.followLatest.checked) scrollToLatest();
+          }
+        }
+        if (changed.added.length) {
+          recordTailAdded(changed.added);
+          loadLevelInsights();
+        }
+      }
+      updateTailStatus();
       clearError();
     } catch (error) {
       elements.updatedAt.textContent = '跟随连接中断';
       showError(`实时跟随暂时无法读取新日志：${error.message}`);
     } finally {
-      if (state.tailing) state.tailTimer = window.setTimeout(pollTail, 1200);
+      if (state.tailing) state.tailTimer = window.setTimeout(pollTail, nextDelay);
     }
   }
 
   function appendTailEntries(entries) {
     const added = [];
+    const updated = [];
     for (const entry of entries) {
-      if (!state.results.some((current) => number(current.id) === number(entry.id)) && currentFiltersMatch(entry)) {
+      const existingIndex = state.results.findIndex((current) => number(current.id) === number(entry.id));
+      if (existingIndex < 0) {
         state.results.push(entry);
         state.total += 1;
         added.push(entry);
+      } else if (entry.event) {
+        state.results[existingIndex] = entry;
+        updated.push(entry);
       }
     }
     state.results.sort((left, right) => number(left.id) - number(right.id));
     if (state.results.length > 200) state.results.splice(0, state.results.length - 200);
-    return added;
+    return { added, updated };
+  }
+
+  function recordTailAdded(entries) {
+    if (!entries.length) return;
+    state.tailCount += entries.length;
+    elements.tailNewCount.hidden = false;
+    elements.tailNewCount.querySelector('strong').textContent = formatCount(state.tailCount);
+    elements.updatedAt.textContent = `刚刚更新 · ${new Date().toLocaleTimeString('zh-CN')}`;
+  }
+
+  function queueTailEntries(entries) {
+    const pendingById = new Map(state.tailPending.map((entry) => [number(entry.id), entry]));
+    for (const entry of entries) pendingById.set(number(entry.id), entry);
+    state.tailPending = [...pendingById.values()].sort((left, right) => number(left.id) - number(right.id));
+  }
+
+  function updateTailStatus() {
+    const status = state.tailPaused
+      ? `实时追踪已暂停，已缓存 ${formatCount(state.tailPending.length)} 条匹配日志`
+      : state.tailStatusMessage || '正在跟随新增日志';
+    elements.indexStatus.textContent = status;
   }
 
   function scrollToLatest() {
@@ -2274,20 +2334,21 @@
     if (!state.tailPaused && state.tailPending.length) {
       const pending = state.tailPending;
       state.tailPending = [];
-      const added = appendTailEntries(pending);
-      if (added.length) {
+      const changed = appendTailEntries(pending);
+      if (changed.added.length || changed.updated.length) {
         renderResults();
         loadLevelInsights();
-        if (elements.followLatest.checked) scrollToLatest();
+        if (changed.added.length && elements.followLatest.checked) scrollToLatest();
       }
+      recordTailAdded(changed.added);
     }
-    elements.indexStatus.textContent = state.tailPaused ? '实时追踪已暂停，仍在收取并缓存新日志' : '正在跟随新增日志';
+    updateTailStatus();
   }
 
   function toggleTail() {
     state.tailing = !state.tailing;
     elements.tail.setAttribute('aria-pressed', String(state.tailing));
-    elements.tail.querySelector('span:last-child').textContent = state.tailing ? '停止追踪' : '开始实时追踪';
+    elements.tail.querySelector('span:last-child').textContent = state.tailing ? '停止实时追踪' : '开始实时追踪';
     elements.insightsLive.hidden = !state.tailing;
     if (state.tailing) loadLevelInsights();
     if (state.tailTimer) window.clearTimeout(state.tailTimer);
@@ -2305,17 +2366,18 @@
       if (state.tailPaused && state.tailPending.length) {
         const pending = state.tailPending;
         state.tailPending = [];
-        const added = appendTailEntries(pending);
-        if (added.length) {
+        const changed = appendTailEntries(pending);
+        if (changed.added.length || changed.updated.length) {
           renderResults();
           loadLevelInsights();
-          if (elements.followLatest.checked) scrollToLatest();
+          if (changed.added.length && elements.followLatest.checked) scrollToLatest();
         }
+        recordTailAdded(changed.added);
       }
       state.tailPaused = false;
       elements.tailPause.disabled = true;
       elements.tailPause.textContent = '暂停';
-      elements.indexStatus.textContent = '实时跟随已暂停';
+      elements.indexStatus.textContent = '实时追踪已停止';
     }
   }
 

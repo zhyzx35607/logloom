@@ -7,7 +7,7 @@ Logloom 是一个本地优先的日志排查工作台。它从命令行读取普
 - 按关键词、级别、来源、时间范围和 JSON 字段组合筛选日志。
 - 查看级别统计、时间分布、错误分组和异常堆栈。
 - 展开命中行的前后文，并保留来源文件和原始行号。
-- 跟随文件追加内容，也可以从标准输入接收日志。
+- 跟随文件追加内容，按当前筛选实时查看新增日志，也可以从标准输入接收持续日志。
 - 通过 `request_id` 或 `trace_id` 串联跨文件请求轨迹。
 - 比较两次运行的日志，收藏线索并保存常用搜索。
 - 导出带上下文的 Markdown 诊断报告，或导出 JSONL 和 CSV 数据。
@@ -108,6 +108,27 @@ logloom --check ./app.log
 
 请求标识按字段和值精确匹配。相似值例如 `demo-order-101` 和 `demo-order-1010` 会分别处理，消息正文中偶然出现的编号不会自动关联。
 
+## 实时查看与实时筛选
+
+实时查看由“输入端持续接收”和“网页端轮询展示”两部分组成。启动工作台后，文件会先载入当前内容；后台随后约每 400 毫秒检查文件是否有追加内容，只把已经写完整换行的记录加入索引。网页开始实时追踪后，约每 1.2 秒通过 `/api/tail` 查询新增记录。文件被截断后会从头读取，来源和原始行号仍会保留在结果中。
+
+常用启动方式
+
+```sh
+# 同时跟随多个文件，打开网页后自动开始实时追踪
+logloom --follow ./app.log ./worker.log
+
+# 不自动打开浏览器，复制终端打印的地址到浏览器
+logloom --follow --no-open ./app.log
+
+# 跟随持续写入标准输入的容器日志，来源名称为 stdin
+docker logs -f my-service 2>&1 | logloom -
+```
+
+打开网页后，可以先设置关键词、级别、来源、时间范围和 JSON 字段筛选，再点击“开始实时追踪”。之后到达的新记录会按当前筛选条件判断，匹配记录会追加到结果区；实时结果最多保留最近 200 条。点击“暂停”只暂停页面展示，工作台仍会接收并缓存新日志；点击“继续”会批量显示缓存记录。“跟随最新”开启时，新增结果会自动滚动到列表底部。
+
+`--follow` 和网页上的“开始实时追踪”不是同一个开关：`--follow` 会让启动地址带上 `?follow=1`，网页加载后自动开启实时轮询；网页按钮则可以在工作台运行期间随时开始或停止展示轮询。即使不使用 `--follow`，启动工作台时文件追加读取和标准输入读取也会在后台运行。
+
 ## CLI 参数速查
 
 ### 普通启动和筛选
@@ -125,7 +146,7 @@ logloom - [选项]
 | `--level-stats` | 输出级别数量和可识别时间范围内的峰值 |
 | `--context-before <N>` | 每条命中记录前显示同一来源的 `N` 条记录 |
 | `--context-after <N>` | 每条命中记录后显示同一来源的 `N` 条记录 |
-| `--follow` | 启动后跟随文件追加内容 |
+| `--follow` | 让网页打开后自动开始实时追踪；文件追加读取仍由工作台后台处理 |
 | `--no-open` | 启动工作台但不自动打开浏览器 |
 | `--check` | 载入并验证后退出 |
 
@@ -431,7 +452,7 @@ target/release/logloom \
 
 ![错误分组对应的原始日志上下文](examples/error_groups/screenshots/error-groups-context.png)
 
-运行错误分组和导航烟雾测试需要 Rust、Python 3、Playwright for Python 及 Chromium
+运行错误分组和时间峰值导航烟雾测试需要 Rust、Python 3、Playwright for Python 及 Chromium
 
 ```sh
 python3 -m pip install playwright
@@ -439,7 +460,6 @@ python3 -m playwright install chromium
 cargo build --release --bin logloom
 python3 scripts/smoke_error_groups.py \
   --screenshots-dir examples/error_groups/screenshots
-python3 scripts/smoke_group_navigation.py
 bash scripts/smoke_time_spike_navigation.sh
 ```
 

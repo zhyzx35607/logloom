@@ -3,6 +3,7 @@ use logloom::{
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
     error_groups::{error_groups, matches_error_group, ErrorGroup},
     filtered_log_export::{render_csv, render_jsonl},
+    live_tail::{LiveTail, TailStatus},
     log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
@@ -16,7 +17,7 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Cursor, Read};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
@@ -32,8 +33,25 @@ type SharedState = Arc<RwLock<AppState>>;
 struct AppState {
     store: LogStore,
     sources: Vec<String>,
+    tailers: Vec<TailerStatus>,
+    tailer_generation: u64,
     bookmarks: BookmarkStore,
     saved_searches: SavedSearchStore,
+}
+
+#[derive(Serialize)]
+struct TailerEvent {
+    generation: u64,
+    status: TailStatus,
+    offset: u64,
+}
+
+#[derive(Serialize)]
+struct TailerStatus {
+    source: String,
+    status: TailStatus,
+    offset: u64,
+    event: Option<TailerEvent>,
 }
 
 struct Options {
@@ -69,7 +87,8 @@ fn run() -> Result<(), String> {
 
     let mut store = LogStore::new();
     let mut sources = Vec::new();
-    let mut file_paths = Vec::new();
+    let mut file_tailers = Vec::new();
+    let mut tailers = Vec::new();
     let mut loaded_files = HashSet::new();
     let mut stdin_seen = false;
     for source in &options.paths {
@@ -108,12 +127,17 @@ fn run() -> Result<(), String> {
                 .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
             let line_number = store.entries.len() - first_entry;
             sources.push(source.clone());
-            file_paths.push(TailSource {
+            file_tailers.push(LiveTail::new(
                 path,
-                source,
-                offset: snapshot_len,
+                source.clone(),
+                snapshot_len,
                 line_number,
-                pending: Vec::new(),
+            ));
+            tailers.push(TailerStatus {
+                source,
+                status: TailStatus::Watching,
+                offset: snapshot_len,
+                event: None,
             });
         }
     }
@@ -147,6 +171,8 @@ fn run() -> Result<(), String> {
     let state = Arc::new(RwLock::new(AppState {
         store,
         sources,
+        tailers,
+        tailer_generation: 0,
         bookmarks,
         saved_searches,
     }));
@@ -162,7 +188,7 @@ fn run() -> Result<(), String> {
         format!("http://{address}/")
     };
 
-    start_file_tailers(file_paths, Arc::clone(&state));
+    start_file_tailers(file_tailers, Arc::clone(&state));
     if stdin_seen {
         start_stdin_reader(Arc::clone(&state));
     }
@@ -459,67 +485,77 @@ fn check_store(store: &LogStore) -> Result<(), String> {
     Ok(())
 }
 
-fn start_file_tailers(mut tailers: Vec<TailSource>, state: SharedState) {
+fn start_file_tailers(mut tailers: Vec<LiveTail>, state: SharedState) {
     if tailers.is_empty() {
         return;
     }
     thread::spawn(move || loop {
-        for tailer in &mut tailers {
-            read_appended_lines(tailer, &state);
+        for (index, tailer) in tailers.iter_mut().enumerate() {
+            let report = tailer.poll();
+            let mut app_state = state.write().unwrap();
+            let AppState {
+                store,
+                tailers: statuses,
+                tailer_generation,
+                ..
+            } = &mut *app_state;
+            for record in report.records {
+                store.append_line(record.source, record.line_number, record.raw);
+            }
+            if let Some(status) = statuses.get_mut(index) {
+                update_tailer_status(status, report.status, report.offset, tailer_generation);
+            }
         }
         thread::sleep(Duration::from_millis(400));
     });
 }
 
-struct TailSource {
-    path: PathBuf,
-    source: String,
+fn update_tailer_status(
+    tailer: &mut TailerStatus,
+    status: TailStatus,
     offset: u64,
-    line_number: usize,
-    pending: Vec<u8>,
+    generation: &mut u64,
+) {
+    let is_new_issue = status != TailStatus::Watching && status != tailer.status;
+    tailer.status = status.clone();
+    tailer.offset = offset;
+    if is_new_issue {
+        *generation = generation.saturating_add(1);
+        tailer.event = Some(TailerEvent {
+            generation: *generation,
+            status,
+            offset,
+        });
+    }
 }
 
-fn read_appended_lines(tailer: &mut TailSource, state: &SharedState) {
-    let Ok(metadata) = fs::metadata(&tailer.path) else {
+fn acknowledge_tailer_events(tailers: &mut [TailerStatus], generation: Option<u64>) {
+    let Some(generation) = generation else {
         return;
     };
-    if metadata.len() < tailer.offset {
-        tailer.offset = 0;
-        tailer.line_number = 0;
-        tailer.pending.clear();
-    }
-    let Ok(mut file) = File::open(&tailer.path) else {
-        return;
-    };
-    if file.seek(SeekFrom::Start(tailer.offset)).is_err() {
-        return;
-    }
-    let mut appended = Vec::new();
-    if file.read_to_end(&mut appended).is_err() {
-        return;
-    }
-    tailer.offset += appended.len() as u64;
-    tailer.pending.extend(appended);
-
-    let mut consumed = 0;
-    for end in 0..tailer.pending.len() {
-        if tailer.pending[end] == b'\n' {
-            let mut line = String::from_utf8_lossy(&tailer.pending[consumed..end]).into_owned();
-            if line.ends_with('\r') {
-                line.pop();
-            }
-            tailer.line_number += 1;
-            state.write().unwrap().store.append_line(
-                tailer.source.clone(),
-                tailer.line_number,
-                line,
-            );
-            consumed = end + 1;
+    for tailer in tailers {
+        if tailer
+            .event
+            .as_ref()
+            .is_some_and(|event| event.generation <= generation)
+        {
+            tailer.event = None;
         }
     }
-    if consumed > 0 {
-        tailer.pending.drain(..consumed);
-    }
+}
+
+fn tail_page(store: &LogStore, after: isize, limit: usize) -> (Vec<&LogEntry>, isize, bool) {
+    let limit = limit.clamp(1, 1000);
+    let scanned = store
+        .entries
+        .iter()
+        .filter(|entry| entry.id as isize > after)
+        .take(limit.saturating_add(1))
+        .collect::<Vec<_>>();
+    let has_more = scanned.len() > limit;
+    let results = scanned.into_iter().take(limit).collect::<Vec<_>>();
+    let next_after = results.last().map_or(after, |entry| entry.id as isize);
+    (results, next_after, has_more)
 }
 
 fn start_stdin_reader(state: SharedState) {
@@ -969,25 +1005,13 @@ fn serve_request(mut request: Request, state: &SharedState) {
                         }
                         _ => true,
                     };
+                    let selected = selected_ids
+                        .as_ref()
+                        .is_none_or(|ids| search_result_matches_ids(result, ids));
                     let result_id = result
                         .get("id")
                         .and_then(serde_json::Value::as_u64)
                         .and_then(|id| usize::try_from(id).ok());
-                    let selected = selected_ids.as_ref().is_none_or(|ids| {
-                        result_id.is_some_and(|id| ids.contains(&id))
-                            || result
-                                .get("event")
-                                .and_then(|event| event.get("lines"))
-                                .and_then(serde_json::Value::as_array)
-                                .is_some_and(|lines| {
-                                    lines.iter().any(|line| {
-                                        line.get("id")
-                                            .and_then(serde_json::Value::as_u64)
-                                            .and_then(|id| usize::try_from(id).ok())
-                                            .is_some_and(|id| ids.contains(&id))
-                                    })
-                                })
-                    });
                     let timestamp_matches = !only_untimestamped
                         || result_id
                             .and_then(|id| state.store.entries.get(id))
@@ -1243,17 +1267,38 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .get("after")
                 .and_then(|value| value.parse::<isize>().ok())
                 .unwrap_or(-1);
-            let untimestamped_only = untimestamped_only(&query);
-            let state = state.read().unwrap();
-            let results = state
-                .store
-                .entries
+            let limit = query
+                .get("limit")
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(1000)
+                .clamp(1, 1000);
+            let ack_generation = query
+                .get("ack_generation")
+                .and_then(|value| value.parse::<u64>().ok());
+            let mut state = state.write().unwrap();
+            acknowledge_tailer_events(&mut state.tailers, ack_generation);
+            let (results, next_after, has_more) = tail_page(&state.store, after, limit);
+            let tailers = state
+                .tailers
                 .iter()
-                .filter(|entry| {
-                    entry.id as isize > after && (!untimestamped_only || is_untimestamped(entry))
+                .map(|tailer| {
+                    json!({
+                        "source": tailer.source,
+                        "status": tailer.status,
+                        "offset": tailer.offset,
+                        "event": tailer.event,
+                    })
                 })
                 .collect::<Vec<_>>();
-            respond(request, json_response(&json!({"results": results})));
+            respond(
+                request,
+                json_response(&json!({
+                    "results": results,
+                    "next_after": next_after,
+                    "has_more": has_more,
+                    "tailers": tailers,
+                })),
+            );
         }
         (Method::Get, "/api/export") => {
             let format = query.get("format").map(String::as_str).unwrap_or("csv");
@@ -1599,6 +1644,26 @@ fn result_matches_error_group(
     })
 }
 
+fn search_result_matches_ids(result: &serde_json::Value, selected_ids: &HashSet<usize>) -> bool {
+    result
+        .get("id")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|id| usize::try_from(id).ok())
+        .is_some_and(|id| selected_ids.contains(&id))
+        || result
+            .get("event")
+            .and_then(|event| event.get("lines"))
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|lines| {
+                lines.iter().any(|line| {
+                    line.get("id")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|id| usize::try_from(id).ok())
+                        .is_some_and(|id| selected_ids.contains(&id))
+                })
+            })
+}
+
 fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec<usize> {
     let selected_ids = query.get("ids").map(|value| {
         value
@@ -1881,8 +1946,12 @@ fn open_browser(url: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{filtered_error_groups, LogStore};
-    use std::collections::HashMap;
+    use super::{
+        acknowledge_tailer_events, event_aware_search, filtered_error_groups,
+        search_result_matches_ids, tail_page, update_tailer_status, LogStore, TailerStatus,
+    };
+    use logloom::{live_tail::TailStatus, SearchFilter};
+    use std::collections::{HashMap, HashSet};
 
     fn query(filters: &[(&str, &str)]) -> HashMap<String, String> {
         filters
@@ -1919,6 +1988,135 @@ mod tests {
             r#"{"timestamp":"2026-12-12T09:00:00Z","level":"FATAL","msg":"RuntimeError: request_id=req-5 failed","owner":"green"}"#,
         );
         store
+    }
+
+    #[test]
+    fn tail_page_advances_cursor_without_skipping_rows() {
+        let mut store = LogStore::new();
+        for line_number in 1..=5 {
+            store.append_line("api.log", line_number, format!("line {line_number}"));
+        }
+
+        let (first_page, next_after, has_more) = tail_page(&store, -1, 2);
+        assert_eq!(
+            first_page.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [0, 1]
+        );
+        assert_eq!(next_after, 1);
+        assert!(has_more);
+
+        let (second_page, next_after, has_more) = tail_page(&store, next_after, 2);
+        assert_eq!(
+            second_page.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [2, 3]
+        );
+        assert_eq!(next_after, 3);
+        assert!(has_more);
+
+        let (last_page, next_after, has_more) = tail_page(&store, next_after, 2);
+        assert_eq!(
+            last_page.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [4]
+        );
+        assert_eq!(next_after, 4);
+        assert!(!has_more);
+
+        let (empty_page, next_after, has_more) = tail_page(&store, next_after, 2);
+        assert!(empty_page.is_empty());
+        assert_eq!(next_after, 4);
+        assert!(!has_more);
+    }
+
+    #[test]
+    fn tail_page_caps_results_at_one_thousand_and_reports_more_rows() {
+        let mut store = LogStore::new();
+        for line_number in 1..=1005 {
+            store.append_line("api.log", line_number, format!("line {line_number}"));
+        }
+
+        let (first_page, next_after, has_more) = tail_page(&store, -1, 5000);
+        assert_eq!(first_page.len(), 1000);
+        assert_eq!(first_page.first().map(|entry| entry.id), Some(0));
+        assert_eq!(first_page.last().map(|entry| entry.id), Some(999));
+        assert_eq!(next_after, 999);
+        assert!(has_more);
+
+        let (last_page, next_after, has_more) = tail_page(&store, next_after, 5000);
+        assert_eq!(last_page.len(), 5);
+        assert_eq!(last_page.first().map(|entry| entry.id), Some(1000));
+        assert_eq!(last_page.last().map(|entry| entry.id), Some(1004));
+        assert_eq!(next_after, 1004);
+        assert!(!has_more);
+    }
+
+    #[test]
+    fn event_search_matches_selected_ids_from_non_root_event_lines() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 1, "Traceback (most recent call last):");
+        store.append_line("api.log", 2, "  File \"worker.py\", line 8, in run");
+        store.append_line("api.log", 3, "    return parse(value)");
+        store.append_line("api.log", 4, "ValueError: bad value");
+
+        let (_, results) = event_aware_search(
+            &store,
+            &SearchFilter {
+                query: "ValueError: bad value".to_string(),
+                ..SearchFilter::default()
+            },
+            None,
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["id"], 0);
+        assert_eq!(results[0]["event"]["lines"][3]["id"], 3);
+        assert!(search_result_matches_ids(&results[0], &HashSet::from([3])));
+        assert!(!search_result_matches_ids(&results[0], &HashSet::from([4])));
+    }
+
+    #[test]
+    fn tailer_events_persist_until_matching_generation_is_acknowledged() {
+        let tailer = TailerStatus {
+            source: "api.log".to_string(),
+            status: TailStatus::Watching,
+            offset: 10,
+            event: None,
+        };
+        let mut tailers = [tailer];
+        let mut generation = 0;
+
+        update_tailer_status(&mut tailers[0], TailStatus::Missing, 10, &mut generation);
+        assert_eq!(generation, 1);
+        update_tailer_status(&mut tailers[0], TailStatus::Missing, 12, &mut generation);
+        update_tailer_status(&mut tailers[0], TailStatus::Watching, 12, &mut generation);
+        assert_eq!(tailers[0].status, TailStatus::Watching);
+        assert_eq!(tailers[0].offset, 12);
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.generation),
+            Some(1)
+        );
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.status.clone()),
+            Some(TailStatus::Missing)
+        );
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.offset),
+            Some(10)
+        );
+
+        acknowledge_tailer_events(&mut tailers, None);
+        assert!(tailers[0].event.is_some());
+        acknowledge_tailer_events(&mut tailers, Some(0));
+        assert!(tailers[0].event.is_some());
+        acknowledge_tailer_events(&mut tailers, Some(1));
+        assert!(tailers[0].event.is_none());
+
+        update_tailer_status(&mut tailers[0], TailStatus::Missing, 12, &mut generation);
+        acknowledge_tailer_events(&mut tailers, Some(1));
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.generation),
+            Some(2)
+        );
+        acknowledge_tailer_events(&mut tailers, Some(2));
+        assert!(tailers[0].event.is_none());
     }
 
     #[test]
