@@ -13,6 +13,7 @@ pub mod log_bookmarks;
 pub mod log_comparison;
 pub mod log_diff;
 pub mod log_level_insights;
+pub mod live_tail;
 pub mod multiline_events;
 pub mod request_threads;
 pub mod request_timeline;
