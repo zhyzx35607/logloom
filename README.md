@@ -280,6 +280,7 @@ logloom export ./api.jsonl ./worker.log \
 JSONL 每行是一条结构化记录。CSV 列固定为 `id`、`source`、`line_number`、`timestamp`、`level`、`message`、`raw` 和 `fields`。来源保留输入路径，标准输入显示为 `stdin`，行号保留原文件行号。结果按输入文件和文件内原始顺序输出，不按时间重新排序。
 
 网页中的 JSONL 和 CSV 下载使用当前关键词、级别、来源、时间和字段筛选，并导出全部匹配记录。
+在网页结果区先设置筛选条件，再点击“导出 CSV”，即可把当前筛选结果交给表格工具分析；文件保留来源路径、原始行号、时间、级别和原始日志内容，不会导出未匹配记录。
 
 ## 从网页结果回到 CLI 和原始日志
 
@@ -495,9 +496,10 @@ cargo build --release
 python3 scripts/smoke_log_context.py target/release/logloom
 python3 scripts/smoke_error_summary.py --binary target/release/logloom
 bash scripts/smoke_filtered_log_export.sh
+python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
 bash scripts/smoke_log_context.sh
 bash tests/e2e.sh target/release/logloom
 python3 scripts/smoke_request_trace.py
 ```
 
-`smoke_log_context.py` 使用临时日志实跑 CLI，验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出内容，并确认输入日志未被修改。`smoke_filtered_log_export.sh` 会验证 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果；`smoke_log_context.sh` 保留既有上下文检查。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_log_context.py` 使用临时日志实跑 CLI，验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出内容，并确认输入日志未被修改。`smoke_filtered_log_export.sh` 会验证 CLI 的 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果；`smoke_filtered_log_csv_export.py` 会启动真实本地工作台，通过 HTTP 对照筛选查询和 CSV 下载，核对当前筛选范围、文件名、来源、行号、时间、级别及原始内容。`smoke_log_context.sh` 保留既有上下文检查；`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
