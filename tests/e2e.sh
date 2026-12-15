@@ -1118,7 +1118,7 @@ assert "api(`/api/timeline?${timelineParams()}`)" in javascript and 'timeline-bu
 assert 'id="timeline-granularity"' in html and 'id="timeline-untimestamped"' in html, \
     '网页缺少时间轴粒度或无时间戳筛选控件'
 for behavior in (
-    'values.granularity = elements.timelineGranularity.value',
+    "params.set('granularity', elements.timelineGranularity.value)",
     "untimestamped: state.untimestampedOnly ? '1' : ''",
     "elements.timelineGranularity.addEventListener('change', () => {",
     "elements.timelineUntimestamped.addEventListener('click'",
