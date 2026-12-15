@@ -146,6 +146,7 @@
     requestTrailTools: document.querySelector('#request-trail-tools'),
     requestTrailForm: document.querySelector('#request-trail-form'),
     requestTrailId: document.querySelector('#request-trail-id'),
+    requestTrailKind: document.querySelector('#request-trail-kind'),
     requestTrailPattern: document.querySelector('#request-trail-pattern'),
     requestTrailStatus: document.querySelector('#request-trail-status'),
     requestTrailEvents: document.querySelector('#request-trail-events'),
@@ -1182,10 +1183,12 @@
       : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号或文本提取正则</span></div>';
   }
 
-  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true, kind = '' } = {}) {
+  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true, kind = elements.requestTrailKind.value } = {}) {
     const id = String(requestId || '').trim();
     if (!id) return;
+    const selectedKind = kind === 'request_id' || kind === 'trace_id' ? kind : '';
     elements.requestTrailId.value = id;
+    elements.requestTrailKind.value = selectedKind;
     elements.requestTrailTools.open = true;
     elements.requestTrailStatus.textContent = '正在查询已载入日志…';
     elements.requestTrailEvents.innerHTML = '';
@@ -1193,8 +1196,11 @@
     elements.requestTrailExport.hidden = true;
     const version = ++state.requestTrailVersion;
     const params = new URLSearchParams({ id });
-    if (usePattern && elements.requestTrailPattern.value.trim()) params.set('pattern', elements.requestTrailPattern.value.trim());
-    if (kind === 'request_id' || kind === 'trace_id') params.set('kind', kind);
+    if (selectedKind) {
+      params.set('kind', selectedKind);
+    } else if (usePattern && elements.requestTrailPattern.value.trim()) {
+      params.set('pattern', elements.requestTrailPattern.value.trim());
+    }
     try {
       const trail = await api(`/api/request-trail?${params}`);
       if (version !== state.requestTrailVersion) return;
@@ -2203,7 +2209,7 @@
   });
   elements.requestTrailForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    loadRequestTrail();
+    loadRequestTrail(undefined, { kind: elements.requestTrailKind.value });
   });
   elements.requestTrailExport.addEventListener('click', exportRequestTrail);
   elements.requestContextView.addEventListener('click', (event) => {

@@ -45,7 +45,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_request(&args[1..])?;
         return Ok(true);
     }
-    if matches!(command, "request-trail" | "trail" | "请求轨迹") {
+    if matches!(
+        command,
+        "request-trail" | "trail" | "请求轨迹" | "request-timeline" | "timeline" | "请求时间线"
+    ) {
         run_request_trail(&args[1..])?;
         return Ok(true);
     }
@@ -531,7 +534,7 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
             }
             value if value.starts_with('-') => {
                 return Err(format!(
-                    "未知请求轨迹选项：{value}\n运行 `logloom request-trail --help` 查看用法"
+                    "未知请求轨迹选项：{value}\n运行 `logloom request-trail --help`（或 `request-timeline --help`）查看用法"
                 ));
             }
             value if request_id.is_none() => request_id = Some(value.to_string()),
@@ -544,7 +547,7 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let request_id = request_id.ok_or_else(|| {
-        "请求轨迹命令需要编号和至少一个日志文件；运行 `logloom request-trail --help` 查看用法"
+        "请求轨迹命令需要编号和至少一个日志文件；运行 `logloom request-trail --help`（或 `request-timeline --help`）查看用法"
             .to_string()
     })?;
     if files.is_empty() {
@@ -636,7 +639,7 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
 
 fn print_request_trail_help() {
     println!(
-        "logloom request-trail — 汇总一次请求散落在多个日志文件中的完整经过\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-trail trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求轨迹 req-42 ./app.jsonl ./worker.jsonl --json"
+        "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n别名：trail、timeline、请求轨迹、请求时间线\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n  logloom request-timeline <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-timeline trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求时间线 req-42 ./app.jsonl ./worker.jsonl --json"
     );
 }
 

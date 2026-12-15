@@ -234,10 +234,10 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .keyboard-hint { display: flex; align-items: center; gap: 5px; }
 .request-trail-tools { padding: 10px 12px; margin-bottom: 12px; border: 1px solid #e6eaf0; border-radius: 7px; background: #fff; }
 .request-trail-tools > summary { color: #596476; font-size: 10px; font-weight: 600; cursor: pointer; }
-.request-trail-form { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.4fr) auto; align-items: end; gap: 9px; padding-top: 11px; }
+.request-trail-form { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(120px, .8fr) minmax(180px, 1.4fr) auto; align-items: end; gap: 9px; padding-top: 11px; }
 .request-trail-form label { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: #8791a0; font-size: 9px; }
-.request-trail-form input { width: 100%; height: 34px; min-width: 0; padding: 0 8px; border: 1px solid #e2e7ed; border-radius: 5px; outline: none; color: #596476; background: #fff; font-size: 10px; }
-.request-trail-form input:focus { border-color: #8caef6; }
+.request-trail-form input, .request-trail-form select { width: 100%; height: 34px; min-width: 0; padding: 0 8px; border: 1px solid #e2e7ed; border-radius: 5px; outline: none; color: #596476; background: #fff; font-size: 10px; }
+.request-trail-form input:focus, .request-trail-form select:focus { border-color: #8caef6; }
 .request-trail-form small { grid-column: 1 / -1; color: #9ba4b0; font-size: 9px; }
 .request-trail-export { margin-top: 8px; }
 .request-trail-status { min-height: 15px; margin: 8px 0; color: #7d8999; font-size: 10px; }

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd -- "$script_dir/.." && pwd)
+
+if [[ -n ${LOGLOOM_BIN:-} ]]; then
+    logloom_bin=$LOGLOOM_BIN
+else
+    target_dir=${CARGO_TARGET_DIR:-target}
+    if [[ $target_dir != /* ]]; then
+        target_dir="$repo_root/$target_dir"
+    fi
+    if [[ -x "$target_dir/debug/logloom" ]]; then
+        logloom_bin="$target_dir/debug/logloom"
+    elif [[ -x "$target_dir/release/logloom" ]]; then
+        logloom_bin="$target_dir/release/logloom"
+    else
+        printf '找不到 logloom 二进制文件，请先构建或设置 LOGLOOM_BIN。\n' >&2
+        exit 1
+    fi
+fi
+
+if [[ ! -x $logloom_bin ]]; then
+    printf 'LOGLOOM_BIN 不可执行：%s\n' "$logloom_bin" >&2
+    exit 1
+fi
+command -v python3 >/dev/null 2>&1 || {
+    printf '验证 JSON 输出需要 python3。\n' >&2
+    exit 1
+}
+
+tmp_parent=${TMPDIR:-/tmp}
+tmp_dir=$(mktemp -d "${tmp_parent%/}/logloom-request-timeline.XXXXXX")
+trap 'rm -rf -- "$tmp_dir"' EXIT
+
+api_log="$tmp_dir/api.jsonl"
+worker_log="$tmp_dir/worker.log"
+trace_log="$tmp_dir/trace.log"
+request_output="$tmp_dir/request.json"
+trace_output="$tmp_dir/trace.json"
+all_output="$tmp_dir/all.json"
+
+cat >"$api_log" <<'LOG'
+{"timestamp":"2026-12-15T10:00:05Z","level":"INFO","request_id":"shared-17","message":"api completed"}
+{"timestamp":"2026-12-15T10:00:06Z","level":"WARN","request_id":"shared-170","message":"near miss"}
+{"level":"INFO","request_id":"shared-17","message":"queued without timestamp"}
+LOG
+cat >"$worker_log" <<'LOG'
+2026-12-15T10:00:01Z INFO request_id=shared-17 worker accepted
+2026-12-15T10:00:02Z INFO request_id=shared-170 worker near miss
+LOG
+cat >"$trace_log" <<'LOG'
+2026-12-15T10:00:03Z INFO trace_id=shared-17 trace observed
+2026-12-15T10:00:04Z INFO request_id=shared-17 worker persisted
+LOG
+
+for input in "$api_log" "$worker_log" "$trace_log"; do
+    sha256sum "$input" >"$input.before"
+done
+
+"$logloom_bin" request-timeline shared-17 "$api_log" "$worker_log" "$trace_log" \
+    --kind request_id --json >"$request_output"
+"$logloom_bin" request-timeline shared-17 "$api_log" "$worker_log" "$trace_log" \
+    --kind trace_id --json >"$trace_output"
+"$logloom_bin" request-timeline shared-17 "$api_log" "$worker_log" "$trace_log" \
+    --json >"$all_output"
+
+python3 - "$request_output" "$trace_output" "$all_output" "$api_log" "$worker_log" "$trace_log" <<'PY'
+import json
+import pathlib
+import sys
+
+request_path, trace_path, all_path, api_path, worker_path, trace_log_path = map(
+    pathlib.Path, sys.argv[1:]
+)
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+request = load(request_path)
+assert request["request_id"] == "shared-17"
+assert [event["timestamp"] for event in request["events"]] == [
+    "2026-12-15T10:00:01Z",
+    "2026-12-15T10:00:04Z",
+    "2026-12-15T10:00:05Z",
+], "request_id 事件没有按跨文件时间升序排列"
+assert [(event["source"], event["line_number"]) for event in request["events"]] == [
+    (str(worker_path), 1),
+    (str(trace_log_path), 2),
+    (str(api_path), 1),
+], "来源文件或原始行号不正确"
+assert [(event["source"], event["line_number"]) for event in request["undated_events"]] == [
+    (str(api_path), 3),
+], "无时间记录没有单独保留"
+assert all("shared-170" not in event["raw"] for event in request["events"] + request["undated_events"]), (
+    "同名字段的相似值被误匹配"
+)
+assert request["events"][1]["interval_seconds"] == 3.0
+assert request["observed_time_span"]["duration_seconds"] == 4.0
+
+trace = load(trace_path)
+assert len(trace["events"]) == 1 and trace["events"][0]["timestamp"] == "2026-12-15T10:00:03Z"
+assert trace["events"][0]["source"] == str(trace_log_path)
+assert trace["undated_events"] == [], "trace_id 精确筛选混入了 request_id 记录"
+
+all_events = load(all_path)
+assert [event["timestamp"] for event in all_events["events"]] == [
+    "2026-12-15T10:00:01Z",
+    "2026-12-15T10:00:03Z",
+    "2026-12-15T10:00:04Z",
+    "2026-12-15T10:00:05Z",
+], "未指定类型时跨类型时间线顺序不正确"
+assert len(all_events["undated_events"]) == 1
+print("JSON 校验通过：跨文件排序、精确匹配、无时间记录、来源行号和原始文本。")
+PY
+
+for input in "$api_log" "$worker_log" "$trace_log"; do
+    sha256sum --check "$input.before" >/dev/null
+done
+
+printf '请求时间线冒烟验证通过：原始日志内容未被修改。\n'
