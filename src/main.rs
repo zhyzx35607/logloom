@@ -10,7 +10,7 @@ use logloom::{
     run_comparison::compare_entries_with_sources,
     time_navigation::parse_timestamp,
     Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearchStore, SearchFilter,
-    VolumeTimelineGranularity,
+    VolumeTimeline, VolumeTimelineGranularity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -52,6 +52,27 @@ struct TailerStatus {
     status: TailStatus,
     offset: u64,
     event: Option<TailerEvent>,
+}
+
+#[derive(Serialize)]
+struct TimelineResponse<'a> {
+    #[serde(flatten)]
+    timeline: &'a VolumeTimeline,
+    metadata: TimelineMetadata,
+}
+
+#[derive(Serialize)]
+struct TimelineMetadata {
+    range: TimelineRange,
+    effective_granularity: VolumeTimelineGranularity,
+    timezone: &'static str,
+    untimestamped_count: usize,
+}
+
+#[derive(Serialize)]
+struct TimelineRange {
+    start: Option<f64>,
+    end: Option<f64>,
 }
 
 struct Options {
@@ -628,27 +649,29 @@ fn serve_request(mut request: Request, state: &SharedState) {
         ),
         (Method::Get, "/api/timeline") => {
             let state = state.read().unwrap();
-            let entries = state
-                .store
-                .search(&timeline_filter(&query))
-                .into_iter()
-                .filter_map(|id| state.store.entries.get(id))
-                .collect::<Vec<_>>();
-            let granularity = match query.get("granularity") {
-                Some(value) => match value.parse::<VolumeTimelineGranularity>() {
-                    Ok(granularity) => granularity,
-                    Err(error) => {
-                        respond(
-                            request,
-                            Response::from_string(error).with_status_code(StatusCode(400)),
-                        );
-                        return;
-                    }
-                },
-                None => recommended_granularity(entries.iter().copied()),
-            };
-            let timeline = logloom::build_volume_timeline(entries.iter().copied(), granularity);
-            respond(request, json_response(&timeline));
+            if query
+                .get("error_level")
+                .filter(|value| !value.is_empty())
+                .is_some()
+                != query
+                    .get("error_message")
+                    .filter(|value| !value.is_empty())
+                    .is_some()
+            {
+                respond(
+                    request,
+                    Response::from_string("错误分组筛选需要同时提供 error_level 和 error_message")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            match filtered_timeline(&state.store, &query) {
+                Ok(timeline) => respond(request, json_response(&timeline_response(&timeline))),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(error).with_status_code(StatusCode(400)),
+                ),
+            }
         }
         (Method::Get, "/api/request-trail" | "/api/request-timeline") => {
             let Some(request_id) = query.get("id").filter(|value| !value.trim().is_empty()) else {
@@ -1718,15 +1741,68 @@ fn is_untimestamped(entry: &LogEntry) -> bool {
         .is_none()
 }
 
-fn timeline_filter(query: &HashMap<String, String>) -> SearchFilter {
-    let optional = |key: &str| query.get(key).filter(|value| !value.is_empty()).cloned();
-    SearchFilter {
-        query: query.get("q").cloned().unwrap_or_default(),
-        level: optional("level"),
-        source: optional("source"),
-        field: optional("field"),
-        value: optional("value"),
-        ..SearchFilter::default()
+fn filtered_timeline(
+    store: &LogStore,
+    query: &HashMap<String, String>,
+) -> Result<VolumeTimeline, String> {
+    let summary_ids = query
+        .get("summary")
+        .filter(|summary| !summary.is_empty())
+        .map(|summary| {
+            let (_, results) = event_aware_search(store, &search_filter(query), Some(summary));
+            results
+                .iter()
+                .flat_map(|result| {
+                    let mut ids = Vec::new();
+                    if let Some(id) = result
+                        .get("id")
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|id| usize::try_from(id).ok())
+                    {
+                        ids.push(id);
+                    }
+                    if let Some(lines) = result
+                        .get("event")
+                        .and_then(|event| event.get("lines"))
+                        .and_then(serde_json::Value::as_array)
+                    {
+                        ids.extend(lines.iter().filter_map(|line| {
+                            line.get("id")
+                                .and_then(serde_json::Value::as_u64)
+                                .and_then(|id| usize::try_from(id).ok())
+                        }));
+                    }
+                    ids
+                })
+                .collect::<HashSet<_>>()
+        });
+    let entries = filtered_search_ids(store, query)
+        .into_iter()
+        .filter(|id| summary_ids.as_ref().is_none_or(|ids| ids.contains(id)))
+        .filter_map(|id| store.entries.get(id))
+        .collect::<Vec<_>>();
+    let granularity = match query.get("granularity") {
+        Some(value) => value.parse::<VolumeTimelineGranularity>()?,
+        None => recommended_granularity(entries.iter().copied()),
+    };
+    Ok(logloom::build_volume_timeline(
+        entries.iter().copied(),
+        granularity,
+    ))
+}
+
+fn timeline_response(timeline: &VolumeTimeline) -> TimelineResponse<'_> {
+    TimelineResponse {
+        timeline,
+        metadata: TimelineMetadata {
+            range: TimelineRange {
+                start: timeline.start,
+                end: timeline.end,
+            },
+            effective_granularity: timeline.granularity,
+            timezone: "UTC",
+            untimestamped_count: timeline.untimestamped_count,
+        },
     }
 }
 
@@ -1947,8 +2023,9 @@ fn open_browser(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::{
-        acknowledge_tailer_events, event_aware_search, filtered_error_groups,
-        search_result_matches_ids, tail_page, update_tailer_status, LogStore, TailerStatus,
+        acknowledge_tailer_events, event_aware_search, filtered_error_groups, filtered_timeline,
+        search_result_matches_ids, tail_page, timeline_response, update_tailer_status, LogStore,
+        TailerStatus,
     };
     use logloom::{live_tail::TailStatus, SearchFilter};
     use std::collections::{HashMap, HashSet};
@@ -2194,5 +2271,87 @@ mod tests {
             (groups[0].count, groups[0].first_id, groups[0].last_id),
             (1, 3, 3)
         );
+    }
+
+    #[test]
+    fn timeline_applies_shared_search_and_error_group_filters() {
+        let store = error_store();
+        let groups = filtered_error_groups(&store, &query(&[]));
+        let value_error = groups
+            .iter()
+            .find(|group| group.error_type == "ValueError")
+            .expect("ValueError group exists");
+
+        let timeline = filtered_timeline(
+            &store,
+            &query(&[
+                ("source", "worker.log"),
+                ("level", "ERROR"),
+                ("from", "2026-12-11"),
+                ("to", "2026-12-11"),
+                ("field", "owner"),
+                ("value", "green"),
+                ("error_level", "ERROR"),
+                ("error_message", &value_error.normalized_message),
+            ]),
+        )
+        .expect("timeline filters are valid");
+
+        assert_eq!(timeline.timestamped_count, 1);
+        assert_eq!(timeline.buckets.len(), 1);
+        assert_eq!(timeline.buckets[0].first_id, Some(2));
+        assert_eq!(timeline.buckets[0].last_id, Some(2));
+    }
+
+    #[test]
+    fn timeline_summary_filter_selects_matching_event_lines() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 1, "Traceback (most recent call last):");
+        store.append_line("api.log", 2, "  File \"worker.py\", line 8, in run");
+        store.append_line("api.log", 3, "    return parse(value)");
+        store.append_line("api.log", 4, "ValueError: bad value");
+
+        let timeline = filtered_timeline(
+            &store,
+            &query(&[
+                ("q", "ValueError: bad value"),
+                ("summary", "ValueError: bad value"),
+            ]),
+        )
+        .expect("timeline filters are valid");
+        assert_eq!(timeline.untimestamped_count, 1);
+        assert_eq!(timeline.untimestamped_ids, [3]);
+
+        let timeline = filtered_timeline(&store, &query(&[("summary", "TypeError: bad value")]))
+            .expect("timeline filters are valid");
+        assert_eq!(timeline.untimestamped_count, 0);
+        assert!(timeline.untimestamped_ids.is_empty());
+    }
+
+    #[test]
+    fn timeline_untimestamped_filter_and_metadata_preserve_response_shape() {
+        let store = error_store();
+        let timeline = filtered_timeline(&store, &query(&[("untimestamped", "true")]))
+            .expect("timeline filters are valid");
+        assert_eq!(timeline.timestamped_count, 0);
+        assert_eq!(timeline.untimestamped_count, 1);
+        assert_eq!(timeline.untimestamped_ids, [3]);
+
+        let response = serde_json::to_value(timeline_response(&timeline))
+            .expect("timeline response serializes");
+        assert_eq!(response["granularity"], "minute");
+        assert!(response["buckets"].as_array().is_some_and(Vec::is_empty));
+        assert_eq!(response["untimestamped_count"], 1);
+        assert_eq!(
+            response["metadata"]["range"]["start"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            response["metadata"]["range"]["end"],
+            serde_json::Value::Null
+        );
+        assert_eq!(response["metadata"]["effective_granularity"], "minute");
+        assert_eq!(response["metadata"]["timezone"], "UTC");
+        assert_eq!(response["metadata"]["untimestamped_count"], 1);
     }
 }

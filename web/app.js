@@ -58,6 +58,11 @@
     timelineSelection: null,
     timelineRangeSnapshot: null,
     timelineVersion: 0,
+    timelineGranularity: 'auto',
+    timelineRangeStart: null,
+    timelineRangeEnd: null,
+    timelineTimestampedCount: 0,
+    timelineTimezone: 'UTC',
     timelineUntimestampedCount: 0,
     untimestampedOnly: false,
     levelInsights: null,
@@ -124,6 +129,7 @@
     timelineChart: document.querySelector('#timeline-chart'),
     timelineUntimestamped: document.querySelector('#timeline-untimestamped'),
     timelineUntimestampedCount: document.querySelector('#timeline-untimestamped-count'),
+    timelineSummary: document.querySelector('#timeline-summary'),
     timelineStatus: document.querySelector('#timeline-status'),
     timelineStart: document.querySelector('#timeline-start'),
     timelineEnd: document.querySelector('#timeline-end'),
@@ -210,12 +216,30 @@
     return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, '0')}`;
   }
 
-  function displayTimelineTime(value) {
+  function displayTimelineTime(value, timeZone = state.timelineTimezone) {
     if (!Number.isFinite(Number(value))) return '';
     return new Date(Number(value) * 1000).toLocaleString('zh-CN', {
       year: 'numeric', month: '2-digit', day: '2-digit',
       hour: '2-digit', minute: '2-digit',
+      timeZone,
     });
+  }
+
+  function normalizeTimelineTimeZone(value) {
+    const timeZone = String(value || 'UTC');
+    try {
+      new Intl.DateTimeFormat('zh-CN', { timeZone }).format(0);
+      return timeZone;
+    } catch {
+      return 'UTC';
+    }
+  }
+
+  function timelineGranularityLabel(value) {
+    const granularity = String(value || '').toLowerCase();
+    if (['minute', 'minutes', 'min'].includes(granularity)) return '分钟';
+    if (['hour', 'hours', 'hr'].includes(granularity)) return '小时';
+    return value ? String(value) : '未知';
   }
 
   function previousFloat(value) {
@@ -499,19 +523,17 @@
   }
 
   function timelineParams() {
-    const params = new URLSearchParams();
-    const values = {
-      q: elements.query.value.trim(),
-      level: elements.level.value,
-      field: elements.field.value.trim(),
-      value: elements.value.value.trim(),
-      source: elements.source.value,
-    };
-    if (elements.timelineGranularity.value !== 'auto') {
-      values.granularity = elements.timelineGranularity.value;
+    const params = queryParams();
+    if (state.timelineSelection && state.timelineRangeSnapshot) {
+      const from = localTimeToUtc(state.timelineRangeSnapshot.from);
+      const to = localTimeToUtc(state.timelineRangeSnapshot.to, true);
+      if (from) params.set('from', from);
+      else params.delete('from');
+      if (to) params.set('to', to);
+      else params.delete('to');
     }
-    for (const [key, value] of Object.entries(values)) {
-      if (value) params.set(key, value);
+    if (elements.timelineGranularity.value !== 'auto') {
+      params.set('granularity', elements.timelineGranularity.value);
     }
     return params;
   }
@@ -896,6 +918,12 @@
     const buckets = state.timelineBuckets;
     renderTimelineControls();
     elements.timelineReset.hidden = !state.timelineSelection;
+    const rangeStart = state.timelineRangeStart ?? buckets[0]?.start;
+    const rangeEnd = state.timelineRangeEnd ?? buckets[buckets.length - 1]?.end;
+    const range = Number.isFinite(Number(rangeStart)) && Number.isFinite(Number(rangeEnd))
+      ? `${displayTimelineTime(rangeStart)} 至 ${displayTimelineTime(rangeEnd)}（结束不含）`
+      : '无可绘制时间范围';
+    elements.timelineSummary.textContent = `范围 ${range} · 粒度 ${timelineGranularityLabel(state.timelineGranularity)} · 时区 ${state.timelineTimezone} · 可识别时间戳 ${formatCount(state.timelineTimestampedCount)} 条 · 未识别时间戳 ${formatCount(state.timelineUntimestampedCount)} 条`;
     if (!buckets.length) {
       elements.timelineChart.innerHTML = '<div class="timeline-empty">没有可识别的时间戳</div>';
       elements.timelineStart.textContent = '';
@@ -903,8 +931,8 @@
       return;
     }
     const maxCount = Math.max(1, ...buckets.map((bucket) => number(bucket.count)));
-    elements.timelineStart.textContent = displayTimelineTime(buckets[0].start);
-    elements.timelineEnd.textContent = displayTimelineTime(buckets[buckets.length - 1].end);
+    elements.timelineStart.textContent = `起点（含）${displayTimelineTime(buckets[0].start)}`;
+    elements.timelineEnd.textContent = `终点（不含）${displayTimelineTime(buckets[buckets.length - 1].end)}`;
     elements.timelineChart.innerHTML = buckets.map((bucket) => {
       const count = number(bucket.count);
       const errors = number(bucket.errors);
@@ -914,7 +942,7 @@
       const selected = Boolean(state.timelineSelection)
         && selectionStart >= number(bucket.start)
         && selectionStart < number(bucket.end);
-      const label = `${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)}：${formatCount(count)} 条日志，异常 ${formatCount(errors)} 条`;
+      const label = `[${displayTimelineTime(bucket.start)}, ${displayTimelineTime(bucket.end)}) · ${state.timelineTimezone} · ${formatCount(count)} 条日志，异常 ${formatCount(errors)} 条`;
       return `<button class="timeline-bucket${selected ? ' selected' : ''}${errors ? ' has-errors' : ''}" type="button" data-index="${number(bucket.index)}" aria-pressed="${selected}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${count ? '' : ' disabled'}>
         <span class="timeline-bar-track"><span class="timeline-bar" style="height:${height}%"><span class="timeline-errors" style="height:${errorHeight}%"></span></span></span>
         <span class="timeline-bucket-label">${number(bucket.index) + 1}</span>
@@ -1084,8 +1112,18 @@
     try {
       const response = await api(`/api/timeline?${timelineParams()}`);
       if (version !== state.timelineVersion) return;
-      state.timelineBuckets = asArray(response.buckets);
-      state.timelineUntimestampedCount = number(response.untimestamped_count);
+      const timeline = response.timeline && typeof response.timeline === 'object' ? response.timeline : {};
+      const metadata = response.metadata && typeof response.metadata === 'object' ? response.metadata : {};
+      const metadataRange = metadata.range && typeof metadata.range === 'object' ? metadata.range : {};
+      state.timelineBuckets = asArray(response.buckets ?? timeline.buckets);
+      state.timelineGranularity = metadata.effective_granularity ?? response.granularity ?? timeline.granularity ?? 'auto';
+      state.timelineRangeStart = metadataRange.start ?? response.range_start ?? timeline.range_start
+        ?? response.start ?? timeline.start ?? state.timelineBuckets[0]?.start ?? null;
+      state.timelineRangeEnd = metadataRange.end ?? response.range_end ?? timeline.range_end
+        ?? response.end ?? timeline.end ?? state.timelineBuckets.at(-1)?.end ?? null;
+      state.timelineTimestampedCount = number(response.timestamped_count ?? timeline.timestamped_count);
+      state.timelineUntimestampedCount = number(metadata.untimestamped_count ?? response.untimestamped_count ?? timeline.untimestamped_count);
+      state.timelineTimezone = normalizeTimelineTimeZone(metadata.timezone ?? response.timezone ?? timeline.timezone);
       renderTimeline();
       elements.timelineStatus.textContent = state.timelineBuckets.length
         ? state.untimestampedOnly
@@ -1104,8 +1142,7 @@
   async function selectTimelineBucket(bucket) {
     if (!bucket || !number(bucket.count)) return;
     invalidateErrorGroupContextReturn();
-    const isLastBucket = bucket.index === state.timelineBuckets.at(-1)?.index;
-    const end = bucket.end > bucket.start && !isLastBucket ? previousFloat(bucket.end) : bucket.end;
+    const end = bucket.end > bucket.start ? previousFloat(bucket.end) : bucket.end;
     const focusId = bucket.first_error_id ?? bucket.first_id;
     if (!state.timelineSelection) {
       state.timelineRangeSnapshot = { from: elements.from.value, to: elements.to.value };
@@ -1113,28 +1150,35 @@
     state.untimestampedOnly = false;
     renderTimelineControls();
     state.timelineSelection = { index: bucket.index, from: bucket.start, to: end, focusId };
+    const selection = state.timelineSelection;
     state.expanded.clear();
     elements.from.value = localDateTime(bucket.start);
     elements.to.value = localDateTime(bucket.end);
-    elements.timelineStatus.textContent = `正在筛选 ${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)} 的日志…`;
+    elements.timelineStatus.textContent = `正在筛选 [${displayTimelineTime(bucket.start)}, ${displayTimelineTime(bucket.end)}) ${state.timelineTimezone} 的日志…`;
     renderTimeline();
     setView('logs');
     await search();
+    if (state.timelineSelection !== selection) return;
     if (focusId == null) return;
     let entry = state.results.find((item) => number(item.id) === number(focusId));
     if (!entry) {
       try {
         const response = await api(`/api/context?id=${encodeURIComponent(focusId)}&before=0&after=0`);
+        if (state.timelineSelection !== selection) return;
         entry = asArray(response.results).find((item) => number(item.id) === number(focusId));
         if (entry) {
           state.results.unshift(entry);
           renderResults();
         }
       } catch (error) {
+        if (state.timelineSelection !== selection) return;
         showError(`无法定位异常日志：${error.message}`);
       }
     }
+    if (state.timelineSelection !== selection) return;
     if (!entry) return;
+    selection.focusSource = entry.event?.source || entry.source || '';
+    selection.focusLineNumber = entry.event?.line_number ?? entry.line_number ?? null;
     const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
     if (cardElement && !state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
     elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2086,7 +2130,15 @@
     const range = contextRange(state.contextRanges, id);
     const target = cardElement.querySelector('.context-content');
     if (!target) return;
-    const params = new URLSearchParams({ id: String(entry.id), before: String(range.before), after: String(range.after) });
+    const source = entry.event?.source || entry.source;
+    const lineNumber = entry.event?.line_number ?? entry.line_number;
+    const params = new URLSearchParams({ before: String(range.before), after: String(range.after) });
+    if (source && lineNumber != null) {
+      params.set('source', source);
+      params.set('line_number', String(lineNumber));
+    } else {
+      params.set('id', String(entry.id));
+    }
     try {
       const response = await api(`/api/context?${params}`);
       if (!state.expanded.has(id) || state.contextVersions.get(id) !== version) return;
