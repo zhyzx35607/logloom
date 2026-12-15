@@ -576,14 +576,16 @@
           ${expanded ? `<div class="error-group-entries">${entryList}</div>` : ''}
         </article>`;
       }).join('')
-      : '<span class="exception-summary-empty">当前日志中没有 ERROR、FATAL 或 CRITICAL 记录</span>';
+      : '<span class="exception-summary-empty">当前查询结果中没有可分组的 ERROR、FATAL 或 CRITICAL 日志</span>';
   }
 
-  async function loadErrorGroups() {
+  async function loadErrorGroups(searchParams) {
     const version = ++state.errorGroupVersion;
-    const params = queryParams();
+    const params = new URLSearchParams(searchParams);
     params.delete('error_level');
     params.delete('error_message');
+    params.delete('limit');
+    params.delete('offset');
     try {
       const response = await api(`/api/error-groups?${params}`);
       if (version !== state.errorGroupVersion) return;
@@ -1890,6 +1892,7 @@
       elements.list.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在搜索索引…</span></div>';
     }
     const params = queryParams();
+    if (!append) loadErrorGroups(params);
     params.set('limit', String(PAGE_SIZE));
     params.set('offset', String(append ? state.offset : 0));
     try {
@@ -2232,7 +2235,6 @@
   }
   elements.source.addEventListener('change', handleFilterChange);
   elements.source.addEventListener('change', loadExceptionSummaries);
-  elements.source.addEventListener('change', loadErrorGroups);
   elements.exceptionSummaryList.addEventListener('click', (event) => {
     const button = event.target.closest('[data-exception-summary]');
     if (!button) return;
@@ -2475,7 +2477,6 @@
       renderMeta(meta);
       if (state.errorGroup) setErrorGroup(state.errorGroup, { runSearch: false });
       loadExceptionSummaries();
-      loadErrorGroups();
       loadSavedSearches().catch((error) => {
         elements.savedSearchList.innerHTML = '<span class="saved-search-empty">暂时无法读取已保存的搜索</span>';
         setSavedSearchStatus(`读取失败：${error.message}`, true);
