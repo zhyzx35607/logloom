@@ -77,10 +77,10 @@ impl Drop for TempLogs {
     }
 }
 
-fn request_trail(logs: &TempLogs, kind: Option<&str>) -> Value {
+fn request_command(logs: &TempLogs, command_name: &str, kind: Option<&str>) -> Value {
     let mut command = Command::new(env!("CARGO_BIN_EXE_logloom"));
     command
-        .arg("request-trail")
+        .arg(command_name)
         .arg("req-42")
         .arg(&logs.late)
         .arg(&logs.early)
@@ -91,13 +91,17 @@ fn request_trail(logs: &TempLogs, kind: Option<&str>) -> Value {
         command.args(["--kind", kind]);
     }
 
-    let output = command.output().expect("运行 logloom request-trail");
+    let output = command.output().expect("运行请求轨迹 CLI");
     assert!(
         output.status.success(),
-        "请求轨迹 CLI 失败：{}",
+        "请求轨迹 CLI（{command_name}）失败：{}",
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).expect("解析请求轨迹 JSON 输出")
+}
+
+fn request_trail(logs: &TempLogs, kind: Option<&str>) -> Value {
+    request_command(logs, "request-trail", kind)
 }
 
 fn event_sources_and_lines(events: &[Value]) -> Vec<(&str, u64)> {
@@ -127,6 +131,13 @@ fn cli_builds_exact_request_trail_across_files_and_identifier_kinds() {
     logs.write();
 
     let untyped = request_trail(&logs, None);
+    for alias in ["request-timeline", "timeline", "请求时间线"] {
+        assert_eq!(
+            request_command(&logs, alias, None),
+            untyped,
+            "请求轨迹别名 {alias} 输出匹配"
+        );
+    }
     assert_eq!(untyped["request_id"], "req-42");
     let events = untyped["events"].as_array().expect("结果包含有时间事件");
     assert_eq!(events.len(), 3);

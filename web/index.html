@@ -165,6 +165,7 @@
               <summary>按请求编号查看跨文件轨迹</summary>
               <form id="request-trail-form" class="request-trail-form">
                 <label><span>请求编号</span><input id="request-trail-id" type="text" placeholder="输入 request_id 或 trace_id" required /></label>
+                <label><span>编号类型</span><select id="request-trail-kind"><option value="">自动匹配</option><option value="request_id">请求 ID</option><option value="trace_id">追踪 ID</option></select></label>
                 <label class="request-trail-pattern"><span>文本提取正则（可选）</span><input id="request-trail-pattern" type="text" placeholder="如 request=([A-Za-z0-9-]+)" /></label>
                 <button class="button button-secondary" type="submit">查询轨迹</button>
                 <small>正则有捕获组时使用第一个捕获组提取编号。</small>

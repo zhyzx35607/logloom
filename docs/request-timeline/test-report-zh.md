@@ -40,3 +40,48 @@ Screenshots: /data/factory-workspaces/auto-20261214-logloom-request-timeline/doc
 
 - 请求时间线（点击入口查询后，展示 7 条事件及时间顺序）：[request-timeline.png](screenshots/request-timeline.png)
 - 原始日志上下文定位（高亮 `payments.jsonl` 第 2 行，并显示相似编号相邻行）：[request-timeline-context.png](screenshots/request-timeline-context.png)
+
+## Round 2 复核记录
+
+复核日期：2026-12-15。功能代码基线为提交 `bb59787aa620dc9dcf21855ca09dec72b20d654f`。该提交清单已包含 `scripts/smoke_request_timeline.sh`；此前交接摘要中“脚本不存在、未提交”的说法有误，现由提交清单与以下实际运行结果更正。运行时工作区另有尚未提交的 CI 工作流接线和 smoke 上下文断言增强；应用实现文件与 `bb59787` 一致。
+
+本地按 `.github/workflows/ci.yml` 顺序执行，`CARGO_BUILD_JOBS=2`：
+
+```sh
+export CARGO_BUILD_JOBS=2
+cargo fmt --check
+cargo test
+cargo clippy -- -D warnings
+cargo build --release
+bash scripts/smoke_request_timeline.sh
+python3 scripts/smoke_log_context.py target/release/logloom
+bash scripts/smoke_filtered_log_export.sh
+python3 scripts/smoke_error_summary.py target/release/logloom
+bash tests/e2e.sh target/release/logloom
+```
+
+以上命令全部通过。`cargo test` 共 79 项通过、0 项失败（库 68、主程序 5、集成测试 6）；格式检查、Clippy 零警告、release 构建、五项 smoke/E2E 命令均通过。
+
+请求时间线 smoke 使用三个临时日志文件调用真实 CLI，并通过 JSON 和文本断言确认：
+
+- 输入按乱序排列时，有时间事件跨文件升序为 `worker.log:1`（10:00:01）、`trace.log:2`（10:00:04）、`api.jsonl:1`（10:00:05）；来源文件和从 1 开始的原始行号均匹配。
+- 同名 `request_id` 字段的相似值 `shared-170` 不会混入 `shared-17`；同值 `shared-17` 的 `trace_id` 只在指定 `trace_id` 时匹配，字段类型未串线。
+- 没有可识别时间的 `api.jsonl:3` 保留在 `undated_events`，不参与时间排序。
+- 每条返回事件的 `raw` 与来源文件对应原始行逐字相等；上下文输出保留 `api.jsonl:1–3` 的文件名、行号和原文，并将第 3 行标为目标行。
+- 运行前后对三个输入日志计算 SHA-256 并校验一致，确认日志未被修改。
+
+smoke 输出确认了上述排序、精确匹配、无时间记录、来源行号、原始上下文和输入完整性检查；结果为“请求时间线冒烟验证通过：原始日志内容未被修改”。
+
+脱敏与密钥检查也通过：检查器扫描 65 个文件，0 项禁止文件或敏感/密钥命中；`gitleaks detect --source . --no-git --redact --exit-code 1` 报告 `no leaks found`；`git diff --check` 无差异格式问题。
+
+### 前置验收门槛与处置
+
+本任务在 `2026-12-15T03:06:22Z` 启动。复核 `/data/factory-state/backlog.json` 时，三项前置任务的 `issue`、`pr`、`acceptance`、`verification_result`、`passed_at` 均为空，因此不存在可提供的任务链接、完整验收通过结论或通过时间。下表如实列出任务台中可核实的完整状态；没有记录的验收信息标为缺失，而不以本任务的本地绿色检查代替。
+
+| 前置任务 ID 与标题 | 启动时状态 / 开始时间 | 完整验收结论 / 通过时间 | 任务链接 |
+| --- | --- | --- | --- |
+| `ci-heal-xiaoxi-p0-full-green` — P0 全量修复、架构解耦与全绿回归 | `running`；开始于 `2026-12-15T02:37:53Z` | 无完整验收结论；`acceptance`、`verification_result`、`passed_at` 均为空；无通过时间 | `issue` / `pr` 均为空；无任务链接 |
+| `craft-xiaoxi-workbuddy-provider` — 原生接入 ApiKeyCasa（千问4等顶配国模）与本机 WorkBuddy 多渠道路由及动态模型目录 | `pending`；未记录开始时间 | 无完整验收结论；`acceptance`、`verification_result`、`passed_at` 均为空；无通过时间 | `issue` / `pr` 均为空；无任务链接 |
+| `craft-xiaoxi-social-flow-memory` — 群聊心流、情绪好感与群梗印象引擎 | `pending`；未记录开始时间 | 无完整验收结论；`acceptance`、`verification_result`、`passed_at` 均为空；无通过时间 | `issue` / `pr` 均为空；无任务链接 |
+
+因此无法证明“验收通过后启动”条件已满足，必须暂停本单合入与部署。已在 `bb59787` 提前实施的功能改动不伪装为未实施，也不回退以抹除记录：功能与验证改动只保留在隔离分支；按任务要求推送分支仅作保存，不得合入主线或部署。须先补齐三项前置任务的可访问链接、完整验收结论和明确通过时间，再由负责人复核是否恢复本单。以上本地绿色检查不替代前置任务验收，也不代表本单最终 head SHA 的远端必需 CI 已通过。
