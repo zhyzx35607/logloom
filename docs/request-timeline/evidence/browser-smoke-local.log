@@ -1,0 +1,21 @@
+[2026-12-15T18:06:51Z] $ python3 scripts/smoke_request_timeline.py --screenshots-dir docs/request-timeline/screenshots
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
+请求时间线 smoke 失败：网页时间线原始行不匹配
+CLI 通过：字段精确匹配、相似编号隔离、稳定时间顺序、来源行号和无时间记录。
+[2026-12-15T18:06:56Z] rc=1
+
+[2026-12-15T18:07:44Z] $ python3 scripts/smoke_request_timeline.py --screenshots-dir docs/request-timeline/screenshots
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.06s
+请求时间线 smoke 失败：Locator.click: Timeout 20000ms exceeded.
+Call log:
+  - waiting for locator(".request-trail-event").first.locator("details.request-trail-raw-details").get_by_role("button", name="展开原始日志")
+
+CLI 通过：字段精确匹配、相似编号隔离、稳定时间顺序、来源行号和无时间记录。
+[2026-12-15T18:08:09Z] rc=1
+
+[2026-12-15T18:08:21Z] $ python3 scripts/smoke_request_timeline.py --screenshots-dir docs/request-timeline/screenshots
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+CLI 通过：字段精确匹配、相似编号隔离、稳定时间顺序、来源行号和无时间记录。
+浏览器通过：时间顺序、来源行号、字段选择、相似编号隔离及原文展开。
+截图已保存：/data/factory-workspaces/auto-202612151601-7-logloom/docs/request-timeline/screenshots
+[2026-12-15T18:08:27Z] rc=0

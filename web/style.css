@@ -284,6 +284,8 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .request-trail-event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .request-trail-time, .request-trail-interval { color: #7e8999; font-family: var(--mono); font-size: 9px; }
 .request-trail-location { margin-top: 6px; color: #8b95a4; font-size: 9px; }
+.request-trail-raw-details { margin-top: 6px; }
+.request-trail-raw-details > summary { color: #596476; font-size: 9px; cursor: pointer; }
 .request-trail-raw { overflow-wrap: anywhere; padding: 7px 0 0; margin: 0; color: #344052; font-family: var(--mono); font-size: 10px; line-height: 1.5; white-space: pre-wrap; }
 .request-trail-jump { margin-top: 6px; }
 .request-trail-link { padding: 2px 5px; border: 1px solid #dce6f7; border-radius: 4px; color: #3569dc; background: #f5f8ff; font-family: var(--mono); font-size: 9px; }

@@ -1301,7 +1301,10 @@
     return `<article class="request-trail-event${undated ? ' undated' : ''}">
       <div class="request-trail-event-meta"><span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span><span class="request-trail-time">${escapeHtml(time)}</span><span class="request-trail-interval">${escapeHtml(interval)}</span></div>
       <div class="request-trail-location">${escapeHtml(location)}</div>
-      <pre class="request-trail-raw">${escapeHtml(event.raw || event.message || '')}</pre>
+      <details class="request-trail-raw-details">
+        <summary>展开原始日志</summary>
+        <pre class="request-trail-raw">${escapeHtml(event.raw || event.message || '')}</pre>
+      </details>
       <button type="button" class="quiet-action request-trail-jump" data-trail-source="${escapeHtml(event.source || '')}" data-trail-line="${escapeHtml(event.line_number ?? '')}">查看原日志上下文</button>
     </article>`;
   }

@@ -378,6 +378,36 @@ logloom saved-searches run '数据库连接失败' ./app.log
 
 ## 示例和验证
 
+### 用本地合成日志查询请求时间线
+
+下面的示例只在本机临时目录创建合成日志，不会连接或上传到外部服务：
+
+```sh
+tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-request-demo.XXXXXX")
+trap 'rm -rf -- "$tmp_dir"' EXIT
+
+cat >"$tmp_dir/api.jsonl" <<'LOG'
+{"timestamp":"2026-12-15T10:00:02Z","level":"INFO","request_id":"req-demo-17","message":"API 收到请求"}
+{"timestamp":"2026-12-15T10:00:03Z","level":"INFO","request_id":"req-demo-170","message":"相似编号，不属于本次请求"}
+LOG
+cat >"$tmp_dir/worker.jsonl" <<'LOG'
+{"timestamp":"2026-12-15T10:00:01Z","level":"INFO","request_id":"req-demo-17","message":"worker 开始处理"}
+{"level":"WARN","request_id":"req-demo-17","message":"没有时间戳的记录"}
+LOG
+
+logloom request-timeline req-demo-17 \
+  "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl" --kind request_id
+logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl"
+```
+
+第一条命令会按时间显示两个文件中的匹配记录，保留来源和行号；相似编号不会混入，无时间记录会单独列出。第二条命令会在本机打开工作台，可在“请求时间线”面板输入 `req-demo-17` 查询，并展开原始日志上下文。
+
+要用真实 CLI 和本机 Chromium 自动核对跨文件顺序、精确编号匹配、字段选择及原文展开，并保存截图到 `$TMPDIR` 下，需预先安装 Python Playwright 和 Chromium，然后运行：
+
+```sh
+python3 scripts/smoke_request_timeline.py
+```
+
 请求时间线示例使用仓库中脱敏的日志文件
 
 ```sh
