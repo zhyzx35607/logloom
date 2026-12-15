@@ -136,7 +136,7 @@ def check_browser(base_url: str, log_path: Path, timeout: float) -> None:
             page.goto(f"{base_url}/?follow=1", wait_until="networkidle", timeout=timeout_ms)
             page.locator("#tail-button[aria-pressed='true']").wait_for()
             page.locator("#query-input").fill(QUERY)
-            page.locator("#level-filter option[value='ERROR']").wait_for()
+            page.locator("#level-filter option[value='ERROR']").wait_for(state="attached")
             page.locator("#level-filter").select_option("ERROR")
 
             initial = [f"{QUERY} initial-match"]

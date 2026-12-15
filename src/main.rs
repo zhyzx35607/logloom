@@ -3,8 +3,8 @@ use logloom::{
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
     error_groups::{error_groups, matches_error_group, ErrorGroup},
     filtered_log_export::{render_csv, render_jsonl},
-    log_level_insights::level_insights,
     live_tail::{LiveTail, TailStatus},
+    log_level_insights::level_insights,
     multiline_events::{detect_numbered_events, MultilineEvent},
     recommended_granularity,
     run_comparison::compare_entries_with_sources,
@@ -503,12 +503,7 @@ fn start_file_tailers(mut tailers: Vec<LiveTail>, state: SharedState) {
                 store.append_line(record.source, record.line_number, record.raw);
             }
             if let Some(status) = statuses.get_mut(index) {
-                update_tailer_status(
-                    status,
-                    report.status,
-                    report.offset,
-                    tailer_generation,
-                );
+                update_tailer_status(status, report.status, report.offset, tailer_generation);
             }
         }
         thread::sleep(Duration::from_millis(400));
@@ -549,11 +544,7 @@ fn acknowledge_tailer_events(tailers: &mut [TailerStatus], generation: Option<u6
     }
 }
 
-fn tail_page(
-    store: &LogStore,
-    after: isize,
-    limit: usize,
-) -> (Vec<&LogEntry>, isize, bool) {
+fn tail_page(store: &LogStore, after: isize, limit: usize) -> (Vec<&LogEntry>, isize, bool) {
     let limit = limit.clamp(1, 1000);
     let scanned = store
         .entries
@@ -563,9 +554,7 @@ fn tail_page(
         .collect::<Vec<_>>();
     let has_more = scanned.len() > limit;
     let results = scanned.into_iter().take(limit).collect::<Vec<_>>();
-    let next_after = results
-        .last()
-        .map_or(after, |entry| entry.id as isize);
+    let next_after = results.last().map_or(after, |entry| entry.id as isize);
     (results, next_after, has_more)
 }
 
@@ -1016,9 +1005,9 @@ fn serve_request(mut request: Request, state: &SharedState) {
                         }
                         _ => true,
                     };
-                    let selected = selected_ids.as_ref().is_none_or(|ids| {
-                        search_result_matches_ids(result, ids)
-                    });
+                    let selected = selected_ids
+                        .as_ref()
+                        .is_none_or(|ids| search_result_matches_ids(result, ids));
                     let result_id = result
                         .get("id")
                         .and_then(serde_json::Value::as_u64)
@@ -2094,30 +2083,24 @@ mod tests {
         let mut tailers = [tailer];
         let mut generation = 0;
 
-        update_tailer_status(
-            &mut tailers[0],
-            TailStatus::Missing,
-            10,
-            &mut generation,
-        );
+        update_tailer_status(&mut tailers[0], TailStatus::Missing, 10, &mut generation);
         assert_eq!(generation, 1);
-        update_tailer_status(
-            &mut tailers[0],
-            TailStatus::Missing,
-            12,
-            &mut generation,
-        );
-        update_tailer_status(
-            &mut tailers[0],
-            TailStatus::Watching,
-            12,
-            &mut generation,
-        );
+        update_tailer_status(&mut tailers[0], TailStatus::Missing, 12, &mut generation);
+        update_tailer_status(&mut tailers[0], TailStatus::Watching, 12, &mut generation);
         assert_eq!(tailers[0].status, TailStatus::Watching);
         assert_eq!(tailers[0].offset, 12);
-        assert_eq!(tailers[0].event.as_ref().map(|event| event.generation), Some(1));
-        assert_eq!(tailers[0].event.as_ref().map(|event| event.status.clone()), Some(TailStatus::Missing));
-        assert_eq!(tailers[0].event.as_ref().map(|event| event.offset), Some(10));
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.generation),
+            Some(1)
+        );
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.status.clone()),
+            Some(TailStatus::Missing)
+        );
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.offset),
+            Some(10)
+        );
 
         acknowledge_tailer_events(&mut tailers, None);
         assert!(tailers[0].event.is_some());
@@ -2126,14 +2109,12 @@ mod tests {
         acknowledge_tailer_events(&mut tailers, Some(1));
         assert!(tailers[0].event.is_none());
 
-        update_tailer_status(
-            &mut tailers[0],
-            TailStatus::Missing,
-            12,
-            &mut generation,
-        );
+        update_tailer_status(&mut tailers[0], TailStatus::Missing, 12, &mut generation);
         acknowledge_tailer_events(&mut tailers, Some(1));
-        assert_eq!(tailers[0].event.as_ref().map(|event| event.generation), Some(2));
+        assert_eq!(
+            tailers[0].event.as_ref().map(|event| event.generation),
+            Some(2)
+        );
         acknowledge_tailer_events(&mut tailers, Some(2));
         assert!(tailers[0].event.is_none());
     }
