@@ -4,9 +4,11 @@
 //! 面向文件和命令行的逐行结果，每一行都带有两侧的原始位置，网页可以据此
 //! 回到对应上下文。
 
+use crate::error_groups::{error_group_report, ErrorGroup, ErrorGroupFilter};
+use crate::time_navigation::{at_or_before, parse_timestamp};
 use crate::{LogEntry, LogStore};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -80,6 +82,217 @@ pub struct ComparisonResult {
 pub type CompareResult = ComparisonResult;
 pub type CompareRow = ComparisonRow;
 pub type CompareStatus = ComparisonKind;
+
+/// 用于选择一个比较时段的一对时间戳边界，起止时间均包含在内。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ComparisonWindow {
+    /// 时段起点，必须是有效时间戳。
+    pub from: String,
+    /// 时段终点，必须是有效时间戳且不早于起点。
+    pub to: String,
+}
+
+/// 错误指纹在两个时间窗口之间的出现次数变化。
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ErrorWindowChangeKind {
+    /// 仅在右侧窗口出现。
+    Added,
+    /// 仅在左侧窗口出现。
+    Removed,
+    /// 右侧窗口的出现次数更多。
+    Increased,
+    /// 右侧窗口的出现次数更少。
+    Decreased,
+    /// 两侧窗口的出现次数相同。
+    Unchanged,
+}
+
+/// 按窗口间变化类型汇总的错误指纹数量。
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct ErrorWindowChangeCounts {
+    /// 仅在右侧出现的指纹数量。
+    pub added: usize,
+    /// 仅在左侧出现的指纹数量。
+    pub removed: usize,
+    /// 出现次数增加的指纹数量。
+    pub increased: usize,
+    /// 出现次数减少的指纹数量。
+    pub decreased: usize,
+    /// 出现次数不变的指纹数量。
+    pub unchanged: usize,
+}
+
+/// 一个错误指纹，以及它在两个时段中的计数和原始日志位置。
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorWindowComparisonRow {
+    /// 两个窗口之间的变化类型。
+    pub kind: ErrorWindowChangeKind,
+    /// 错误级别。
+    pub level: String,
+    /// 与 [`crate::error_groups::error_group_report`] 相同规则生成的规范化键。
+    pub normalized_key: String,
+    /// 左侧窗口中的出现次数。
+    pub left_count: usize,
+    /// 右侧窗口中的出现次数。
+    pub right_count: usize,
+    /// 左侧窗口中的错误组，保留组内原始日志行。
+    pub left: Option<ErrorGroup>,
+    /// 右侧窗口中的错误组，保留组内原始日志行。
+    pub right: Option<ErrorGroup>,
+}
+
+/// 两个闭区间时间窗口之间的错误指纹比较结果。
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorWindowComparison {
+    /// 应用的日志来源筛选；未筛选时为 `None`。
+    pub source: Option<String>,
+    /// 左侧时间窗口。
+    pub left_window: ComparisonWindow,
+    /// 右侧时间窗口。
+    pub right_window: ComparisonWindow,
+    /// 左侧窗口内参与比较的错误日志总数。
+    pub left_total_errors: usize,
+    /// 右侧窗口内参与比较的错误日志总数。
+    pub right_total_errors: usize,
+    /// 按变化类型汇总的指纹数量。
+    pub counts: ErrorWindowChangeCounts,
+    /// 按级别和规范化键排序的指纹比较行。
+    pub rows: Vec<ErrorWindowComparisonRow>,
+}
+
+/// 比较已解析日志条目在两个闭区间时间窗口内的错误指纹。
+///
+/// 仅处理时间戳有效且落在各自窗口内的 `ERROR`、`FATAL` 和 `CRITICAL` 条目。
+/// 错误指纹使用 [`crate::error_groups::error_group_report`] 的规范化规则，
+/// 每一侧的错误组会保留原始日志来源、行号和条目。窗口边界必须有效，且起点
+/// 不得晚于终点，否则返回 [`io::ErrorKind::InvalidInput`]。
+pub fn compare_error_windows(
+    entries: &[LogEntry],
+    source: Option<&str>,
+    left_window: &ComparisonWindow,
+    right_window: &ComparisonWindow,
+) -> io::Result<ErrorWindowComparison> {
+    validate_window("左侧", left_window)?;
+    validate_window("右侧", right_window)?;
+
+    let source = source.filter(|source| !source.trim().is_empty());
+    let left_report = error_group_report(
+        entries,
+        &ErrorGroupFilter {
+            source: source.map(str::to_string),
+            from: Some(left_window.from.clone()),
+            to: Some(left_window.to.clone()),
+            ..ErrorGroupFilter::default()
+        },
+    );
+    let right_report = error_group_report(
+        entries,
+        &ErrorGroupFilter {
+            source: source.map(str::to_string),
+            from: Some(right_window.from.clone()),
+            to: Some(right_window.to.clone()),
+            ..ErrorGroupFilter::default()
+        },
+    );
+
+    let left_total_errors = left_report.total_entries;
+    let right_total_errors = right_report.total_entries;
+    let mut left_groups = left_report
+        .groups
+        .into_iter()
+        .map(|group| {
+            (
+                (
+                    group.level.clone(),
+                    group.normalized_type.clone(),
+                    group.normalized_body.clone(),
+                ),
+                group,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut right_groups = right_report
+        .groups
+        .into_iter()
+        .map(|group| {
+            (
+                (
+                    group.level.clone(),
+                    group.normalized_type.clone(),
+                    group.normalized_body.clone(),
+                ),
+                group,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let keys = left_groups
+        .keys()
+        .chain(right_groups.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>();
+
+    let mut counts = ErrorWindowChangeCounts::default();
+    let mut rows = Vec::with_capacity(keys.len());
+    for (level, normalized_type, normalized_body) in keys {
+        let group_key = (level.clone(), normalized_type, normalized_body);
+        let left = left_groups.remove(&group_key);
+        let right = right_groups.remove(&group_key);
+        let normalized_message = left
+            .as_ref()
+            .or(right.as_ref())
+            .map(|group| group.normalized_message.clone())
+            .expect("comparison keys originate from a group");
+        let left_count = left.as_ref().map_or(0, |group| group.count);
+        let right_count = right.as_ref().map_or(0, |group| group.count);
+        let kind = match (left_count, right_count) {
+            (0, _) => ErrorWindowChangeKind::Added,
+            (_, 0) => ErrorWindowChangeKind::Removed,
+            (left, right) if right > left => ErrorWindowChangeKind::Increased,
+            (left, right) if right < left => ErrorWindowChangeKind::Decreased,
+            _ => ErrorWindowChangeKind::Unchanged,
+        };
+        match kind {
+            ErrorWindowChangeKind::Added => counts.added += 1,
+            ErrorWindowChangeKind::Removed => counts.removed += 1,
+            ErrorWindowChangeKind::Increased => counts.increased += 1,
+            ErrorWindowChangeKind::Decreased => counts.decreased += 1,
+            ErrorWindowChangeKind::Unchanged => counts.unchanged += 1,
+        }
+        rows.push(ErrorWindowComparisonRow {
+            kind,
+            level,
+            normalized_key: normalized_message,
+            left_count,
+            right_count,
+            left,
+            right,
+        });
+    }
+
+    Ok(ErrorWindowComparison {
+        source: source.map(str::to_string),
+        left_window: left_window.clone(),
+        right_window: right_window.clone(),
+        left_total_errors,
+        right_total_errors,
+        counts,
+        rows,
+    })
+}
+
+fn validate_window(side: &str, window: &ComparisonWindow) -> io::Result<()> {
+    if parse_timestamp(&window.from).is_none()
+        || parse_timestamp(&window.to).is_none()
+        || !at_or_before(&window.from, &window.to)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{side}时间窗口需要有效且按先后排列的起止时间"),
+        ));
+    }
+    Ok(())
+}
 
 /// 从两个文件读取日志并进行比较。
 pub fn compare_files(
@@ -522,9 +735,296 @@ fn digits(bytes: &[u8], start: usize, length: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        compare_files, compare_sources, compare_sources_with_normalization, ComparisonKind,
+        compare_error_windows, compare_files, compare_sources, compare_sources_with_normalization,
+        ComparisonKind, ComparisonWindow, ErrorWindowChangeKind,
     };
     use crate::LogStore;
+
+    fn append_error(
+        store: &mut LogStore,
+        source: &str,
+        line_number: usize,
+        timestamp: Option<&str>,
+        level: &str,
+        message: &str,
+    ) {
+        let timestamp_field = timestamp
+            .map(|timestamp| format!(r#","timestamp":"{timestamp}""#))
+            .unwrap_or_default();
+        let raw = format!(r#"{{"level":"{level}"{timestamp_field},"message":"{message}"}}"#);
+        store.append_line(source, line_number, raw);
+    }
+
+    fn row_with_message<'a>(
+        result: &'a super::ErrorWindowComparison,
+        message: &str,
+    ) -> &'a super::ErrorWindowComparisonRow {
+        result
+            .rows
+            .iter()
+            .find(|row| {
+                row.left
+                    .as_ref()
+                    .or(row.right.as_ref())
+                    .is_some_and(|group| group.message.contains(message))
+            })
+            .expect("comparison row should exist")
+    }
+
+    #[test]
+    fn compares_error_fingerprints_inclusive_windows_and_preserves_locations() {
+        let mut store = LogStore::new();
+        append_error(
+            &mut store,
+            "app.log",
+            10,
+            Some("2026-12-15T00:00:00Z"),
+            "ERROR",
+            "decreased fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            11,
+            Some("2026-12-15T00:02:00Z"),
+            "ERROR",
+            "removed fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            12,
+            Some("2026-12-15T00:01:00Z"),
+            "ERROR",
+            "increased fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            13,
+            Some("2026-12-15T00:01:30Z"),
+            "ERROR",
+            "decreased fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            14,
+            Some("2026-12-15T00:01:00Z"),
+            "ERROR",
+            "unchanged fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            16,
+            None,
+            "ERROR",
+            "ignored fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            17,
+            Some("not-a-timestamp"),
+            "ERROR",
+            "ignored fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            18,
+            Some("2026-12-14T23:59:59Z"),
+            "ERROR",
+            "outside fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            19,
+            Some("2026-12-15T00:01:00Z"),
+            "INFO",
+            "ignored info",
+        );
+
+        append_error(
+            &mut store,
+            "app.log",
+            30,
+            Some("2026-12-16T00:00:00Z"),
+            "ERROR",
+            "added fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            31,
+            Some("2026-12-16T00:01:00Z"),
+            "ERROR",
+            "increased fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            32,
+            Some("2026-12-16T00:01:30Z"),
+            "ERROR",
+            "increased fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            33,
+            Some("2026-12-16T00:01:00Z"),
+            "ERROR",
+            "decreased fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            34,
+            Some("2026-12-16T00:02:00Z"),
+            "ERROR",
+            "unchanged fingerprint",
+        );
+        append_error(
+            &mut store,
+            "other.log",
+            40,
+            Some("2026-12-16T00:01:00Z"),
+            "ERROR",
+            "increased fingerprint",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            41,
+            Some("2026-12-17T00:00:00Z"),
+            "ERROR",
+            "outside fingerprint",
+        );
+
+        let left_window = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T00:02:00Z".to_string(),
+        };
+        let right_window = ComparisonWindow {
+            from: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-16T00:02:00Z".to_string(),
+        };
+        let result =
+            compare_error_windows(&store.entries, Some("app.log"), &left_window, &right_window)
+                .unwrap();
+
+        assert_eq!(result.source.as_deref(), Some("app.log"));
+        assert_eq!(result.left_total_errors, 5);
+        assert_eq!(result.right_total_errors, 5);
+        assert_eq!(result.counts.added, 1);
+        assert_eq!(result.counts.removed, 1);
+        assert_eq!(result.counts.increased, 1);
+        assert_eq!(result.counts.decreased, 1);
+        assert_eq!(result.counts.unchanged, 1);
+
+        let added = row_with_message(&result, "added fingerprint");
+        assert_eq!(added.kind, ErrorWindowChangeKind::Added);
+        assert!(added.left.is_none());
+        assert_eq!(added.right.as_ref().unwrap().first_line_number, 30);
+
+        let removed = row_with_message(&result, "removed fingerprint");
+        assert_eq!(removed.kind, ErrorWindowChangeKind::Removed);
+        assert_eq!(removed.left.as_ref().unwrap().last_line_number, 11);
+        assert!(removed.right.is_none());
+
+        let increased = row_with_message(&result, "increased fingerprint");
+        assert_eq!(increased.kind, ErrorWindowChangeKind::Increased);
+        assert_eq!(increased.left_count, 1);
+        assert_eq!(increased.right_count, 2);
+        assert_eq!(increased.left.as_ref().unwrap().first_source, "app.log");
+        assert_eq!(increased.left.as_ref().unwrap().first_line_number, 12);
+        assert_eq!(increased.right.as_ref().unwrap().first_line_number, 31);
+        assert_eq!(increased.right.as_ref().unwrap().entries[1].line_number, 32);
+
+        let decreased = row_with_message(&result, "decreased fingerprint");
+        assert_eq!(decreased.kind, ErrorWindowChangeKind::Decreased);
+        assert_eq!(decreased.left_count, 2);
+        assert_eq!(decreased.right_count, 1);
+        assert_eq!(decreased.left.as_ref().unwrap().first_line_number, 10);
+        assert_eq!(decreased.right.as_ref().unwrap().first_line_number, 33);
+
+        let unchanged = row_with_message(&result, "unchanged fingerprint");
+        assert_eq!(unchanged.kind, ErrorWindowChangeKind::Unchanged);
+        assert_eq!(unchanged.right.as_ref().unwrap().last_line_number, 34);
+    }
+
+    #[test]
+    fn error_window_comparison_keeps_distinct_fingerprints_with_delimiter_collisions() {
+        let mut store = LogStore::new();
+        let left_window = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T00:00:00Z".to_string(),
+        };
+        let right_window = ComparisonWindow {
+            from: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-16T00:00:00Z".to_string(),
+        };
+        for (source, line, timestamp) in [
+            ("app.log", 1, "2026-12-15T00:00:00Z"),
+            ("app.log", 2, "2026-12-15T00:00:00Z"),
+            ("app.log", 3, "2026-12-16T00:00:00Z"),
+            ("app.log", 4, "2026-12-16T00:00:00Z"),
+        ] {
+            let message = if line % 2 == 0 {
+                "Thing: SubError: detail"
+            } else {
+                "detail"
+            };
+            let raw = if line % 2 == 0 {
+                format!(r#"{{"timestamp":"{timestamp}","level":"ERROR","message":"{message}"}}"#)
+            } else {
+                format!(
+                    r#"{{"timestamp":"{timestamp}","level":"ERROR","error_type":"Thing: SubError","message":"{message}"}}"#
+                )
+            };
+            store.append_line(source, line, raw);
+        }
+
+        let result =
+            compare_error_windows(&store.entries, Some("app.log"), &left_window, &right_window)
+                .unwrap();
+        assert_eq!(result.rows.len(), 2);
+        assert!(result.rows.iter().all(|row| {
+            row.kind == ErrorWindowChangeKind::Unchanged
+                && row.normalized_key == "thing: suberror: detail"
+        }));
+        let error_types = result
+            .rows
+            .iter()
+            .map(|row| row.left.as_ref().unwrap().error_type.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(error_types, ["", "Thing: SubError"].into_iter().collect());
+    }
+
+    #[test]
+    fn error_window_comparison_rejects_invalid_and_reversed_windows() {
+        let store = LogStore::new();
+        let valid = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-16T00:00:00Z".to_string(),
+        };
+        let invalid = ComparisonWindow {
+            from: "invalid".to_string(),
+            to: "2026-12-16T00:00:00Z".to_string(),
+        };
+        let reversed = ComparisonWindow {
+            from: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-15T00:00:00Z".to_string(),
+        };
+
+        let error = compare_error_windows(&store.entries, None, &invalid, &valid).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        let error = compare_error_windows(&store.entries, None, &valid, &reversed).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn reports_all_row_kinds_and_locations() {

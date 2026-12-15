@@ -22,6 +22,11 @@
     expandedErrorGroups: new Set(),
     errorGroupContextVersion: 0,
     errorGroupContextReturn: null,
+    errorWindowCompareVersion: 0,
+    errorWindowCompareReport: null,
+    errorWindowCompareRows: [],
+    errorWindowCompareCounts: null,
+    expandedErrorWindowRows: new Set(),
     expanded: new Set(),
     eventContextVersions: new Map(),
     contextRanges: new Map(),
@@ -97,6 +102,14 @@
     errorGroupList: document.querySelector('#error-group-list'),
     clearErrorGroupFilter: document.querySelector('#clear-error-group-filter'),
     errorGroupContext: document.querySelector('#error-group-context'),
+    errorWindowCompareForm: document.querySelector('#error-window-compare-form'),
+    errorWindowBeforeFrom: document.querySelector('#error-window-before-from'),
+    errorWindowBeforeTo: document.querySelector('#error-window-before-to'),
+    errorWindowAfterFrom: document.querySelector('#error-window-after-from'),
+    errorWindowAfterTo: document.querySelector('#error-window-after-to'),
+    compareErrorWindowsButton: document.querySelector('#compare-error-windows-button'),
+    errorWindowCompareStatus: document.querySelector('#error-window-compare-status'),
+    errorWindowCompareResults: document.querySelector('#error-window-compare-results'),
     list: document.querySelector('#results-list'),
     more: document.querySelector('#load-more'),
     error: document.querySelector('#error-banner'),
@@ -597,6 +610,134 @@
       state.errorGroups = [];
       elements.clearErrorGroupFilter.hidden = !state.errorGroup;
       elements.errorGroupList.innerHTML = `<span class="exception-summary-empty">错误日志分组暂不可用：${escapeHtml(error.message)}</span>`;
+    }
+  }
+
+  function errorWindowKindLabel(kind) {
+    return ({
+      added: '新增',
+      removed: '消失',
+      increased: '增多',
+      decreased: '减少',
+      unchanged: '未变化',
+    })[kind] || '变化';
+  }
+
+  function renderErrorWindowEntries(group, side) {
+    const entries = asArray(group?.entries);
+    if (!entries.length) return '<span class="error-window-empty-entries">该侧没有可展示的原始日志</span>';
+    return entries.map((entry) => {
+      const raw = entry.raw || entry.message || '';
+      const location = `${entry.source || '日志'} · 第 ${entry.line_number ?? '未知'} 行`;
+      const timestamp = formatTimestamp(entry.timestamp);
+      return `<article class="error-window-entry" data-error-window-entry-side="${side}">
+        <div class="error-window-entry-location">${escapeHtml(location)}${timestamp ? ` · ${escapeHtml(timestamp)}` : ''}</div>
+        <code class="error-window-entry-raw">${escapeHtml(raw) || '&#8203;'}</code>
+      </article>`;
+    }).join('');
+  }
+
+  function renderErrorWindowComparison(response) {
+    state.errorWindowCompareReport = response;
+    const rows = asArray(response.rows);
+    state.errorWindowCompareRows = rows;
+    state.errorWindowCompareCounts = response.counts || {};
+    const counts = state.errorWindowCompareCounts;
+    const summary = [
+      ['新增', counts.added],
+      ['消失', counts.removed],
+      ['增多', counts.increased],
+      ['减少', counts.decreased],
+      ['未变化', counts.unchanged],
+    ].map(([label, count]) => `<span class="error-window-count"><strong>${escapeHtml(formatCount(count))}</strong>${label}</span>`).join('');
+    const rowList = rows.length
+      ? rows.map((row, index) => {
+        const expanded = state.expandedErrorWindowRows.has(index);
+        const level = String(row.level || row.left?.level || row.right?.level || 'ERROR');
+        const fingerprint = String(row.left?.message || row.right?.message || row.left?.normalized_message || row.right?.normalized_message || row.normalized_key || '空消息');
+        const identity = String(row.normalized_key || fingerprint);
+        return `<article class="error-window-row" data-error-window-row="${index}">
+          <button class="error-window-row-toggle" type="button" data-error-window-toggle="${index}" aria-expanded="${expanded}">
+            <span class="exception-summary-type">${escapeHtml(level)}</span>
+            <span class="error-window-kind kind-${escapeHtml(row.kind || 'unchanged')}">${escapeHtml(errorWindowKindLabel(row.kind))}</span>
+            <span class="error-window-fingerprint" title="${escapeHtml(identity)}">${escapeHtml(fingerprint)}</span>
+            <span class="error-window-side-counts">左 ${formatCount(row.left_count)} 次 · 右 ${formatCount(row.right_count)} 次</span>
+            <span class="error-group-chevron" aria-hidden="true">⌄</span>
+          </button>
+          ${expanded ? `<div class="error-window-sides">
+            <section class="error-window-side" data-error-window-side="left"><h4>左侧 · ${formatCount(row.left_count)} 次</h4>${renderErrorWindowEntries(row.left, 'left')}</section>
+            <section class="error-window-side" data-error-window-side="right"><h4>右侧 · ${formatCount(row.right_count)} 次</h4>${renderErrorWindowEntries(row.right, 'right')}</section>
+          </div>` : ''}
+        </article>`;
+      }).join('')
+      : '<span class="exception-summary-empty">两个时间段中未发现可比较的错误分组。</span>';
+    const leftTotal = number(response.left_total_errors);
+    const rightTotal = number(response.right_total_errors);
+    const emptyMessage = leftTotal === 0 && rightTotal === 0
+      ? '两个时间段内都没有可比较的错误日志。'
+      : [
+        leftTotal === 0 ? '左侧时间段未发现有效时间戳的错误日志。' : '',
+        rightTotal === 0 ? '右侧时间段未发现有效时间戳的错误日志。' : '',
+      ].filter(Boolean).join(' ');
+    const sourceLabel = response.source || elements.source.value;
+    const sourceMessage = sourceLabel ? `来源：${sourceLabel}。` : '来源：全部日志。';
+    elements.errorWindowCompareStatus.classList.remove('error');
+    elements.errorWindowCompareStatus.textContent = [
+      `左侧 ${formatCount(leftTotal)} 条错误日志，右侧 ${formatCount(rightTotal)} 条错误日志。`,
+      emptyMessage,
+      sourceMessage,
+    ].filter(Boolean).join(' ');
+    elements.errorWindowCompareResults.innerHTML = `<div class="error-window-counts" aria-label="错误指纹变化统计">${summary}</div><div class="error-window-rows">${rowList}</div>`;
+  }
+
+  async function compareErrorWindows(event) {
+    event.preventDefault();
+    const beforeFrom = localTimeToUtc(elements.errorWindowBeforeFrom.value);
+    const beforeTo = localTimeToUtc(elements.errorWindowBeforeTo.value, true);
+    const afterFrom = localTimeToUtc(elements.errorWindowAfterFrom.value);
+    const afterTo = localTimeToUtc(elements.errorWindowAfterTo.value, true);
+    const ranges = [
+      ['左侧', elements.errorWindowBeforeFrom.value, elements.errorWindowBeforeTo.value, beforeFrom, beforeTo],
+      ['右侧', elements.errorWindowAfterFrom.value, elements.errorWindowAfterTo.value, afterFrom, afterTo],
+    ];
+    const invalidRange = ranges.find(([, fromValue, toValue, from, to]) => !fromValue || !toValue || !from || !to || new Date(from) > new Date(to));
+    const version = ++state.errorWindowCompareVersion;
+    if (invalidRange) {
+      elements.compareErrorWindowsButton.disabled = false;
+      elements.errorWindowCompareStatus.classList.add('error');
+      elements.errorWindowCompareStatus.textContent = `${invalidRange[0]}时间段的开始时间必须早于或等于结束时间。`;
+      elements.errorWindowCompareResults.replaceChildren();
+      state.errorWindowCompareRows = [];
+      state.errorWindowCompareCounts = null;
+      state.errorWindowCompareReport = null;
+      return;
+    }
+    const params = new URLSearchParams({
+      before_from: beforeFrom,
+      before_to: beforeTo,
+      after_from: afterFrom,
+      after_to: afterTo,
+    });
+    if (elements.source.value) params.set('source', elements.source.value);
+    elements.compareErrorWindowsButton.disabled = true;
+    elements.errorWindowCompareStatus.classList.remove('error');
+    elements.errorWindowCompareStatus.textContent = '正在比较两个时间段…';
+    elements.errorWindowCompareResults.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在汇总错误指纹…</span></div>';
+    try {
+      const response = await api(`/api/error-window-compare?${params}`);
+      if (version !== state.errorWindowCompareVersion) return;
+      state.expandedErrorWindowRows.clear();
+      renderErrorWindowComparison(response);
+    } catch (error) {
+      if (version !== state.errorWindowCompareVersion) return;
+      state.errorWindowCompareRows = [];
+      state.errorWindowCompareCounts = null;
+      state.errorWindowCompareReport = null;
+      elements.errorWindowCompareStatus.classList.add('error');
+      elements.errorWindowCompareStatus.textContent = `错误日志比较暂不可用：${error.message}`;
+      elements.errorWindowCompareResults.replaceChildren();
+    } finally {
+      if (version === state.errorWindowCompareVersion) elements.compareErrorWindowsButton.disabled = false;
     }
   }
 
@@ -2280,6 +2421,15 @@
     if (event.target.closest('[data-error-group-context-back]')) closeErrorGroupContext();
   });
   elements.clearErrorGroupFilter.addEventListener('click', () => setErrorGroup(null));
+  elements.errorWindowCompareForm.addEventListener('submit', compareErrorWindows);
+  elements.errorWindowCompareResults.addEventListener('click', (event) => {
+    const toggleButton = event.target.closest('[data-error-window-toggle]');
+    if (!toggleButton) return;
+    const rowIndex = number(toggleButton.dataset.errorWindowToggle);
+    if (state.expandedErrorWindowRows.has(rowIndex)) state.expandedErrorWindowRows.delete(rowIndex);
+    else state.expandedErrorWindowRows.add(rowIndex);
+    if (state.errorWindowCompareReport) renderErrorWindowComparison(state.errorWindowCompareReport);
+  });
   elements.followLatest.addEventListener('change', () => {
     if (elements.followLatest.checked && state.tailing && !state.tailPaused) scrollToLatest();
   });

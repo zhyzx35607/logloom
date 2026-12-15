@@ -266,7 +266,7 @@ fn next_context_count(args: &[String], index: &mut usize, option: &str) -> Resul
 
 fn print_help() {
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  request          按字段和值精确查找跨文件请求记录\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --context-before <数量>  每条命中日志前显示同一来源的上下文行\n  --context-after <数量>   每条命中日志后显示同一来源的上下文行\n                    上下文仅与筛选选项搭配使用；命中行以 > 标记\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom app.log --level ERROR --context-before 2 --context-after 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --context-before <数量>  每条命中日志前显示同一来源的上下文行\n  --context-after <数量>   每条命中日志后显示同一来源的上下文行\n                    上下文仅与筛选选项搭配使用；命中行以 > 标记\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom app.log --level ERROR --context-before 2 --context-after 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
     println!(
         "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 导出带前后文的 Markdown 诊断报告\n  error-summary <日志文件...> --format json|markdown [选项] — 按规范化错误消息汇总日志"
@@ -868,6 +868,74 @@ fn serve_request(mut request: Request, state: &SharedState) {
                     "groups": groups,
                 })),
             );
+        }
+        (Method::Get, "/api/error-window-compare") => {
+            let Some(before_from) = query.get("before_from") else {
+                respond(
+                    request,
+                    Response::from_string("缺少必需参数 before_from")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let Some(before_to) = query.get("before_to") else {
+                respond(
+                    request,
+                    Response::from_string("缺少必需参数 before_to")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let Some(after_from) = query.get("after_from") else {
+                respond(
+                    request,
+                    Response::from_string("缺少必需参数 after_from")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let Some(after_to) = query.get("after_to") else {
+                respond(
+                    request,
+                    Response::from_string("缺少必需参数 after_to")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+
+            let source = query.get("source");
+            let state = state.read().unwrap();
+            if source.is_some_and(|source| {
+                source.trim().is_empty() || !state.sources.iter().any(|loaded| loaded == source)
+            }) {
+                respond(
+                    request,
+                    Response::from_string("指定的日志来源尚未载入")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+
+            let comparison = logloom::log_comparison::compare_error_windows(
+                &state.store.entries,
+                source.map(String::as_str),
+                &logloom::log_comparison::ComparisonWindow {
+                    from: before_from.clone(),
+                    to: before_to.clone(),
+                },
+                &logloom::log_comparison::ComparisonWindow {
+                    from: after_from.clone(),
+                    to: after_to.clone(),
+                },
+            );
+            match comparison {
+                Ok(comparison) => respond(request, json_response(&comparison)),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(format!("错误窗口无效：{error}"))
+                        .with_status_code(StatusCode(400)),
+                ),
+            }
         }
         (Method::Get, "/api/search") => {
             let state = state.read().unwrap();

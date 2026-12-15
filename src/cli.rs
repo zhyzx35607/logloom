@@ -41,6 +41,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_compare(&args[1..])?;
         return Ok(true);
     }
+    if command == "error-window-compare" {
+        run_error_window_compare(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "request" | "请求") {
         run_request(&args[1..])?;
         return Ok(true);
@@ -354,6 +358,149 @@ fn print_compare_help() {
     println!(
         "logloom compare — 按级别和消息归组比较两次运行\n\n用法：\n  logloom compare <左侧日志> <右侧日志> [--no-normalize] [--json]\n  logloom diff <左侧日志> <右侧日志> [--no-normalize] [--json]\n\n说明：\n  左侧作为基线，右侧作为新运行。归组时会折叠多余空白并忽略大小写。默认还会归一化常见日期时间以及 request_id、trace_id、correlation_id 等编号值，这些规则只用于归组，展示内容仍保留原文。结果按日志级别和消息统计新增、消失、次数增多或减少的组，并列出两侧原始文件、行号和日志行。\n  --no-normalize      关闭时间戳和常见编号值的动态归一化\n  --json              输出含统计、原文和位置的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom compare ./before.log ./after.log --no-normalize --json\n  logloom 日志对比 before.log after.log --no-normalize"
     );
+}
+
+fn run_error_window_compare(args: &[String]) -> Result<(), String> {
+    let mut files = Vec::new();
+    let mut before_from = None;
+    let mut before_to = None;
+    let mut after_from = None;
+    let mut after_to = None;
+    let mut json_output = false;
+    let mut help = false;
+    let mut index = 0;
+
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => help = true,
+            "--json" => json_output = true,
+            "--before-from" => {
+                before_from = Some(next_option_value(args, &mut index, "--before-from")?)
+            }
+            "--before-to" => before_to = Some(next_option_value(args, &mut index, "--before-to")?),
+            "--after-from" => {
+                after_from = Some(next_option_value(args, &mut index, "--after-from")?)
+            }
+            "--after-to" => after_to = Some(next_option_value(args, &mut index, "--after-to")?),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误窗口对比选项：{value}\n运行 `logloom error-window-compare --help` 查看用法"
+                ));
+            }
+            value => files.push(value.to_string()),
+        }
+        index += 1;
+    }
+
+    if help {
+        print_error_window_compare_help();
+        return Ok(());
+    }
+    if files.is_empty() {
+        return Err(
+            "错误窗口对比至少需要一个日志文件；运行 `logloom error-window-compare --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let before_window = logloom::log_comparison::ComparisonWindow {
+        from: before_from.ok_or_else(|| "缺少必需选项 --before-from".to_string())?,
+        to: before_to.ok_or_else(|| "缺少必需选项 --before-to".to_string())?,
+    };
+    let after_window = logloom::log_comparison::ComparisonWindow {
+        from: after_from.ok_or_else(|| "缺少必需选项 --after-from".to_string())?,
+        to: after_to.ok_or_else(|| "缺少必需选项 --after-to".to_string())?,
+    };
+
+    let mut store = LogStore::new();
+    for path in files {
+        store
+            .load_path(Path::new(&path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+    let comparison = logloom::log_comparison::compare_error_windows(
+        &store.entries,
+        None,
+        &before_window,
+        &after_window,
+    )
+    .map_err(|error| format!("错误窗口无效：{error}"))?;
+
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&comparison)
+                .map_err(|error| format!("序列化错误窗口对比结果失败：{error}"))?
+        );
+    } else {
+        print_error_window_comparison(&comparison);
+    }
+    Ok(())
+}
+
+fn print_error_window_comparison(comparison: &logloom::log_comparison::ErrorWindowComparison) {
+    println!(
+        "错误窗口对比：{} 至 {} ↔ {} 至 {}",
+        comparison.left_window.from,
+        comparison.left_window.to,
+        comparison.right_window.from,
+        comparison.right_window.to
+    );
+    println!(
+        "错误日志总数：之前 {}，之后 {}；错误组新增 {}，消失 {}，次数增加 {}，次数减少 {}，未变化 {}",
+        comparison.left_total_errors,
+        comparison.right_total_errors,
+        comparison.counts.added,
+        comparison.counts.removed,
+        comparison.counts.increased,
+        comparison.counts.decreased,
+        comparison.counts.unchanged
+    );
+
+    for row in &comparison.rows {
+        println!(
+            "\n[{}] [{}] {}（之前 {} 次 → 之后 {} 次）",
+            error_window_change_label(row.kind),
+            row.level,
+            row.normalized_key,
+            row.left_count,
+            row.right_count
+        );
+        for (label, group) in [("之前", row.left.as_ref()), ("之后", row.right.as_ref())] {
+            if let Some(group) = group {
+                for entry in &group.entries {
+                    println!(
+                        "  {label} {}:{} | {}",
+                        entry.source, entry.line_number, entry.raw
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn error_window_change_label(kind: logloom::log_comparison::ErrorWindowChangeKind) -> &'static str {
+    use logloom::log_comparison::ErrorWindowChangeKind;
+    match kind {
+        ErrorWindowChangeKind::Added => "新增",
+        ErrorWindowChangeKind::Removed => "消失",
+        ErrorWindowChangeKind::Increased => "次数增加",
+        ErrorWindowChangeKind::Decreased => "次数减少",
+        ErrorWindowChangeKind::Unchanged => "未变化",
+    }
+}
+
+fn print_error_window_compare_help() {
+    println!(
+        "logloom error-window-compare — 比较两个时间窗口内的错误组\n\n用法：\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n\n参数：\n  --before-from <时间>  之前窗口的起始时间（包含）\n  --before-to <时间>    之前窗口的结束时间（包含）\n  --after-from <时间>   之后窗口的起始时间（包含）\n  --after-to <时间>     之后窗口的结束时间（包含）\n  --json                以 JSON 输出，保留两侧错误组及原始日志行\n  -h, --help            显示此帮助\n\n示例：\n  logloom error-window-compare ./app.log --before-from 2026-12-10 --before-to 2026-12-10 --after-from 2026-12-11 --after-to 2026-12-11 --json"
+    );
+}
+
+fn next_option_value(args: &[String], index: &mut usize, option: &str) -> Result<String, String> {
+    *index += 1;
+    args.get(*index)
+        .cloned()
+        .ok_or_else(|| format!("选项 {option} 需要一个时间值"))
 }
 
 fn run_request(args: &[String]) -> Result<(), String> {

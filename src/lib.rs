@@ -23,10 +23,12 @@ pub mod time_navigation;
 pub mod volume_timeline;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
 pub use log_comparison::{
-    compare_entries as compare_log_entries, compare_entries_with_normalization, compare_files,
-    compare_files_with_normalization, compare_sources as compare_log_sources,
-    compare_sources_with_normalization, CompareResult, CompareRow, CompareStatus, ComparisonKind,
-    ComparisonResult, ComparisonRow,
+    compare_entries as compare_log_entries, compare_entries_with_normalization,
+    compare_error_windows, compare_files, compare_files_with_normalization,
+    compare_sources as compare_log_sources, compare_sources_with_normalization, CompareResult,
+    CompareRow, CompareStatus, ComparisonKind, ComparisonResult, ComparisonRow, ComparisonWindow,
+    ErrorWindowChangeCounts, ErrorWindowChangeKind, ErrorWindowComparison,
+    ErrorWindowComparisonRow,
 };
 pub use log_diff::{compare_sources, DiffEntry, DiffItem, DiffSummary};
 pub use multiline_events::{
