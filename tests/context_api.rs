@@ -190,3 +190,82 @@ fn context_api_keeps_id_and_source_line_windows_with_their_source() {
     );
     assert_worker_context(&line_context, &logs.worker_path);
 }
+
+#[test]
+fn error_group_query_filters_entries_before_aggregation_and_context_returns_original_lines() {
+    let logs = TempLogs::new();
+    fs::write(
+        &logs.api_path,
+        concat!(
+            "{\"timestamp\":\"2026-12-14T10:00:00Z\",\"level\":\"INFO\",\"msg\":\"request started\",\"service\":\"api\"}\n",
+            "{\"timestamp\":\"2026-12-14T10:00:01Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-101 failed for item 41\",\"service\":\"api\"}\n",
+            "{\"timestamp\":\"2026-12-14T10:00:02Z\",\"level\":\"INFO\",\"msg\":\"request_id=req-102 completed\",\"service\":\"api\"}\n",
+            "{\"timestamp\":\"2026-12-14T10:00:03Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-102 failed for item 41\",\"service\":\"api\"}\n",
+            "{\"timestamp\":\"2026-12-14T10:00:04Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-103 failed for item 42\",\"service\":\"api\"}\n",
+        ),
+    )
+    .expect("写入 API 错误分组日志");
+    fs::write(
+        &logs.worker_path,
+        "{\"timestamp\":\"2026-12-14T10:00:05Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-201 failed for item 41\",\"service\":\"worker\"}\n",
+    )
+    .expect("写入 worker 错误分组日志");
+    let server = RunningServer::start(&[&logs.api_path, &logs.worker_path]);
+
+    let all_groups = response_json(&server, "/api/error-groups");
+    assert_eq!(all_groups["total"], 2);
+    let groups = all_groups["groups"].as_array().expect("错误分组数组");
+    let repeated = groups
+        .iter()
+        .find(|group| {
+            group["normalized_message"] == "valueerror: request_id=<request_id> failed for item 41"
+        })
+        .expect("item 41 错误组");
+    assert_eq!(repeated["count"], 3);
+    assert_eq!(repeated["first_id"], 1);
+    assert_eq!(repeated["last_id"], 5);
+    assert_eq!(
+        repeated["first_source"],
+        logs.api_path.to_string_lossy().as_ref()
+    );
+    assert_eq!(repeated["first_line_number"], 2);
+    assert_eq!(
+        repeated["last_source"],
+        logs.worker_path.to_string_lossy().as_ref()
+    );
+    assert_eq!(repeated["last_line_number"], 1);
+    assert_eq!(repeated["service"], Value::Null);
+    assert_eq!(repeated["services"], serde_json::json!(["api", "worker"]));
+    assert_eq!(
+        repeated["entries"]
+            .as_array()
+            .expect("错误组日志条目")
+            .iter()
+            .map(|entry| entry["id"].as_u64().expect("日志条目 ID"))
+            .collect::<Vec<_>>(),
+        vec![1, 3, 5]
+    );
+
+    let filtered_groups = response_json(&server, "/api/error-groups?q=req-102");
+    assert_eq!(filtered_groups["total"], 1);
+    let filtered_group = &filtered_groups["groups"][0];
+    assert_eq!(filtered_group["count"], 1);
+    assert_eq!(filtered_group["first_id"], 3);
+    assert_eq!(filtered_group["last_id"], 3);
+
+    let context = response_json(&server, "/api/context?id=3&before=1&after=1");
+    let entries = context["results"].as_array().expect("上下文条目数组");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry["id"].as_u64().expect("上下文条目 ID"))
+            .collect::<Vec<_>>(),
+        vec![2, 3, 4]
+    );
+    assert!(entries
+        .iter()
+        .all(|entry| entry["source"] == logs.api_path.to_string_lossy().as_ref()));
+    assert_eq!(entries[0]["raw"], "{\"timestamp\":\"2026-12-14T10:00:02Z\",\"level\":\"INFO\",\"msg\":\"request_id=req-102 completed\",\"service\":\"api\"}");
+    assert_eq!(entries[1]["raw"], "{\"timestamp\":\"2026-12-14T10:00:03Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-102 failed for item 41\",\"service\":\"api\"}");
+    assert_eq!(entries[2]["raw"], "{\"timestamp\":\"2026-12-14T10:00:04Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-103 failed for item 42\",\"service\":\"api\"}");
+}

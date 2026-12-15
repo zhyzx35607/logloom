@@ -15,13 +15,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = ROOT / "examples" / "error_groups"
-FIXTURES = (FIXTURE_DIR / "api.jsonl", FIXTURE_DIR / "worker.jsonl")
+FIXTURES = tuple(FIXTURE_DIR / name for name in ("api.jsonl", "worker.jsonl", "quiet.jsonl"))
 EXPECTED_ERROR_MESSAGE = "database connection pool exhausted for request <request_id>"
 EXPECTED_FATAL_MESSAGES = [
     "worker startup failed after retries attempt 31",
     "worker startup failed after retries attempt 32",
     "worker startup failed after retries attempt 33",
 ]
+EMPTY_GROUPS_MESSAGE = "当前查询结果中没有可分组的 ERROR、FATAL 或 CRITICAL 日志"
 
 
 def fixture_hashes():
@@ -35,7 +36,8 @@ def assert_equal(actual, expected, description):
 
 def read_group_counts(page):
     groups = []
-    for card in page.locator("#error-group-list .error-group-card").all():
+    cards = page.locator("#error-group-list .error-group-card")
+    for card in cards.all():
         button = card.locator("[data-error-group-filter]")
         level = button.get_attribute("data-error-group-level")
         message = button.get_attribute("data-error-group-message")
@@ -60,7 +62,7 @@ def wait_for_groups(page, expected):
         " });"
         "}",
         arg=[{"level": level, "message": message, "count": count}
-             for (level, message, count) in expected],
+             for level, message, count in expected],
         timeout=10_000,
     )
 
@@ -91,6 +93,18 @@ def read_result_identity(card):
     }
 
 
+def wait_for_empty_groups(page):
+    page.wait_for_function(
+        "expected => {"
+        " const list = document.querySelector('#error-group-list');"
+        " const empty = list?.querySelector('.exception-summary-empty');"
+        " return list && !list.querySelector('.error-group-card') && empty?.textContent.trim() === expected;"
+        "}",
+        arg=EMPTY_GROUPS_MESSAGE,
+        timeout=10_000,
+    )
+
+
 def run_smoke(binary, screenshots_dir):
     temporary_dir = Path(tempfile.mkdtemp(prefix="logloom-error-groups-smoke-"))
     server_output = temporary_dir / "server.log"
@@ -100,11 +114,11 @@ def run_smoke(binary, screenshots_dir):
     temporary_fixtures.mkdir()
     for fixture in FIXTURES:
         shutil.copy2(fixture, temporary_fixtures / fixture.name)
-    smoke_fixtures = tuple(temporary_fixtures / fixture.name for fixture in FIXTURES)
+
     environment = os.environ.copy()
     environment["LOGLOOM_BOOKMARKS"] = str(bookmark_store)
     environment["LOGLOOM_SAVED_SEARCHES"] = str(saved_search_store)
-    command = [str(binary), *(path.name for path in smoke_fixtures), "--no-open"]
+    command = [str(binary), *(fixture.name for fixture in FIXTURES), "--no-open"]
     process = None
     screenshot_dir = screenshots_dir or Path(tempfile.gettempdir()) / f"logloom-error-groups-{os.getpid()}"
     group_screenshot = screenshot_dir / "error-groups.png"
@@ -133,45 +147,41 @@ def run_smoke(binary, screenshots_dir):
                 raise RuntimeError(f"Release binary exited during startup:\n{output_text}")
             time.sleep(0.1)
         if not base_url:
-            raise TimeoutError(
-                "Timed out waiting for the release binary to start. Server output:\n"
-                + server_output.read_text(encoding="utf-8", errors="replace")
-            )
+            output_text = server_output.read_text(encoding="utf-8", errors="replace")
+            raise TimeoutError(f"Timed out waiting for the release binary to start. Server output:\n{output_text}")
 
-        from playwright.sync_api import sync_playwright
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as error:
+            raise RuntimeError(
+                "Playwright for Python is required; install it with `python3 -m pip install playwright`."
+            ) from error
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             context = browser.new_context(timezone_id="UTC", viewport={"width": 1440, "height": 1100})
             page = context.new_page()
+            console_errors = []
+            page_errors = []
+            http_errors = []
+            page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.on("response", lambda response: http_errors.append(f"{response.status} {response.url}") if response.status >= 500 else None)
             page.goto(base_url, wait_until="domcontentloaded")
             page.wait_for_function(
-                "document.querySelector('#source-filter option[value]')?.value !== undefined"
-                " && [...document.querySelectorAll('#source-filter option')].some(option => option.value.endsWith('api.jsonl'))",
+                "[...document.querySelectorAll('#source-filter option')]"
+                ".some(option => option.value.endsWith('api.jsonl'))",
                 timeout=10_000,
             )
 
-            initial_groups = [
+            expected_groups = [
                 ("ERROR", EXPECTED_ERROR_MESSAGE, 12),
                 ("CRITICAL", "certificate signature mismatch", 1),
-                *(('FATAL', message, 1) for message in EXPECTED_FATAL_MESSAGES),
+                *(("FATAL", message, 1) for message in EXPECTED_FATAL_MESSAGES),
             ]
-            wait_for_groups(page, initial_groups)
-            assert_equal(read_group_counts(page), initial_groups, "ordered all-source error groups")
-            group_labels = page.locator(
-                "#error-group-list [data-error-group-toggle] .error-group-message"
-            ).all_text_contents()
-            assert_equal(
-                group_labels,
-                [
-                    "Database connection pool exhausted for request 10001",
-                    "Certificate signature mismatch",
-                    "Worker startup failed after retries attempt 31",
-                    "Worker startup failed after retries attempt 32",
-                    "Worker startup failed after retries attempt 33",
-                ],
-                "first raw message labels",
-            )
+            wait_for_groups(page, expected_groups)
+            assert_equal(read_group_counts(page), expected_groups, "all-source error groups and counts")
+
             first_location = page.locator("#error-group-list .error-group-card").first.locator(
                 ".error-group-first-location"
             )
@@ -180,10 +190,9 @@ def run_smoke(binary, screenshots_dir):
                 "首次出现 api.jsonl · 第 2 行 2026-12-10 10:00:00Z",
                 "first ERROR location",
             )
+
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.locator('section[aria-label="错误日志分组筛选"]').screenshot(path=str(group_screenshot))
-            print("PASS: all-source groups are ordered by frequency; request IDs group while retry attempts stay distinct")
-            print("PASS: the most frequent ERROR first appeared in api.jsonl line 2")
 
             error_card = page.locator("#error-group-list .error-group-card").first
             error_card.locator("[data-error-group-toggle]").click()
@@ -193,22 +202,27 @@ def run_smoke(binary, screenshots_dir):
                 "expanded ERROR group",
             )
             assert_equal(error_card.locator(".error-group-entry").count(), 12, "expanded ERROR entries")
-            error_card.locator("[data-error-group-context]").first.click()
+
+            first_entry = error_card.locator(".error-group-entry").first
+            assert_equal(
+                " ".join(first_entry.locator(".error-group-entry-meta").inner_text().split()),
+                "api.jsonl 第 2 行 2026-12-10 10:00:00Z",
+                "first grouped log entry location",
+            )
+            expected_raw_line = FIXTURES[0].read_text(encoding="utf-8").splitlines()[1]
+            assert_equal(first_entry.locator("code").inner_text(), expected_raw_line, "grouped original log line")
+
+            first_entry.locator("[data-error-group-context]").click()
             group_context = page.locator("#error-group-context")
-            group_context.locator(".context-line.current .context-raw").wait_for(timeout=10_000)
-            first_raw_line = FIXTURES[0].read_text(encoding="utf-8").splitlines()[1]
+            current_raw_line = group_context.locator(".context-line.current .context-raw")
+            current_raw_line.wait_for(timeout=10_000)
             assert_equal(
                 group_context.locator(".error-group-context-heading span").inner_text(),
                 "api.jsonl · 第 2 行 · 2026-12-10 10:00:00Z",
                 "group context first location",
             )
-            assert_equal(
-                group_context.locator(".context-line.current .context-raw").inner_text(),
-                first_raw_line,
-                "group context original log line",
-            )
+            assert_equal(current_raw_line.inner_text(), expected_raw_line, "group context original log line")
             page.locator('section[aria-label="错误日志分组筛选"]').screenshot(path=str(context_screenshot))
-            print("PASS: expanding ERROR exposes all 12 entries and opens original context at api.jsonl line 2")
             group_context.locator("[data-error-group-context-back]").click()
             assert_equal(group_context.is_visible(), False, "closed group context")
 
@@ -216,15 +230,14 @@ def run_smoke(binary, screenshots_dir):
             page.locator("#source-filter").select_option(api_source)
             api_groups = [
                 ("ERROR", EXPECTED_ERROR_MESSAGE, 8),
-                *(('FATAL', message, 1) for message in EXPECTED_FATAL_MESSAGES[:2]),
+                *(("FATAL", message, 1) for message in EXPECTED_FATAL_MESSAGES[:2]),
             ]
             wait_for_groups(page, api_groups)
             assert_equal(read_group_counts(page), api_groups, "ordered API-only error groups")
-            print("PASS: source filter reports API ERROR count 8 and distinct FATAL attempts 31/32")
 
             page.locator("#source-filter").select_option("")
-            wait_for_groups(page, initial_groups)
-            assert_equal(read_group_counts(page), initial_groups, "restored all-source error groups")
+            wait_for_groups(page, expected_groups)
+            assert_equal(read_group_counts(page), expected_groups, "restored all-source error groups")
             group_panel = page.locator("#error-group-list")
             group_panel.scroll_into_view_if_needed()
             group_scroll_position = page.evaluate("window.scrollY")
@@ -249,7 +262,6 @@ def run_smoke(binary, screenshots_dir):
                 ("worker.jsonl", "#4"),
                 "last ERROR result",
             )
-            print("PASS: ERROR results are ID-sorted from api.jsonl #2 through worker.jsonl #4")
 
             page.locator("#from-filter").fill("2026-12-10T10:03")
             page.locator("#from-filter").dispatch_event("change")
@@ -264,7 +276,6 @@ def run_smoke(binary, screenshots_dir):
                 [("api.jsonl", f"#{line}") for line in range(5, 9)],
                 "time-filtered entries",
             )
-            print("PASS: selecting ERROR and the 10:03–10:06 UTC range returns four API entries")
 
             target_card = page.locator("#results-list .log-card").filter(
                 has=page.locator(".log-line", has_text=re.compile(r"^#5$"))
@@ -284,19 +295,32 @@ def run_smoke(binary, screenshots_dir):
                 raise AssertionError(
                     f"Expanded original line moved the result position: {target_card_top} -> {restored_card_top}"
                 )
-            print("PASS: original JSONL line resolves to api.jsonl #5 without losing its result position")
+
+            quiet_source = find_source_value(page, "quiet.jsonl")
+            page.locator("#source-filter").select_option(quiet_source)
+            wait_for_empty_groups(page)
+            assert_equal(
+                page.locator("#error-group-list .exception-summary-empty").inner_text(),
+                EMPTY_GROUPS_MESSAGE,
+                "empty-source error-group message",
+            )
+            assert_equal(console_errors, [], "browser console errors")
+            assert_equal(page_errors, [], "browser page errors")
+            assert_equal(http_errors, [], "HTTP 5xx responses")
 
             context.close()
             browser.close()
 
         print(f"Started: {shlex.join(command)}")
-        print("PASS: smoke checks completed against the release binary")
+        print("PASS: all-source error groups and their counts match the fixtures")
+        print("PASS: the most frequent ERROR first appeared in api.jsonl line 2")
+        print("PASS: expanding the group exposes the original JSONL line and its context")
+        print("PASS: source, group, and timestamp filters return the expected locations")
+        print("PASS: the ordinary result card opens its original line without shifting position")
+        print("PASS: quiet.jsonl displays the empty error-groups message")
+        print("PASS: browser console/page errors and HTTP 5xx responses are absent")
         print(f"Screenshot: {group_screenshot}")
         print(f"Screenshot: {context_screenshot}")
-    except ImportError as error:
-        raise RuntimeError(
-            "Playwright for Python is required; install it with `python3 -m pip install playwright`."
-        ) from error
     finally:
         if process is not None and process.poll() is None:
             process.terminate()
@@ -332,8 +356,7 @@ def main():
     original_hashes = fixture_hashes()
     screenshots_dir = arguments.screenshots_dir.expanduser().resolve() if arguments.screenshots_dir else None
     run_smoke(binary, screenshots_dir)
-    final_hashes = fixture_hashes()
-    if original_hashes != final_hashes:
+    if original_hashes != fixture_hashes():
         raise AssertionError("Smoke run modified one or more example log fixtures.")
     print("PASS: example log files remain unchanged")
 

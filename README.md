@@ -155,24 +155,26 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `saved-searches` | 列出或执行已保存搜索 |
 | `bookmarks` | 查询已保存的排查线索 |
 
-所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
+所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `错误摘要`、`请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
 
 ## 错误分组摘要
 
 `error-summary` 合并多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按错误类型和规范化消息分组。请求编号等易变化的值会归一化，报告保留每条记录的来源、原始行号、服务字段和原文。
 
 ```sh
-logloom error-summary ./api.jsonl ./worker.jsonl \
-  --from '2026-12-14T10:00:00Z' \
-  --to '2026-12-14T10:00:10Z' \
+logloom error-summary examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
+  --from '2026-12-10T10:00:00Z' \
+  --to '2026-12-10T10:10:00Z' \
   --format json --output ./error-summary.json
 
-logloom error-summary ./api.jsonl ./worker.jsonl \
-  --from '2026-12-14T10:00:00Z' \
-  --to '2026-12-14T10:00:10Z' \
-  --level ERROR --service api \
+logloom error-summary examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
+  --from '2026-12-10T11:00:00Z' \
+  --to '2026-12-10T11:02:00Z' \
+  --level FATAL \
   --format markdown --output ./error-summary.md
 ```
+
+这组样例日志位于 `examples/error_groups/`，包含 API 和 worker 两个 JSONL 文件。样例没有 `service` 或 `service.name` 字段，因此这里不使用 `--service`。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -184,7 +186,15 @@ logloom error-summary ./api.jsonl ./worker.jsonl \
 | `--output <路径>` | 可选；指定报告文件，省略时输出到标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
 
-JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、按日志时间计算的 `first_timestamp` 与 `last_timestamp`、首尾位置和完整 `entries`；没有可识别时间时对应字段为 `null`。Markdown 报告也会列出首次与最近出现时间、筛选条件（未设置时注明不限）、分组计数和每条记录的来源、行号与原文。无匹配时仍会输出含筛选条件和零计数的报告。省略 `--output` 时，JSON 或 Markdown 内容直接写到标准输出，便于管道处理。
+JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、按日志时间计算的 `first_timestamp` 与 `last_timestamp`、首尾位置和完整 `entries`；没有可识别时间时对应字段为 `null`。Markdown 报告也会列出首次与最近出现时间、筛选条件（未设置时注明不限）、分组计数和每条记录的来源、行号与原文。无匹配时仍会输出含筛选条件和零计数的报告。Markdown 会显示“没有匹配的 ERROR、FATAL 或 CRITICAL 日志。”；JSON 中 `total_entries` 和 `total_groups` 为 `0`，`groups` 为空数组。省略 `--output` 时，JSON 或 Markdown 内容直接写到标准输出，便于管道处理。
+
+从仓库根目录启动网页工作台并载入同一组样例
+
+```sh
+logloom ./examples/error_groups/api.jsonl ./examples/error_groups/worker.jsonl
+```
+
+浏览器打开终端打印的本机地址后，在结果区的“错误日志”面板展开分组，可以查看各条原始记录的来源、行号和内容。点击“查看前后原文”可打开该记录的上下文，点击“筛选此组”可将结果限制为该错误组。分组会根据当前关键词、级别、来源、时间和字段筛选更新。当前筛选下没有错误记录时，面板显示“当前查询结果中没有可分组的 ERROR、FATAL 或 CRITICAL 日志”。
 
 ## Markdown 诊断报告
 

@@ -61,6 +61,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_error_summary(&args[1..])?;
         return Ok(true);
     }
+    if command == "smoke-error-groups" {
+        run_smoke_error_groups(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(
         command,
         "export" | "log-export" | "filtered-log-export" | "日志导出"
@@ -957,6 +961,115 @@ fn run_error_summary(args: &[String]) -> Result<(), String> {
     } else {
         println!("{rendered}");
     }
+    Ok(())
+}
+
+/// Run a small, deterministic end-to-end check for the error grouping report.
+///
+/// This command deliberately uses the checked-in fixtures so it can be run
+/// directly with `cargo run -- smoke-error-groups` without starting the web
+/// server or depending on a browser runtime.
+fn run_smoke_error_groups(args: &[String]) -> Result<(), String> {
+    if args
+        .iter()
+        .any(|argument| argument == "-h" || argument == "--help")
+    {
+        println!(
+            "logloom smoke-error-groups — 校验错误分组样例\n\n用法：\n  logloom smoke-error-groups\n\n读取 examples/error_groups/ 中的 API 和 worker 样例，校验分组计数、首尾位置和原始日志。"
+        );
+        return Ok(());
+    }
+    if let Some(argument) = args.first() {
+        return Err(format!(
+            "smoke-error-groups 不接受参数：{argument}；运行 `logloom smoke-error-groups --help` 查看用法"
+        ));
+    }
+
+    let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/error_groups");
+    let api_path = fixture_root.join("api.jsonl");
+    let worker_path = fixture_root.join("worker.jsonl");
+    let mut store = LogStore::new();
+    for path in [&api_path, &worker_path] {
+        store
+            .load_path(path)
+            .map_err(|error| format!("读取错误分组样例 {} 失败：{error}", path.display()))?;
+    }
+
+    let report = error_group_report(&store.entries, &ErrorGroupFilter::default());
+    if report.total_entries != 16 || report.total_groups != 5 {
+        return Err(format!(
+            "错误分组样例汇总不符合预期：{} 条错误日志、{} 个分组",
+            report.total_entries, report.total_groups
+        ));
+    }
+
+    let database_signature = "database connection pool exhausted for request <request_id>";
+    let database_group = report
+        .groups
+        .iter()
+        .find(|group| group.level == "ERROR" && group.normalized_message == database_signature)
+        .ok_or_else(|| "未找到数据库连接池错误分组".to_string())?;
+    if database_group.count != 12
+        || database_group.first_source != api_path.to_string_lossy()
+        || database_group.first_line_number != 2
+        || database_group.last_source != worker_path.to_string_lossy()
+        || database_group.last_line_number != 4
+        || database_group
+            .entries
+            .iter()
+            .any(|entry| entry.raw.is_empty())
+    {
+        return Err("数据库连接池错误分组的次数、位置或原始日志不符合预期".to_string());
+    }
+
+    let expected_singletons = [
+        ("FATAL", "worker startup failed after retries attempt 31"),
+        ("FATAL", "worker startup failed after retries attempt 32"),
+        ("FATAL", "worker startup failed after retries attempt 33"),
+        ("CRITICAL", "certificate signature mismatch"),
+    ];
+    for (level, message) in expected_singletons {
+        let group = report
+            .groups
+            .iter()
+            .find(|group| group.level == level && group.normalized_message == message)
+            .ok_or_else(|| format!("未找到 {level} 分组：{message}"))?;
+        if group.count != 1
+            || group
+                .entries
+                .first()
+                .is_none_or(|entry| entry.raw.is_empty())
+        {
+            return Err(format!("{level} 分组的次数或原始日志不符合预期：{message}"));
+        }
+    }
+
+    println!(
+        "smoke-error-groups 通过：{} 条错误日志，{} 个分组",
+        report.total_entries, report.total_groups
+    );
+    for group in &report.groups {
+        println!(
+            "[{}] {} 次，首次 {}:{}，最后 {}:{}",
+            group.level,
+            group.count,
+            group.first_source,
+            group.first_line_number,
+            group.last_source,
+            group.last_line_number
+        );
+        for entry in &group.entries {
+            println!("  原文：{}", entry.raw);
+        }
+    }
+
+    let empty_report = error_group_report(&[], &ErrorGroupFilter::default());
+    let empty_markdown = render_error_summary_markdown(&empty_report, &ErrorGroupFilter::default());
+    let empty_message = "没有匹配的 ERROR、FATAL 或 CRITICAL 日志。";
+    if !empty_markdown.contains(empty_message) {
+        return Err("无分组错误摘要缺少简体中文提示".to_string());
+    }
+    println!("无分组提示：{empty_message}");
     Ok(())
 }
 
