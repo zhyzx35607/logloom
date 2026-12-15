@@ -1,0 +1,13 @@
+[2026-12-15T13:58:51Z] $ python3 scripts/smoke_error_window_compare.py --binary target/release/logloom --launch --screenshot docs/error-window-compare/evidence/comparison.png --empty-screenshot docs/error-window-compare/evidence/empty-state.png --comparison-json docs/error-window-compare/evidence/comparison-output.json
+错误日志时间段比较冒烟验证失败：Locator expected to contain text '1'
+Actual value: 2新增 
+Call log:
+  - Expect "to_contain_text" locator("#error-window-compare-results").locator(".error-window-count").filter(has_text="新增") with timeout 5000ms
+  - waiting for locator("#error-window-compare-results").locator(".error-window-count").filter(has_text="新增")
+    14 × locator resolved to <span class="error-window-count">…</span>
+       - unexpected value "2新增"
+
+Aria snapshot:
+- strong: "2"
+- text: 新增
+[2026-12-15T13:59:02Z] exit=1

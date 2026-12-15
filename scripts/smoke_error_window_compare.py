@@ -37,7 +37,17 @@ def parse_args():
         "--screenshot",
         type=Path,
         default=Path(os.environ.get("TMPDIR", tempfile.gettempdir())) / "logloom-window-compare.png",
-        help="浏览器冒烟截图保存路径",
+        help="浏览器比较结果截图保存路径",
+    )
+    parser.add_argument(
+        "--empty-screenshot",
+        type=Path,
+        help="浏览器中文空状态截图保存路径",
+    )
+    parser.add_argument(
+        "--comparison-json",
+        type=Path,
+        help="保存真实比较 API 输出的 JSON 文件路径",
     )
     parser.add_argument("--timeout", type=float, default=20.0, help="服务和浏览器超时秒数（默认：20）")
     parser.add_argument(
@@ -64,10 +74,13 @@ def write_fixtures(directory):
             json_line(WINDOWS["after_from"], "ERROR", "ValueError: database unavailable request_id=after-api-start", "after-api-start"),
             json_line("2026-12-01T12:30:00Z", "ERROR", "ValueError: database unavailable request_id=after-api-mid", "after-api-mid"),
             json_line("2026-12-01T09:59:59Z", "ERROR", "IndexError: outside before window", "outside-before"),
-            json_line("2026-12-01T13:00:01Z", "ERROR", "LookupError: outside after window", "outside-after"),
+            json_line("2026-12-01T13:01:00Z", "ERROR", "LookupError: outside after window", "outside-after"),
             json_line("not-a-timestamp", "ERROR", "TimeoutError: invalid timestamp", "invalid-timestamp"),
             json_line("2026-12-01T10:30:00Z", "INFO", "Informational message in before window", "info-only"),
             json_line("2026-12-01T10:15:00Z", "ERROR", UNCHANGED_MESSAGE, "unchanged-before"),
+            json_line("2026-12-01T10:10:00Z", "ERROR", "TimeoutError: connection reset request_id=decreased-before-1", "decreased-before-1"),
+            json_line("2026-12-01T10:20:00Z", "ERROR", "TimeoutError: connection reset request_id=decreased-before-2", "decreased-before-2"),
+            json_line("2026-12-01T10:40:00Z", "ERROR", "TimeoutError: connection reset request_id=decreased-before-3", "decreased-before-3"),
         ],
         "worker.jsonl": [
             json_line("2026-12-01T10:30:00Z", "ERROR", "ValueError: database unavailable request_id=before-worker-mid", "before-worker-mid"),
@@ -75,6 +88,7 @@ def write_fixtures(directory):
             json_line(WINDOWS["after_to"], "ERROR", "ValueError: database unavailable request_id=after-worker-end", "after-worker-end"),
             json_line(WINDOWS["after_from"], "ERROR", "RuntimeError: worker started request_id=worker-only", "after-only"),
             json_line("2026-12-01T12:45:00Z", "ERROR", UNCHANGED_MESSAGE, "unchanged-after"),
+            json_line("2026-12-01T12:10:00Z", "ERROR", "TimeoutError: connection reset request_id=decreased-after-1", "decreased-after-1"),
         ],
     }
     for filename, lines in fixtures.items():
@@ -183,11 +197,11 @@ def assert_api_comparison(payload):
         if window.get("from") != WINDOWS[from_key] or window.get("to") != WINDOWS[to_key]:
             raise AssertionError(f"{side}侧没有返回请求的时间边界：{window!r}")
 
-    expected_counts = {"added": 1, "removed": 1, "increased": 1, "decreased": 0, "unchanged": 1}
+    expected_counts = {"added": 1, "removed": 1, "increased": 1, "decreased": 1, "unchanged": 1}
     counts = payload.get("counts", {})
     if {kind: counts.get(kind) for kind in expected_counts} != expected_counts:
         raise AssertionError(f"比较变化分类计数不符合预期：{counts!r}")
-    if payload.get("left_total_errors") != 5 or payload.get("right_total_errors") != 6:
+    if payload.get("left_total_errors") != 8 or payload.get("right_total_errors") != 7:
         raise AssertionError(
             "时段总数应只包含闭区间内带有效时间戳的错误日志；"
             f"实际左侧={payload.get('left_total_errors')!r}，右侧={payload.get('right_total_errors')!r}"
@@ -232,6 +246,20 @@ def assert_api_comparison(payload):
         1,
     ):
         raise AssertionError(f"次数未变化的分组未正确保留：{unchanged_row!r}")
+
+    decreased_row = find_row(payload, "connection reset", "left")
+    if (decreased_row.get("kind"), decreased_row.get("left_count"), decreased_row.get("right_count")) != (
+        "decreased",
+        3,
+        1,
+    ):
+        raise AssertionError(f"连接重置错误分组应从 3 次减少到 1 次：{decreased_row!r}")
+    if entry_locations(decreased_row.get("left"), "before decreased group") != {
+        ("api.jsonl", 11), ("api.jsonl", 12), ("api.jsonl", 13)
+    }:
+        raise AssertionError("减少分组未保留左侧三条原始日志记录")
+    if entry_locations(decreased_row.get("right"), "after decreased group") != {("worker.jsonl", 6)}:
+        raise AssertionError("减少分组未保留右侧一条原始日志记录")
 
     serialized = json.dumps(payload, ensure_ascii=False)
     for excluded_marker in ("outside-before", "outside-after", "invalid-timestamp", "info-only"):
@@ -278,13 +306,14 @@ def assert_browser_entries(row, side, expected_locations, expected_markers):
             raise AssertionError(f"{side}侧下钻原文缺少标记 {marker!r}")
 
 
-def run_browser_smoke(base_url, screenshot, timeout):
+def run_browser_smoke(base_url, screenshot, empty_screenshot, timeout):
     try:
         from playwright.sync_api import expect, sync_playwright
     except ImportError as error:
         raise RuntimeError("缺少 Playwright Python 包，请先安装 playwright") from error
 
     screenshot.parent.mkdir(parents=True, exist_ok=True)
+    empty_screenshot.parent.mkdir(parents=True, exist_ok=True)
     console_errors = []
     page_errors = []
     server_errors = []
@@ -325,6 +354,35 @@ def run_browser_smoke(base_url, screenshot, timeout):
                 {("api.jsonl", 4), ("api.jsonl", 5), ("worker.jsonl", 2), ("worker.jsonl", 3)},
                 {"after-api-start", "after-api-mid", "after-worker-start", "after-worker-end"},
             )
+            added_row = results.locator('[data-error-window-row]').filter(has_text="worker started")
+            expect(added_row).to_have_count(1)
+            expect(added_row).to_contain_text("新增")
+            expect(added_row).to_contain_text("0")
+            expect(added_row).to_contain_text("1")
+            added_row.locator("[data-error-window-toggle]").click()
+            assert_browser_entries(added_row, "right", {("worker.jsonl", 4)}, {"worker-only"})
+            decreased_row = results.locator('[data-error-window-row]').filter(has_text="connection reset")
+            expect(decreased_row).to_have_count(1)
+            expect(decreased_row).to_contain_text("减少")
+            expect(decreased_row).to_contain_text("3")
+            expect(decreased_row).to_contain_text("1")
+            decreased_row.locator("[data-error-window-toggle]").click()
+            assert_browser_entries(
+                decreased_row,
+                "left",
+                {("api.jsonl", 11), ("api.jsonl", 12), ("api.jsonl", 13)},
+                {"decreased-before-1", "decreased-before-2", "decreased-before-3"},
+            )
+            assert_browser_entries(
+                decreased_row,
+                "right",
+                {("worker.jsonl", 6)},
+                {"decreased-after-1"},
+            )
+            for label, count in (("新增", "1"), ("消失", "1"), ("增多", "1"), ("减少", "1"), ("未变化", "1")):
+                badge = results.locator(".error-window-count").filter(has_text=label)
+                expect(badge).to_have_count(1)
+                expect(badge).to_have_text(re.compile(rf"^{count}{label}$"))
             page.screenshot(path=screenshot, full_page=True)
 
             empty_windows = {
@@ -339,6 +397,7 @@ def run_browser_smoke(base_url, screenshot, timeout):
                 "两个时间段内都没有可比较的错误日志。"
             )
             expect(results.locator("[data-error-window-row]")).to_have_count(0)
+            page.screenshot(path=empty_screenshot, full_page=True)
 
             if console_errors or page_errors or server_errors:
                 raise AssertionError(
@@ -359,6 +418,9 @@ def run_browser_smoke(base_url, screenshot, timeout):
 
 def main():
     args = parse_args()
+    empty_screenshot = args.empty_screenshot or args.screenshot.with_name(
+        f"{args.screenshot.stem}-empty{args.screenshot.suffix}"
+    )
     with tempfile.TemporaryDirectory(prefix="logloom-window-compare-smoke-") as temporary_directory:
         temporary_root = Path(temporary_directory)
         fixtures_dir = temporary_root / "fixtures"
@@ -372,8 +434,14 @@ def main():
             process, base_url = start_server(args.binary, fixtures_dir, state_dir, args.timeout)
             payload = fetch_comparison(base_url, WINDOWS, args.timeout)
             assert_api_comparison(payload)
+            if args.comparison_json:
+                args.comparison_json.parent.mkdir(parents=True, exist_ok=True)
+                args.comparison_json.write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
             if args.launch:
-                run_browser_smoke(base_url, args.screenshot, args.timeout)
+                run_browser_smoke(base_url, args.screenshot, empty_screenshot, args.timeout)
         except Exception as error:
             print(f"错误日志时间段比较冒烟验证失败：{error}", file=sys.stderr)
             return 1
@@ -381,8 +449,11 @@ def main():
             stop_server(process)
 
     if args.launch:
-        print("冒烟验证通过：闭区间错误比较、API 汇总、浏览器下钻和来源行号均正确。")
-        print(f"脱敏截图：{args.screenshot.resolve()}")
+        print("冒烟验证通过：新增、消失、增多、减少、未变化、闭区间、过滤、双侧原文下钻和中文空状态均正确。")
+        print(f"比较结果截图：{args.screenshot.resolve()}")
+        print(f"中文空状态截图：{empty_screenshot.resolve()}")
+        if args.comparison_json:
+            print(f"API 比较输出：{args.comparison_json.resolve()}")
     else:
         print("冒烟验证通过：闭区间错误比较和 API 汇总均正确。")
     return 0

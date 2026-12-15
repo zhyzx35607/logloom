@@ -1,0 +1,436 @@
+{
+  "source": null,
+  "left_window": {
+    "from": "2026-12-01T10:00:00Z",
+    "to": "2026-12-01T11:00:00Z"
+  },
+  "right_window": {
+    "from": "2026-12-01T12:00:00Z",
+    "to": "2026-12-01T13:00:00Z"
+  },
+  "left_total_errors": 8,
+  "right_total_errors": 7,
+  "counts": {
+    "added": 1,
+    "removed": 1,
+    "increased": 1,
+    "decreased": 1,
+    "unchanged": 1
+  },
+  "rows": [
+    {
+      "kind": "removed",
+      "level": "ERROR",
+      "normalized_key": "oserror: before boundary failed request_id=<request_id>",
+      "left_count": 1,
+      "right_count": 0,
+      "left": {
+        "level": "ERROR",
+        "error_type": "OSError",
+        "message": "OSError: before boundary failed request_id=before-only",
+        "normalized_message": "oserror: before boundary failed request_id=<request_id>",
+        "count": 1,
+        "first_id": 2,
+        "last_id": 2,
+        "first_timestamp": "2026-12-01T11:00:00Z",
+        "last_timestamp": "2026-12-01T11:00:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "api.jsonl",
+        "first_line_number": 3,
+        "last_source": "api.jsonl",
+        "last_line_number": 3,
+        "entries": [
+          {
+            "id": 2,
+            "source": "api.jsonl",
+            "line_number": 3,
+            "timestamp": "2026-12-01T11:00:00Z",
+            "level": "ERROR",
+            "message": "OSError: before boundary failed request_id=before-only",
+            "raw": "{\"timestamp\": \"2026-12-01T11:00:00Z\", \"level\": \"ERROR\", \"message\": \"OSError: before boundary failed request_id=before-only\", \"marker\": \"before-only-boundary\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "before-only-boundary",
+              "message": "OSError: before boundary failed request_id=before-only",
+              "timestamp": "2026-12-01T11:00:00Z"
+            }
+          }
+        ]
+      },
+      "right": null
+    },
+    {
+      "kind": "added",
+      "level": "ERROR",
+      "normalized_key": "runtimeerror: worker started request_id=<request_id>",
+      "left_count": 0,
+      "right_count": 1,
+      "left": null,
+      "right": {
+        "level": "ERROR",
+        "error_type": "RuntimeError",
+        "message": "RuntimeError: worker started request_id=worker-only",
+        "normalized_message": "runtimeerror: worker started request_id=<request_id>",
+        "count": 1,
+        "first_id": 16,
+        "last_id": 16,
+        "first_timestamp": "2026-12-01T12:00:00Z",
+        "last_timestamp": "2026-12-01T12:00:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "worker.jsonl",
+        "first_line_number": 4,
+        "last_source": "worker.jsonl",
+        "last_line_number": 4,
+        "entries": [
+          {
+            "id": 16,
+            "source": "worker.jsonl",
+            "line_number": 4,
+            "timestamp": "2026-12-01T12:00:00Z",
+            "level": "ERROR",
+            "message": "RuntimeError: worker started request_id=worker-only",
+            "raw": "{\"timestamp\": \"2026-12-01T12:00:00Z\", \"level\": \"ERROR\", \"message\": \"RuntimeError: worker started request_id=worker-only\", \"marker\": \"after-only\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "after-only",
+              "message": "RuntimeError: worker started request_id=worker-only",
+              "timestamp": "2026-12-01T12:00:00Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "decreased",
+      "level": "ERROR",
+      "normalized_key": "timeouterror: connection reset request_id=<request_id>",
+      "left_count": 3,
+      "right_count": 1,
+      "left": {
+        "level": "ERROR",
+        "error_type": "TimeoutError",
+        "message": "TimeoutError: connection reset request_id=decreased-before-1",
+        "normalized_message": "timeouterror: connection reset request_id=<request_id>",
+        "count": 3,
+        "first_id": 10,
+        "last_id": 12,
+        "first_timestamp": "2026-12-01T10:10:00Z",
+        "last_timestamp": "2026-12-01T10:40:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "api.jsonl",
+        "first_line_number": 11,
+        "last_source": "api.jsonl",
+        "last_line_number": 13,
+        "entries": [
+          {
+            "id": 10,
+            "source": "api.jsonl",
+            "line_number": 11,
+            "timestamp": "2026-12-01T10:10:00Z",
+            "level": "ERROR",
+            "message": "TimeoutError: connection reset request_id=decreased-before-1",
+            "raw": "{\"timestamp\": \"2026-12-01T10:10:00Z\", \"level\": \"ERROR\", \"message\": \"TimeoutError: connection reset request_id=decreased-before-1\", \"marker\": \"decreased-before-1\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "decreased-before-1",
+              "message": "TimeoutError: connection reset request_id=decreased-before-1",
+              "timestamp": "2026-12-01T10:10:00Z"
+            }
+          },
+          {
+            "id": 11,
+            "source": "api.jsonl",
+            "line_number": 12,
+            "timestamp": "2026-12-01T10:20:00Z",
+            "level": "ERROR",
+            "message": "TimeoutError: connection reset request_id=decreased-before-2",
+            "raw": "{\"timestamp\": \"2026-12-01T10:20:00Z\", \"level\": \"ERROR\", \"message\": \"TimeoutError: connection reset request_id=decreased-before-2\", \"marker\": \"decreased-before-2\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "decreased-before-2",
+              "message": "TimeoutError: connection reset request_id=decreased-before-2",
+              "timestamp": "2026-12-01T10:20:00Z"
+            }
+          },
+          {
+            "id": 12,
+            "source": "api.jsonl",
+            "line_number": 13,
+            "timestamp": "2026-12-01T10:40:00Z",
+            "level": "ERROR",
+            "message": "TimeoutError: connection reset request_id=decreased-before-3",
+            "raw": "{\"timestamp\": \"2026-12-01T10:40:00Z\", \"level\": \"ERROR\", \"message\": \"TimeoutError: connection reset request_id=decreased-before-3\", \"marker\": \"decreased-before-3\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "decreased-before-3",
+              "message": "TimeoutError: connection reset request_id=decreased-before-3",
+              "timestamp": "2026-12-01T10:40:00Z"
+            }
+          }
+        ]
+      },
+      "right": {
+        "level": "ERROR",
+        "error_type": "TimeoutError",
+        "message": "TimeoutError: connection reset request_id=decreased-after-1",
+        "normalized_message": "timeouterror: connection reset request_id=<request_id>",
+        "count": 1,
+        "first_id": 18,
+        "last_id": 18,
+        "first_timestamp": "2026-12-01T12:10:00Z",
+        "last_timestamp": "2026-12-01T12:10:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "worker.jsonl",
+        "first_line_number": 6,
+        "last_source": "worker.jsonl",
+        "last_line_number": 6,
+        "entries": [
+          {
+            "id": 18,
+            "source": "worker.jsonl",
+            "line_number": 6,
+            "timestamp": "2026-12-01T12:10:00Z",
+            "level": "ERROR",
+            "message": "TimeoutError: connection reset request_id=decreased-after-1",
+            "raw": "{\"timestamp\": \"2026-12-01T12:10:00Z\", \"level\": \"ERROR\", \"message\": \"TimeoutError: connection reset request_id=decreased-after-1\", \"marker\": \"decreased-after-1\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "decreased-after-1",
+              "message": "TimeoutError: connection reset request_id=decreased-after-1",
+              "timestamp": "2026-12-01T12:10:00Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "unchanged",
+      "level": "ERROR",
+      "normalized_key": "typeerror: request expired",
+      "left_count": 1,
+      "right_count": 1,
+      "left": {
+        "level": "ERROR",
+        "error_type": "TypeError",
+        "message": "TypeError: request expired",
+        "normalized_message": "typeerror: request expired",
+        "count": 1,
+        "first_id": 9,
+        "last_id": 9,
+        "first_timestamp": "2026-12-01T10:15:00Z",
+        "last_timestamp": "2026-12-01T10:15:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "api.jsonl",
+        "first_line_number": 10,
+        "last_source": "api.jsonl",
+        "last_line_number": 10,
+        "entries": [
+          {
+            "id": 9,
+            "source": "api.jsonl",
+            "line_number": 10,
+            "timestamp": "2026-12-01T10:15:00Z",
+            "level": "ERROR",
+            "message": "TypeError: request expired",
+            "raw": "{\"timestamp\": \"2026-12-01T10:15:00Z\", \"level\": \"ERROR\", \"message\": \"TypeError: request expired\", \"marker\": \"unchanged-before\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "unchanged-before",
+              "message": "TypeError: request expired",
+              "timestamp": "2026-12-01T10:15:00Z"
+            }
+          }
+        ]
+      },
+      "right": {
+        "level": "ERROR",
+        "error_type": "TypeError",
+        "message": "TypeError: request expired",
+        "normalized_message": "typeerror: request expired",
+        "count": 1,
+        "first_id": 17,
+        "last_id": 17,
+        "first_timestamp": "2026-12-01T12:45:00Z",
+        "last_timestamp": "2026-12-01T12:45:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "worker.jsonl",
+        "first_line_number": 5,
+        "last_source": "worker.jsonl",
+        "last_line_number": 5,
+        "entries": [
+          {
+            "id": 17,
+            "source": "worker.jsonl",
+            "line_number": 5,
+            "timestamp": "2026-12-01T12:45:00Z",
+            "level": "ERROR",
+            "message": "TypeError: request expired",
+            "raw": "{\"timestamp\": \"2026-12-01T12:45:00Z\", \"level\": \"ERROR\", \"message\": \"TypeError: request expired\", \"marker\": \"unchanged-after\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "unchanged-after",
+              "message": "TypeError: request expired",
+              "timestamp": "2026-12-01T12:45:00Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "increased",
+      "level": "ERROR",
+      "normalized_key": "valueerror: database unavailable request_id=<request_id>",
+      "left_count": 3,
+      "right_count": 4,
+      "left": {
+        "level": "ERROR",
+        "error_type": "ValueError",
+        "message": "ValueError: database unavailable request_id=before-api-start",
+        "normalized_message": "valueerror: database unavailable request_id=<request_id>",
+        "count": 3,
+        "first_id": 0,
+        "last_id": 13,
+        "first_timestamp": "2026-12-01T10:00:00Z",
+        "last_timestamp": "2026-12-01T10:30:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "api.jsonl",
+        "first_line_number": 1,
+        "last_source": "worker.jsonl",
+        "last_line_number": 1,
+        "entries": [
+          {
+            "id": 0,
+            "source": "api.jsonl",
+            "line_number": 1,
+            "timestamp": "2026-12-01T10:00:00Z",
+            "level": "ERROR",
+            "message": "ValueError: database unavailable request_id=before-api-start",
+            "raw": "{\"timestamp\": \"2026-12-01T10:00:00Z\", \"level\": \"ERROR\", \"message\": \"ValueError: database unavailable request_id=before-api-start\", \"marker\": \"before-api-start\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "before-api-start",
+              "message": "ValueError: database unavailable request_id=before-api-start",
+              "timestamp": "2026-12-01T10:00:00Z"
+            }
+          },
+          {
+            "id": 1,
+            "source": "api.jsonl",
+            "line_number": 2,
+            "timestamp": "2026-12-01T10:30:00Z",
+            "level": "ERROR",
+            "message": "ValueError: database unavailable request_id=before-api-mid",
+            "raw": "{\"timestamp\": \"2026-12-01T10:30:00Z\", \"level\": \"ERROR\", \"message\": \"ValueError: database unavailable request_id=before-api-mid\", \"marker\": \"before-api-mid\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "before-api-mid",
+              "message": "ValueError: database unavailable request_id=before-api-mid",
+              "timestamp": "2026-12-01T10:30:00Z"
+            }
+          },
+          {
+            "id": 13,
+            "source": "worker.jsonl",
+            "line_number": 1,
+            "timestamp": "2026-12-01T10:30:00Z",
+            "level": "ERROR",
+            "message": "ValueError: database unavailable request_id=before-worker-mid",
+            "raw": "{\"timestamp\": \"2026-12-01T10:30:00Z\", \"level\": \"ERROR\", \"message\": \"ValueError: database unavailable request_id=before-worker-mid\", \"marker\": \"before-worker-mid\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "before-worker-mid",
+              "message": "ValueError: database unavailable request_id=before-worker-mid",
+              "timestamp": "2026-12-01T10:30:00Z"
+            }
+          }
+        ]
+      },
+      "right": {
+        "level": "ERROR",
+        "error_type": "ValueError",
+        "message": "ValueError: database unavailable request_id=after-api-start",
+        "normalized_message": "valueerror: database unavailable request_id=<request_id>",
+        "count": 4,
+        "first_id": 3,
+        "last_id": 15,
+        "first_timestamp": "2026-12-01T12:00:00Z",
+        "last_timestamp": "2026-12-01T13:00:00Z",
+        "service": null,
+        "services": [],
+        "first_source": "api.jsonl",
+        "first_line_number": 4,
+        "last_source": "worker.jsonl",
+        "last_line_number": 3,
+        "entries": [
+          {
+            "id": 3,
+            "source": "api.jsonl",
+            "line_number": 4,
+            "timestamp": "2026-12-01T12:00:00Z",
+            "level": "ERROR",
+            "message": "ValueError: database unavailable request_id=after-api-start",
+            "raw": "{\"timestamp\": \"2026-12-01T12:00:00Z\", \"level\": \"ERROR\", \"message\": \"ValueError: database unavailable request_id=after-api-start\", \"marker\": \"after-api-start\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "after-api-start",
+              "message": "ValueError: database unavailable request_id=after-api-start",
+              "timestamp": "2026-12-01T12:00:00Z"
+            }
+          },
+          {
+            "id": 4,
+            "source": "api.jsonl",
+            "line_number": 5,
+            "timestamp": "2026-12-01T12:30:00Z",
+            "level": "ERROR",
+            "message": "ValueError: database unavailable request_id=after-api-mid",
+            "raw": "{\"timestamp\": \"2026-12-01T12:30:00Z\", \"level\": \"ERROR\", \"message\": \"ValueError: database unavailable request_id=after-api-mid\", \"marker\": \"after-api-mid\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "after-api-mid",
+              "message": "ValueError: database unavailable request_id=after-api-mid",
+              "timestamp": "2026-12-01T12:30:00Z"
+            }
+          },
+          {
+            "id": 14,
+            "source": "worker.jsonl",
+            "line_number": 2,
+            "timestamp": "2026-12-01T12:00:00Z",
+            "level": "ERROR",
+            "message": "ValueError: database unavailable request_id=after-worker-start",
+            "raw": "{\"timestamp\": \"2026-12-01T12:00:00Z\", \"level\": \"ERROR\", \"message\": \"ValueError: database unavailable request_id=after-worker-start\", \"marker\": \"after-worker-start\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "after-worker-start",
+              "message": "ValueError: database unavailable request_id=after-worker-start",
+              "timestamp": "2026-12-01T12:00:00Z"
+            }
+          },
+          {
+            "id": 15,
+            "source": "worker.jsonl",
+            "line_number": 3,
+            "timestamp": "2026-12-01T13:00:00Z",
+            "level": "ERROR",
+            "message": "ValueError: database unavailable request_id=after-worker-end",
+            "raw": "{\"timestamp\": \"2026-12-01T13:00:00Z\", \"level\": \"ERROR\", \"message\": \"ValueError: database unavailable request_id=after-worker-end\", \"marker\": \"after-worker-end\"}",
+            "fields": {
+              "level": "ERROR",
+              "marker": "after-worker-end",
+              "message": "ValueError: database unavailable request_id=after-worker-end",
+              "timestamp": "2026-12-01T13:00:00Z"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
