@@ -242,6 +242,34 @@ JSONL 每行是一条结构化记录。CSV 列固定为 `id`、`source`、`line_
 
 网页中的 JSONL 和 CSV 下载使用当前关键词、级别、来源、时间和字段筛选，并导出全部匹配记录。
 
+## 从网页结果回到 CLI 和原始日志
+
+网页工作台启动后，终端会打印 `本地日志工作台已启动：http://127.0.0.1:<端口>/`。复制这个地址即可进入结果页；使用 `--follow` 启动时，地址会带有 `?follow=1`，使用 `--no-open` 时不会自动打开浏览器。
+
+网页结果区的排查路径如下
+
+- 先在关键词、级别、来源、时间和 JSON 字段筛选器中缩小范围，再点击结果卡的“查看上下文”。“导出 JSONL”“导出 CSV”和“导出诊断片段”都使用当前筛选条件；导出的是全部匹配记录，不受“加载更多结果”分页影响。诊断片段的“前文”和“后文”行数可以在导出窗口中单独设置。
+- 请求标识可以点击“请求上下文”，请求轨迹面板查询成功后可以点击“导出文本”，下载包含时间、来源、原始行号和原始内容的纯文本轨迹。
+- 错误分组中的“原始日志上下文”和结果卡中的来源、行号可以用来回到输入文件；这些入口查看的是原始日志位置，不是按时间排序后的序号。
+
+需要复制到终端继续排查时，可以使用与网页结果对应的命令
+
+```sh
+# 按级别筛选，并在每条命中行前后各显示上下文
+logloom --level ERROR --context-before 2 --context-after 3 ./api.log
+
+# 直接查看某个来源的第 42 行；--before/--after 默认各为 10
+logloom context --file ./api.log --line 42 --before 10 --after 10
+
+# 追踪跨文件的 request_id；默认输出可读文本
+logloom request-trail req-42 ./api.log ./worker.log
+
+# 追踪 trace_id 并输出机器可读 JSON
+logloom request-trail trace-17 ./api.log ./jobs.log --kind trace_id --json
+```
+
+CLI 普通筛选和上下文输出采用 `来源:行号: 原始内容` 的形式；带上下文时，命中行前有 `>` 标记。来源是载入时的文件路径，多文件输入仍保留各自路径；标准输入的来源名为 `stdin`。行号从 1 开始，表示原文件中的物理行号，不会因为时间排序、分页或请求轨迹排序而改变。若要把网页的关键词、字段或时间条件保存为文件，可改用前面的 `export --format jsonl|csv`，或用 `diagnostic-export --output` 生成带上下文的 Markdown 文件。
+
 ## 无结果时的行为
 
 - 普通 CLI 筛选会打印 0 条结果。`--level-stats` 会显示没有可识别级别或时间峰值的状态。
@@ -395,6 +423,7 @@ cargo fmt --check
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
+python3 scripts/smoke_log_context.py target/release/logloom
 python3 scripts/smoke_error_summary.py --binary target/release/logloom
 bash scripts/smoke_filtered_log_export.sh
 bash scripts/smoke_log_context.sh
@@ -402,4 +431,4 @@ bash tests/e2e.sh target/release/logloom
 python3 scripts/smoke_request_trace.py
 ```
 
-`smoke_filtered_log_export.sh` 会验证 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果。`smoke_log_context.sh` 会检查上下文边界、命中标记、来源和原始行号。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_log_context.py` 使用临时日志实跑 CLI，验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出内容，并确认输入日志未被修改。`smoke_filtered_log_export.sh` 会验证 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果；`smoke_log_context.sh` 保留既有上下文检查。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。

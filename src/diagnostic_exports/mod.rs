@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{LogStore, SearchFilter};
+use crate::{LogEntry, LogStore, SearchFilter};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticConditions {
@@ -19,6 +19,8 @@ pub struct DiagnosticConditions {
 pub struct DiagnosticExportEntry {
     pub source: String,
     pub line_number: usize,
+    pub timestamp: Option<String>,
+    pub service: Option<String>,
     pub raw: String,
     pub matched: bool,
 }
@@ -54,17 +56,17 @@ pub fn build_diagnostic_export_from_ids(
     let mut included = vec![false; store.entries.len()];
     let mut matched = vec![false; store.entries.len()];
 
-    let mut source_indexes = HashMap::<&str, Vec<usize>>::new();
+    let entry_indexes = store
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.id, index))
+        .collect::<HashMap<_, _>>();
     for (index, entry) in store.entries.iter().enumerate() {
-        source_indexes.entry(&entry.source).or_default().push(index);
-    }
-    for indexes in source_indexes.values() {
-        for (position, index) in indexes.iter().copied().enumerate() {
-            if matching_ids.contains(&store.entries[index].id) {
-                matched[index] = true;
-                let window_start = position.saturating_sub(before);
-                let window_end = position.saturating_add(after).min(indexes.len() - 1);
-                for context_index in &indexes[window_start..=window_end] {
+        if matching_ids.contains(&entry.id) {
+            matched[index] = true;
+            for context_entry in store.context(entry.id, before, after) {
+                if let Some(context_index) = entry_indexes.get(&context_entry.id) {
                     included[*context_index] = true;
                 }
             }
@@ -79,6 +81,8 @@ pub fn build_diagnostic_export_from_ids(
         .map(|(index, entry)| DiagnosticExportEntry {
             source: entry.source.clone(),
             line_number: entry.line_number,
+            timestamp: entry.timestamp.clone(),
+            service: service_for_entry(entry),
             raw: entry.raw.clone(),
             matched: matched[index],
         })
@@ -185,10 +189,30 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
             markdown_code(&entry.source),
             entry.line_number
         ));
+        markdown.push_str(&format!(
+            "- Timestamp: {}\n",
+            optional_markdown_code(entry.timestamp.as_deref())
+        ));
+        markdown.push_str(&format!(
+            "- Service: {}\n\n",
+            optional_markdown_code(entry.service.as_deref())
+        ));
         markdown.push_str(&fenced_raw(&entry.raw));
         markdown.push('\n');
     }
     markdown
+}
+
+fn service_for_entry(entry: &LogEntry) -> Option<String> {
+    entry
+        .fields
+        .iter()
+        .filter(|(key, _)| {
+            key.eq_ignore_ascii_case("service") || key.eq_ignore_ascii_case("service.name")
+        })
+        .map(|(_, value)| value.trim())
+        .find(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 fn optional_markdown_code(value: Option<&str>) -> String {
@@ -325,5 +349,95 @@ mod tests {
         assert!(markdown.contains("### MATCH — `api.log`:2"));
         assert!(markdown.contains("2026-12-13T00:00:00Z ERROR details contain ```"));
         assert!(markdown.contains("### CONTEXT — `api.log`:1"));
+    }
+
+    #[test]
+    fn export_entries_include_timestamp_and_service_metadata() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-15T10:00:00Z","service.name":"api","message":"ready"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"@timestamp":"2026-12-15T10:00:01Z","service":"worker","message":"ERROR failed"}"#,
+        );
+        store.append_line("api.log", 3, "INFO no metadata");
+
+        let export = build_diagnostic_export(
+            &store,
+            &SearchFilter {
+                query: "ERROR".to_string(),
+                ..SearchFilter::default()
+            },
+            1,
+            1,
+        );
+
+        assert_eq!(
+            export
+                .entries
+                .iter()
+                .map(|entry| (
+                    entry.line_number,
+                    entry.timestamp.as_deref(),
+                    entry.service.as_deref(),
+                    entry.raw.as_str(),
+                    entry.matched,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    1,
+                    Some("2026-12-15T10:00:00Z"),
+                    Some("api"),
+                    r#"{"timestamp":"2026-12-15T10:00:00Z","service.name":"api","message":"ready"}"#,
+                    false,
+                ),
+                (
+                    2,
+                    Some("2026-12-15T10:00:01Z"),
+                    Some("worker"),
+                    r#"{"@timestamp":"2026-12-15T10:00:01Z","service":"worker","message":"ERROR failed"}"#,
+                    true,
+                ),
+                (3, None, None, "INFO no metadata", false),
+            ]
+        );
+
+        let markdown = render_markdown(&export);
+        assert!(markdown.contains("- Timestamp: `2026-12-15T10:00:01Z`"));
+        assert!(markdown.contains("- Service: `worker`"));
+        assert!(markdown.contains("- Timestamp: none"));
+        assert!(markdown.contains("- Service: none"));
+    }
+
+    #[test]
+    fn export_context_preserves_original_line_numbers() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 2, "INFO before gap");
+        store.append_line("api.log", 7, "ERROR target");
+        store.append_line("api.log", 100, "INFO after gap");
+
+        let export = build_diagnostic_export(
+            &store,
+            &SearchFilter {
+                query: "ERROR".to_string(),
+                ..SearchFilter::default()
+            },
+            1,
+            1,
+        );
+
+        assert_eq!(
+            export
+                .entries
+                .iter()
+                .map(|entry| entry.line_number)
+                .collect::<Vec<_>>(),
+            vec![2, 7, 100]
+        );
     }
 }
