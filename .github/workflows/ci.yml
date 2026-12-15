@@ -33,6 +33,8 @@ jobs:
         run: python3 scripts/smoke_log_context.py target/release/logloom
       - name: 筛选日志导出冒烟验证
         run: bash scripts/smoke_filtered_log_export.sh
+      - name: 筛选日志 CSV 网页导出冒烟验证
+        run: python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
       - name: 错误分组摘要冒烟验证
         run: python3 scripts/smoke_error_summary.py target/release/logloom
       - name: 端到端冒烟验证
