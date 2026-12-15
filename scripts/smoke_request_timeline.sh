@@ -40,6 +40,7 @@ trace_log="$tmp_dir/trace.log"
 request_output="$tmp_dir/request.json"
 trace_output="$tmp_dir/trace.json"
 all_output="$tmp_dir/all.json"
+context_output="$tmp_dir/context.txt"
 
 cat >"$api_log" <<'LOG'
 {"timestamp":"2026-12-15T10:00:05Z","level":"INFO","request_id":"shared-17","message":"api completed"}
@@ -65,18 +66,31 @@ done
     --kind trace_id --json >"$trace_output"
 "$logloom_bin" request-timeline shared-17 "$api_log" "$worker_log" "$trace_log" \
     --json >"$all_output"
+"$logloom_bin" context --file "$api_log" --line 3 --before 2 --after 0 >"$context_output"
 
-python3 - "$request_output" "$trace_output" "$all_output" "$api_log" "$worker_log" "$trace_log" <<'PY'
+python3 - "$request_output" "$trace_output" "$all_output" "$context_output" "$api_log" "$worker_log" "$trace_log" <<'PY'
 import json
 import pathlib
 import sys
 
-request_path, trace_path, all_path, api_path, worker_path, trace_log_path = map(
+request_path, trace_path, all_path, context_path, api_path, worker_path, trace_log_path = map(
     pathlib.Path, sys.argv[1:]
 )
 
 def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+logs = {
+    str(path): path.read_text(encoding="utf-8").splitlines()
+    for path in (api_path, worker_path, trace_log_path)
+}
+
+def assert_raw_lines(events):
+    for event in events:
+        expected = logs[event["source"]][event["line_number"] - 1]
+        assert event["raw"] == expected, (
+            f"原始日志文本不一致：{event['source']}:{event['line_number']}"
+        )
 
 request = load(request_path)
 assert request["request_id"] == "shared-17"
@@ -96,6 +110,7 @@ assert [(event["source"], event["line_number"]) for event in request["undated_ev
 assert all("shared-170" not in event["raw"] for event in request["events"] + request["undated_events"]), (
     "同名字段的相似值被误匹配"
 )
+assert_raw_lines(request["events"] + request["undated_events"])
 assert request["events"][1]["interval_seconds"] == 3.0
 assert request["observed_time_span"]["duration_seconds"] == 4.0
 
@@ -103,6 +118,7 @@ trace = load(trace_path)
 assert len(trace["events"]) == 1 and trace["events"][0]["timestamp"] == "2026-12-15T10:00:03Z"
 assert trace["events"][0]["source"] == str(trace_log_path)
 assert trace["undated_events"] == [], "trace_id 精确筛选混入了 request_id 记录"
+assert_raw_lines(trace["events"])
 
 all_events = load(all_path)
 assert [event["timestamp"] for event in all_events["events"]] == [
@@ -112,7 +128,17 @@ assert [event["timestamp"] for event in all_events["events"]] == [
     "2026-12-15T10:00:05Z",
 ], "未指定类型时跨类型时间线顺序不正确"
 assert len(all_events["undated_events"]) == 1
-print("JSON 校验通过：跨文件排序、精确匹配、无时间记录、来源行号和原始文本。")
+assert_raw_lines(all_events["events"] + all_events["undated_events"])
+
+expected_context = [
+    f"{api_path}:1:   {logs[str(api_path)][0]}",
+    f"{api_path}:2:   {logs[str(api_path)][1]}",
+    f"{api_path}:3: > {logs[str(api_path)][2]}",
+]
+actual_context = context_path.read_text(encoding="utf-8").splitlines()
+assert actual_context == expected_context, "原始上下文的来源、行号或原文不正确"
+print("JSON 校验通过：乱序升序、同名字段精确匹配、无时间记录、来源行号及逐行原文。")
+print("上下文校验通过：api.jsonl 第 1–3 行原文及第 3 行定位均正确。")
 PY
 
 for input in "$api_log" "$worker_log" "$trace_log"; do
