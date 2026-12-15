@@ -173,13 +173,13 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
             locations = [f"{path} · 第 {line} 行" for path, line in expected] + [f"{paths[0]} · 第 4 行"]
             if events.locator(".request-trail-location").all_text_contents() != locations:
                 raise AssertionError("网页来源、原始行号或稳定顺序错误")
-            if [card.locator(".request-trail-raw").inner_text() for card in dated.all()] != [
+            if [card.locator(".request-trail-raw").text_content() for card in dated.all()] != [
                 raw_lines[path][line - 1] for path, line in expected
             ]:
                 raise AssertionError("网页时间线原始行不匹配")
-            if undated.count() != 1 or undated.locator(".request-trail-raw").inner_text() != raw_lines[paths[0]][3]:
+            if undated.count() != 1 or undated.locator(".request-trail-raw").text_content() != raw_lines[paths[0]][3]:
                 raise AssertionError("网页无时间事件未单独保留")
-            if any("NEAR_MATCH_MARKER" in card.locator(".request-trail-raw").inner_text() for card in events.all()):
+            if any("NEAR_MATCH_MARKER" in card.locator(".request-trail-raw").text_content() for card in events.all()):
                 raise AssertionError("网页时间线混入相似编号")
             if "不参与时间排序" not in undated.locator(".request-trail-interval").inner_text():
                 raise AssertionError("网页未标明无时间事件不参与排序")
@@ -189,7 +189,7 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
             raw_text = raw_details.locator(".request-trail-raw")
             if raw_details.evaluate("element => element.open") or raw_text.is_visible():
                 raise AssertionError("网页原始日志详情初始状态应为收起")
-            raw_details.get_by_role("button", name="展开原始日志").click()
+            raw_details.locator("summary").click()
             if not raw_details.evaluate("element => element.open") or not raw_text.is_visible():
                 raise AssertionError("点击后网页原始日志详情未展开")
             if raw_text.inner_text() != raw_lines[paths[1]][0]:

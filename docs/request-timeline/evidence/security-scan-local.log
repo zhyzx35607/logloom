@@ -1,0 +1,25 @@
+[2026-12-15T18:14:44Z] $ gitleaks detect --source . --no-git --redact --exit-code 1
+
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m6:16PM[0m [32mINF[0m scan completed in 1m43s
+[90m6:16PM[0m [32mINF[0m no leaks found
+[2026-12-15T18:16:27Z] rc=0
+
+[2026-12-15T18:17:14Z] NOT AVAILABLE: desensitize_check, desensitization-check, and detect-secrets executables are absent; gitleaks is the available secret scanner.
+
+[2026-12-15T18:19:29Z] FINAL PRE-COMMIT: gitleaks detect --source . --no-git --redact --exit-code 1
+
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m6:20PM[0m [32mINF[0m scan completed in 1m10.9s
+[90m6:20PM[0m [32mINF[0m no leaks found
+[2026-12-15T18:20:40Z] rc=0
