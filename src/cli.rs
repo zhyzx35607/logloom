@@ -811,7 +811,7 @@ fn run_saved_searches(args: &[String]) -> Result<(), String> {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(logloom::saved_searches::DEFAULT_SAVED_SEARCHES_FILE))
     });
-    let searches = SavedSearchStore::open(&path)
+    let mut searches = SavedSearchStore::open(&path)
         .map_err(|error| format!("读取已保存搜索文件 {} 失败：{error}", path.display()))?;
 
     match action {

@@ -351,12 +351,16 @@
 
   async function runSavedSearch(savedSearch) {
     window.clearTimeout(searchTimer);
-    const version = ++state.requestVersion;
+    ++state.requestVersion;
     state.timelineVersion += 1;
     state.insightsVersion += 1;
     state.exceptionSummaryVersion += 1;
     state.errorGroupVersion += 1;
     invalidateErrorGroupContextReturn();
+    elements.from.value = '';
+    elements.to.value = '';
+    elements.field.value = '';
+    elements.value.value = '';
     elements.query.value = savedSearch.query ?? savedSearch.q ?? '';
     selectOption(elements.level, savedSearch.level || '', savedSearch.level || '');
     selectOption(elements.source, savedSearch.source || '', savedSearch.source || '');
@@ -390,48 +394,14 @@
     setView('logs');
     updateFilteredExportButtons();
     clearError();
-    elements.list.setAttribute('aria-busy', 'true');
-    elements.list.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在运行已保存的搜索…</span></div>';
     setSavedSearchStatus(`正在运行“${savedSearch.name}”…`);
-
-    try {
-      const response = await api(`/api/saved-searches/${encodeURIComponent(savedSearch.id)}/run`, { method: 'POST' });
-      if (version !== state.requestVersion) return;
-      state.results = asArray(response.results);
-      state.total = number(response.total);
-      state.offset = state.results.length;
-      state.searching = false;
-      state.resultsMatchFilters = true;
-      state.emptyResultsMessage = state.results.length ? '' : (response.message || '没有找到匹配的日志');
-      if (state.results.length) {
-        const maxId = Math.max(...state.results.map((entry) => number(entry.id)));
-        state.lastTailId = Math.max(state.lastTailId, maxId);
-      }
-      renderResults();
-      renderErrorGroups();
-      elements.updatedAt.textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
-      const statusMessage = response.message || (response.status === 'ok'
+    await search();
+    const statusMessage = state.resultsMatchFilters
+      ? state.total
         ? `已运行“${savedSearch.name}”，命中 ${formatCount(state.total)} 条日志`
-        : response.status === 'missing_source'
-          ? `保存的来源尚未载入：${savedSearch.source || ''}`
-          : response.status === 'empty_filter'
-            ? '这条保存的搜索没有有效条件'
-            : `已运行“${savedSearch.name}”，没有匹配的日志`);
-      setSavedSearchStatus(statusMessage, response.status === 'missing_source' || response.status === 'empty_filter');
-
-      const params = queryParams();
-      loadErrorGroups(params);
-      loadLevelInsights();
-      loadTimeline();
-    } catch (error) {
-      if (version !== state.requestVersion) return;
-      state.searching = false;
-      state.resultsMatchFilters = false;
-      state.emptyResultsMessage = error.message;
-      updateFilteredExportButtons();
-      renderResults();
-      setSavedSearchStatus(`运行失败：${error.message}`, true);
-    }
+        : `已运行“${savedSearch.name}”，没有匹配的日志`
+      : `运行失败：${elements.error.textContent || '搜索失败'}`;
+    setSavedSearchStatus(statusMessage, !state.resultsMatchFilters);
   }
 
   elements.saveSearch.addEventListener('click', saveCurrentSearch);
