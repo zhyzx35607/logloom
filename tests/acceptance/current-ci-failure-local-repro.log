@@ -3,7 +3,7 @@ Run: https://github.com/zhyzx35607/logloom/actions/runs/49737702716
 Job: https://github.com/zhyzx35607/logloom/actions/runs/49737702716/job/153218676733
 Failed head_sha: 7ab9ed93744461b36c50b32b385086d7f1c1e6b3
 Checkout: detached worktree at the failed head SHA
-Runner log access: unavailable; anonymous GitHub Actions logs API returned HTTP 403 (API rate limit exceeded).
+Runner log access: unavailable; anonymous GitHub Actions logs API returned HTTP 403 ("Must have admin rights to Repository."). This local output is not a runner-original log.
 
 $ CARGO_BUILD_JOBS=2 cargo test
 

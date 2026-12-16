@@ -488,7 +488,7 @@ Logloom 在本机读取日志，并通过回环地址提供网页工作台，不
 - 失败运行：[CI run 49737702716](https://github.com/zhyzx35607/logloom/actions/runs/49737702716)，失败 Job：[rust 153218676733](https://github.com/zhyzx35607/logloom/actions/runs/49737702716/job/153218676733)，失败提交 `7ab9ed93744461b36c50b32b385086d7f1c1e6b3`。
 - GitHub Job 元数据显示 `格式检查` 通过，`测试` 步骤中的 `cargo test` 以退出码 101 失败；Clippy、发布构建和冒烟步骤随后未运行。失败发生在编译阶段，没有执行任何测试用例，因此没有失败用例名称。
 - 失败版本 `src/cli.rs:814` 将 `SavedSearchStore` 绑定为不可变变量，保存、重命名和删除分支却要求可变访问。提交 `2f5ffa6bfcc79a01935a20f565c68cbabe2ad5cd` 的父提交正是失败 SHA `7ab9ed93744461b36c50b32b385086d7f1c1e6b3`，它将该绑定改为 `let mut searches`。主线基线 `eb932fd9a53ec02bab553e05ecf808e4f1cfb8cf` 也包含同一修复行；对照中失败版 `cargo test` 本地复现为退出码 101，基线测试通过（退出码 0），无需在当前基线上重复改代码。
-- [失败版本本地复现日志](tests/acceptance/current-ci-failure-local-repro.log)保存 `cargo test` 的 Rust 原始编译诊断、完整 SHA 和退出码；它是本地复现，不是 GitHub runner 原始日志。runner 原始日志仍无法取得：当前没有已登录的 `gh` 会话，GitHub Actions 日志 API 请求返回 HTTP 403（匿名 API 额度受限）。这里明确保留这一证据缺口，不将本地输出冒称为 runner 日志。
+- [失败版本本地复现日志](tests/acceptance/current-ci-failure-local-repro.log)保存 `cargo test` 的 Rust 编译诊断、完整 SHA 和退出码；它是本地复现，不是 GitHub runner 原始日志。2026-12-16 UTC 再次请求官方 Actions 日志下载 API，匿名请求返回 HTTP 403，响应为 `Must have admin rights to Repository.`，并非 API 限流。当前没有已登录的 `gh` 会话；官方设备授权请求也因连接超时未完成。访问尝试详情见[日志访问记录](tests/acceptance/current-ci-runner-log-access-attempt.log)。runner 原始日志或官方导出仍未取得，这一证据缺口保持未解决；不将本地输出冒称为 runner 日志。
 
 可复现失败提交的本地检查（需要本仓库中有失败提交对象）：
 

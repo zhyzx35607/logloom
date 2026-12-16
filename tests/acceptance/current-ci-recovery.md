@@ -9,3 +9,4 @@
 - 网页检查：Chromium `159.0.8154.6`；关键词筛选命中 `service.log:2`，展开/收起上下文时筛选保留，切换到 `worker.log` 后命中 `worker.log:2` 并正确展开上下文；浏览器错误和 HTTP 5xx 检查通过。
 - 证据：真实命令输出见 `tests/acceptance/current-ci-recovery.log`；网页截图见 `tests/acceptance/current-ci-recovery.png`。
 - 限制：只使用本地脱敏夹具和预装 Playwright/Chromium，不访问生产日志，也不下载浏览器。该验收验证日志查阅能力，不取代 GitHub runner 原始失败日志；后者的访问限制见 README。
+- CI 失败日志验收状态：未完成。匿名官方日志 API 返回 HTTP `403 Must have admin rights to Repository.`，GitHub CLI 未登录且设备授权连接超时；访问尝试记录见 `tests/acceptance/current-ci-runner-log-access-attempt.log`。本地复现记录仍明确标记为非 runner 原始日志。

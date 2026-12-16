@@ -1,0 +1,24 @@
+GitHub Actions runner-log access attempt (not a runner log export)
+Attempt time: 2026-12-16 09:22 UTC
+Run: https://github.com/zhyzx35607/logloom/actions/runs/49737702716
+Job: https://github.com/zhyzx35607/logloom/actions/runs/49737702716/job/153218676733
+Failed head_sha: 7ab9ed93744461b36c50b32b385086d7f1c1e6b3
+
+GitHub CLI authentication status:
+$ HOME=/root gh auth status
+You are not logged into any GitHub hosts.
+
+Official run-log download API attempt (unauthenticated GET):
+$ curl https://api.github.com/repos/zhyzx35607/logloom/actions/runs/49737702716/logs
+HTTP 403
+{
+  "message": "Must have admin rights to Repository.",
+  "documentation_url": "https://docs.github.com/rest/actions/workflow-runs#download-workflow-run-logs",
+  "status": "403"
+}
+
+Official GitHub CLI device authorization attempt:
+$ HOME=/root gh auth login --hostname github.com --web --git-protocol ssh
+failed to authenticate via web browser: Post "https://github.com/login/device/code": dial tcp 20.6.7.17:443: i/o timeout
+
+SSH authentication succeeds as zhyzx35607, but it did not provide an authenticated GitHub REST API session or Actions log-read permission. No runner log archive or official log export was obtained. The separate local reproduction remains explicitly labeled as local-only evidence.
