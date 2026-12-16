@@ -23,7 +23,7 @@ use logloom::{
 use serde_json::json;
 use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// 运行书签查看命令。
 ///
@@ -103,6 +103,9 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     });
     let store = BookmarkStore::open(&path)
         .map_err(|error| format!("读取书签文件 {} 失败：{error}", path.display()))?;
+    if let Some(output_path) = options.output.as_deref() {
+        validate_bookmark_export_path(output_path, &path, store.all())?;
+    }
 
     let filter = BookmarkFilter {
         source: options.source,
@@ -114,13 +117,20 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         bookmarks.retain(|bookmark| bookmark.id == id);
     }
 
-    if options.json {
-        let output = bookmarks.into_iter().collect::<Vec<_>>();
+    if let Some(output_path) = options.output {
+        let output = render_bookmark_json(&bookmarks)?;
+        std::fs::write(&output_path, output)
+            .map_err(|error| format!("写入书签导出文件 {} 失败：{error}", output_path.display()))?;
         println!(
-            "{}",
-            serde_json::to_string_pretty(&output)
-                .map_err(|error| format!("序列化书签失败：{error}"))?
+            "书签已导出（{} 条）：{}",
+            bookmarks.len(),
+            output_path.display()
         );
+        return Ok(true);
+    }
+
+    if options.json {
+        println!("{}", render_bookmark_json(&bookmarks)?);
         return Ok(true);
     }
 
@@ -1992,6 +2002,7 @@ struct Options {
     query: Option<String>,
     id: Option<String>,
     store_path: Option<PathBuf>,
+    output: Option<PathBuf>,
     json: bool,
     help: bool,
 }
@@ -2019,6 +2030,9 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             "--store" => {
                 options.store_path = Some(PathBuf::from(next_value(args, &mut index, argument)?));
             }
+            "--output" | "--输出" => {
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
             _ if argument.starts_with('-') => {
                 return Err(format!(
                     "未知书签选项：{argument}\n运行 `logloom bookmarks --help` 查看用法"
@@ -2033,6 +2047,13 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
         }
         index += 1;
     }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
     Ok(options)
 }
 
@@ -2041,6 +2062,61 @@ fn next_value(args: &[String], index: &mut usize, option: &str) -> Result<String
     args.get(*index)
         .cloned()
         .ok_or_else(|| format!("选项 {option} 需要一个值"))
+}
+
+fn render_bookmark_json(bookmarks: &[&Bookmark]) -> Result<String, String> {
+    serde_json::to_string_pretty(bookmarks).map_err(|error| format!("序列化书签失败：{error}"))
+}
+
+fn validate_bookmark_export_path(
+    output_path: &Path,
+    store_path: &Path,
+    bookmarks: &[Bookmark],
+) -> Result<(), String> {
+    if same_path(output_path, store_path)
+        || bookmarks
+            .iter()
+            .any(|bookmark| same_path(output_path, Path::new(&bookmark.source)))
+    {
+        return Err(format!(
+            "导出文件不能覆盖书签存储文件或已收藏的日志源文件：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    match (normalized_path(left), normalized_path(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+fn normalized_path(path: &Path) -> Option<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+
+    if let (Some(parent), Some(file_name)) = (absolute.parent(), absolute.file_name()) {
+        if let Ok(parent) = std::fs::canonicalize(parent) {
+            return Some(parent.join(file_name));
+        }
+    }
+
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Some(normalized)
 }
 
 fn print_text(bookmarks: &[&Bookmark], path: &std::path::Path) {
@@ -2085,7 +2161,7 @@ fn print_text(bookmarks: &[&Bookmark], path: &std::path::Path) {
 
 fn print_help() {
     println!(
-        "logloom bookmarks — 查看排查线索\n\n用法：\n  logloom bookmarks [选项]\n  logloom clues [选项]\n\n选项：\n  --file <文件>       仅显示指定日志文件的书签\n  --source <文件>     --file 的同义写法\n  --level <级别>      仅显示指定日志级别的书签（兼容 --级别）\n  -q, --query <词>    按文件、日志内容或备注关键词筛选\n  --id <ID>            只显示指定书签（ID 为 文件::行号）\n  --json              以 JSON 输出，便于脚本处理\n  --store <文件>      指定书签存储文件，默认使用 LOGLOOM_BOOKMARKS，或当前工作目录下的 .logloom-bookmarks.json\n  -h, --help          显示此帮助\n\n示例：\n  logloom bookmarks\n  logloom bookmarks --file ./app.log --query 数据库\n  logloom bookmarks --level ERROR\n  logloom bookmarks --级别 ERROR\n  logloom bookmarks --id './app.log::42'"
+        "logloom bookmarks — 查看与导出排查线索\n\n用法：\n  logloom bookmarks [选项]\n  logloom clues [选项]\n\n选项：\n  --file <文件>       仅显示指定日志文件的书签\n  --source <文件>     --file 的同义写法\n  --level <级别>      仅显示指定日志级别的书签（兼容 --级别）\n  -q, --query <词>    按文件、日志内容或备注关键词筛选\n  --id <ID>           只显示指定书签（ID 为 文件::行号）\n  --json              将完整书签列表以 JSON 输出到标准输出\n  --output <文件>     将筛选后的书签导出为本地 JSON 文件（兼容 --输出；保留来源、行号、原始日志和上下文）\n  --store <文件>      指定书签存储文件，默认使用 LOGLOOM_BOOKMARKS，或当前工作目录下的 .logloom-bookmarks.json\n  -h, --help          显示此帮助\n\n示例：\n  logloom bookmarks\n  logloom bookmarks --file ./app.log --query 数据库\n  logloom bookmarks --level ERROR --json\n  logloom bookmarks --输出 ./bookmarks.json --file ./app.log"
     );
 }
 
@@ -2093,8 +2169,9 @@ fn print_help() {
 mod tests {
     use super::{
         parse_diagnostic_export_options, parse_filtered_log_export_options, parse_options,
-        parse_saved_search_options,
+        parse_saved_search_options, render_bookmark_json, validate_bookmark_export_path, Bookmark,
     };
+    use std::path::Path;
 
     #[test]
     fn parses_bookmark_level_options_in_english_and_chinese() {
@@ -2108,6 +2185,67 @@ mod tests {
         assert_eq!(
             parse_options(&chinese).unwrap().level.as_deref(),
             Some("WARN")
+        );
+    }
+
+    #[test]
+    fn bookmark_json_preserves_source_line_and_raw_log() {
+        let bookmark = Bookmark {
+            id: "./app.log::42".to_string(),
+            source: "./app.log".to_string(),
+            line_number: 42,
+            timestamp: Some("2026-12-10T10:00:00Z".to_string()),
+            level: Some("ERROR".to_string()),
+            message: "连接失败".to_string(),
+            raw: r#"{"level":"ERROR","message":"连接失败"}"#.to_string(),
+            note: "重试后仍失败".to_string(),
+            context: Vec::new(),
+            updated_at: 1,
+        };
+
+        let rendered = render_bookmark_json(&[&bookmark]).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+
+        assert_eq!(value[0]["source"], "./app.log");
+        assert_eq!(value[0]["line_number"], 42);
+        assert_eq!(value[0]["raw"], bookmark.raw);
+    }
+
+    #[test]
+    fn parses_bookmark_output_path_in_english_and_chinese() {
+        for option in ["--output", "--输出"] {
+            let args = [option, "bookmarks.json"].map(str::to_string);
+            assert_eq!(
+                parse_options(&args).unwrap().output,
+                Some(std::path::PathBuf::from("bookmarks.json"))
+            );
+        }
+    }
+
+    #[test]
+    fn bookmark_export_cannot_overwrite_store_or_source_log() {
+        let store_path = Path::new("./.logloom-bookmarks.json");
+        assert!(validate_bookmark_export_path(
+            Path::new(".logloom-bookmarks.json"),
+            store_path,
+            &[],
+        )
+        .is_err());
+
+        let bookmark = Bookmark {
+            id: "./app.log::42".to_string(),
+            source: "./app.log".to_string(),
+            line_number: 42,
+            timestamp: None,
+            level: None,
+            message: "failed".to_string(),
+            raw: "ERROR failed".to_string(),
+            note: String::new(),
+            context: Vec::new(),
+            updated_at: 1,
+        };
+        assert!(
+            validate_bookmark_export_path(Path::new("app.log"), store_path, &[bookmark],).is_err()
         );
     }
 
