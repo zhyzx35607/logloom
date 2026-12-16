@@ -27,6 +27,8 @@ jobs:
         run: cargo clippy -- -D warnings
       - name: 发布构建
         run: cargo build --release
+      - name: 实时日志跟随冒烟验证
+        run: bash scripts/smoke_live_log_follow.sh target/release/logloom
       - name: 日志收藏与清单导出冒烟验证
         run: bash scripts/smoke_log_bookmarks.sh
       - name: 请求时间线冒烟验证
