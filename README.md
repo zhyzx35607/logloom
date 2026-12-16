@@ -447,6 +447,70 @@ logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl"
 
 也可以直接点击 JSON 日志行旁的“上下文”入口，查看当前已载入日志中具有相同 JSON 标识字段和值的记录；“返回搜索结果”会恢复先前的搜索结果和滚动位置。此上下文视图不包含仅在普通文本中出现的键值标识；若要检索这类记录，请使用上面的手动轨迹查询。
 
+### 用两份完整合成日志验证请求编号上下文
+
+以下两个文件是本地合成数据，不含真实请求或凭据。它们也作为可复跑样例保存在 `examples/request_log_trail/`。
+
+`examples/request_log_trail/api.jsonl`：
+
+```jsonl
+{"timestamp":"2026-12-16T10:00:04Z","level":"INFO","request_id":"req-demo-20261216-17","trace_id":"trace-demo-20261216-9f31","message":"REQUEST_CONTEXT_ANCHOR API completed"}
+{"timestamp":"2026-12-16T10:00:01Z","level":"INFO","request_id":"req-demo-20261216-17","message":"API_REQUEST_EARLIER request accepted"}
+{"timestamp":"2026-12-16T10:00:05Z","level":"INFO","request_id":"req-demo-20261216-170","trace_id":"trace-demo-20261216-9f310","message":"NEAR_MATCH_MUST_NOT_APPEAR"}
+{"timestamp":"2026-12-16T10:00:06Z","level":"INFO","message":"TEXT_ONLY_MARKER mentions req-demo-20261216-17 and trace-demo-20261216-9f31 without identifier fields"}
+{"level":"WARN","request_id":"req-demo-20261216-17","trace_id":"trace-demo-20261216-9f31","message":"API_UNDATED_RECORD waiting for retry"}
+{"timestamp":"2026-12-16T10:00:03Z","level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"API_TRACE_ONLY span exported"}
+{"level":"INFO","request_id":"req-demo-undated-42","message":"UNDATED_ONLY_ANCHOR api queued"}
+```
+
+`examples/request_log_trail/worker.jsonl`：
+
+```jsonl
+{"timestamp":"2026-12-16T10:00:02Z","level":"INFO","request_id":"req-demo-20261216-17","message":"WORKER_REQUEST_STARTED job claimed"}
+{"timestamp":"2026-12-16T10:00:03Z","level":"WARN","request_id":"req-demo-20261216-17","message":"WORKER_REQUEST_RETRIED database busy"}
+{"level":"INFO","request_id":"req-demo-20261216-17","message":"WORKER_UNDATED_RECORD awaiting scheduler"}
+{"timestamp":"2026-12-16T10:00:07Z","level":"INFO","request_id":"req-demo-20261216-170","message":"WORKER_NEAR_MATCH_MUST_NOT_APPEAR"}
+{"timestamp":"2026-12-16T10:00:02Z","level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"WORKER_TRACE_STARTED span opened"}
+{"level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"WORKER_TRACE_UNDATED span flushed"}
+{"level":"INFO","request_id":"req-demo-undated-42","message":"UNDATED_ONLY_WORKER queued for retry"}
+```
+
+手动操作示例：
+
+1. 在仓库根目录运行 `target/release/logloom examples/request_log_trail/api.jsonl examples/request_log_trail/worker.jsonl --no-open`，然后在浏览器打开终端打印的本机地址。
+2. 搜索 `REQUEST_CONTEXT_ANCHOR` 并展开命中详情。详情中会显示完整的 `request_id=req-demo-20261216-17`、`trace_id=trace-demo-20261216-9f31` 字段值及对应的上下文按钮；点击“查看 request_id 上下文”或“查看 trace_id 上下文”。
+3. `request_id` 上下文应精确显示 6 条记录：按时间为 API 第 2 行、worker 第 1 和第 2 行、API 第 1 行；无时间记录另列为 API 第 5 行、worker 第 3 行。`trace_id` 上下文应显示 5 条记录：按时间为 worker 第 5 行、API 第 6 行、API 第 1 行；无时间记录另列为 API 第 5 行、worker 第 6 行。每条记录显示来源、原始行号和原始 JSONL。
+4. `req-demo-20261216-170` 和 `trace-demo-20261216-9f310` 是相似但不同的完整编号，不会混入结果。API 第 4 行只在普通 `message` 文本里提到两个编号，不会生成上下文入口，也不会自动关联。
+5. 点击“返回搜索结果”会关闭上下文并恢复原搜索命中及其滚动位置。
+
+可复跑真实 Chromium 浏览器 smoke（需要 Python Playwright 和 Chromium）：
+
+```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
+cargo build --release
+bash scripts/smoke_request_log_trail.sh
+```
+
+实际运行结果：
+
+```text
+真实 Chromium 验证通过：request_id/trace_id 精确跨文件关联、排序、原文和返回命中位置。
+覆盖无时间排序说明、相似编号排除及普通文本不自动关联。
+```
+
+以下截图由上述本机浏览器 smoke 生成，使用的日志和编号均为本节展示的合成数据：
+
+![request_id 跨文件上下文，含来源、原始行号和原文](examples/request_log_trail/screenshots/request-id-context.png)
+
+![trace_id 跨文件上下文，含来源、原始行号和原文](examples/request_log_trail/screenshots/trace-id-context.png)
+
+![无时间记录的排序说明](examples/request_log_trail/screenshots/undated-context.png)
+
+![返回到原搜索命中位置](examples/request_log_trail/screenshots/returned-search-hit.png)
+
+![普通文本中的编号不会自动生成关联入口](examples/request_log_trail/screenshots/ordinary-text-only.png)
+
 要用真实 CLI 和本机 Chromium 自动核对跨文件顺序、精确编号匹配、字段选择及原文展开，并保存截图到 `$TMPDIR` 下，需预先安装 Python Playwright 和 Chromium，然后运行：
 
 ```sh
