@@ -1121,10 +1121,20 @@ fn serve_request(mut request: Request, state: &SharedState) {
             #[derive(Deserialize)]
             struct SavedSearchRequest {
                 name: String,
-                #[serde(default)]
+                #[serde(default, alias = "q")]
                 query: String,
+                #[serde(default)]
                 level: Option<String>,
+                #[serde(default)]
                 source: Option<String>,
+                #[serde(default)]
+                from: Option<String>,
+                #[serde(default)]
+                to: Option<String>,
+                #[serde(default)]
+                field: Option<String>,
+                #[serde(default)]
+                value: Option<String>,
             }
 
             let mut body = String::new();
@@ -1148,9 +1158,18 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 }
             };
             let mut state = state.write().unwrap();
+            let filter = SearchFilter {
+                query: input.query,
+                level: input.level,
+                source: input.source,
+                from: input.from,
+                to: input.to,
+                field: input.field,
+                value: input.value,
+            };
             match state
                 .saved_searches
-                .create(&input.name, &input.query, input.level, input.source)
+                .create_from_filter(&input.name, &filter)
             {
                 Ok(search) => respond(request, json_response(&json!({"search": search}))),
                 Err(error) => respond(
@@ -1175,16 +1194,55 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 );
                 return;
             };
-            let filter = SearchFilter {
-                query: saved.query.clone(),
-                level: saved.level.clone(),
-                source: saved.source.clone(),
-                ..SearchFilter::default()
+            let search = saved.clone();
+            let empty_results = Vec::new();
+            let (status, total, results, message) = if !search.has_conditions() {
+                (
+                    "empty_filter",
+                    0,
+                    empty_results,
+                    "这条保存的搜索没有有效条件".to_string(),
+                )
+            } else if search
+                .source
+                .as_deref()
+                .is_some_and(|source| !state.sources.iter().any(|loaded| loaded == source))
+            {
+                let source = search.source.as_deref().unwrap_or_default();
+                (
+                    "missing_source",
+                    0,
+                    empty_results,
+                    format!("保存的来源尚未载入：{source}"),
+                )
+            } else {
+                let filter = search.to_filter();
+                let (total, results) = event_aware_search(&state.store, &filter, None);
+                if total == 0 {
+                    (
+                        "no_results",
+                        total,
+                        results,
+                        "没有找到匹配的日志".to_string(),
+                    )
+                } else {
+                    (
+                        "ok",
+                        total,
+                        results,
+                        format!("已运行“{}”，命中 {total} 条日志", search.name),
+                    )
+                }
             };
-            let (total, results) = event_aware_search(&state.store, &filter, None);
             respond(
                 request,
-                json_response(&json!({"total": total, "results": results})),
+                json_response(&json!({
+                    "status": status,
+                    "total": total,
+                    "results": results,
+                    "search": search,
+                    "message": message,
+                })),
             );
         }
         (Method::Patch, path) if path.starts_with("/api/saved-searches/") => {

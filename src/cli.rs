@@ -800,37 +800,13 @@ fn run_saved_searches(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let mut store_path = None;
-    let mut json = false;
-    let mut help = false;
-    let mut positional = Vec::new();
-    let mut index = 1;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--json" => json = true,
-            "-h" | "--help" => help = true,
-            "--store" => {
-                index += 1;
-                let value = args
-                    .get(index)
-                    .ok_or_else(|| "选项 --store 需要一个值".to_string())?;
-                store_path = Some(PathBuf::from(value));
-            }
-            value if value.starts_with('-') => {
-                return Err(format!(
-                    "未知已保存搜索选项：{value}\n运行 `logloom saved-searches --help` 查看用法"
-                ));
-            }
-            value => positional.push(value.to_string()),
-        }
-        index += 1;
-    }
-    if help {
+    let options = parse_saved_search_options(&args[1..])?;
+    if options.help {
         print_saved_search_help();
         return Ok(());
     }
 
-    let path = store_path.unwrap_or_else(|| {
+    let path = options.store_path.clone().unwrap_or_else(|| {
         std::env::var_os("LOGLOOM_SAVED_SEARCHES")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(logloom::saved_searches::DEFAULT_SAVED_SEARCHES_FILE))
@@ -840,10 +816,10 @@ fn run_saved_searches(args: &[String]) -> Result<(), String> {
 
     match action {
         "list" | "列表" => {
-            if !positional.is_empty() {
+            if !options.positional.is_empty() || options.has_filters() {
                 return Err("列表命令不接受额外参数".to_string());
             }
-            if json {
+            if options.json {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(searches.all())
@@ -853,17 +829,95 @@ fn run_saved_searches(args: &[String]) -> Result<(), String> {
                 print_saved_searches(searches.all());
             }
         }
-        "run" | "执行" => {
-            if json {
+        "save" | "create" | "保存" | "创建" => {
+            if options.json {
+                return Err("保存命令不支持 --json".to_string());
+            }
+            if options.positional.len() != 1 {
+                return Err("保存命令需要且只接受一个搜索名称".to_string());
+            }
+            let name = &options.positional[0];
+            let filter = SearchFilter {
+                query: options.query.unwrap_or_default(),
+                level: options.level,
+                source: options.source,
+                from: options.from,
+                to: options.to,
+                field: options.field,
+                value: options.value,
+            };
+            let saved = searches
+                .create_from_filter(name, &filter)
+                .map_err(|error| format!("保存搜索失败：{error}"))?;
+            println!("已保存搜索“{}” [ID: {}]", saved.name, saved.id);
+            print_saved_search_conditions(&saved);
+        }
+        "rename" | "重命名" => {
+            if options.json {
+                return Err("重命名命令不支持 --json".to_string());
+            }
+            if options.has_filters() {
+                return Err("重命名命令不接受筛选条件".to_string());
+            }
+            let reference = options
+                .positional
+                .first()
+                .ok_or_else(|| "重命名命令需要搜索名称或 ID".to_string())?;
+            let name = options
+                .positional
+                .get(1)
+                .ok_or_else(|| "重命名命令需要新的搜索名称".to_string())?;
+            if options.positional.len() != 2 {
+                return Err("重命名命令需要搜索名称或 ID，以及新的搜索名称".to_string());
+            }
+            let id = searches
+                .find_name_or_id(reference)
+                .map(|search| search.id.clone())
+                .ok_or_else(|| format!("找不到已保存搜索：{reference}"))?;
+            let saved = searches
+                .rename(&id, name)
+                .map_err(|error| format!("重命名搜索失败：{error}"))?
+                .ok_or_else(|| format!("找不到已保存搜索：{reference}"))?;
+            println!("已将搜索重命名为“{}” [ID: {}]", saved.name, saved.id);
+            print_saved_search_conditions(&saved);
+        }
+        "delete" | "remove" | "删除" => {
+            if options.json {
+                return Err("删除命令不支持 --json".to_string());
+            }
+            if options.has_filters() {
+                return Err("删除命令不接受筛选条件".to_string());
+            }
+            if options.positional.len() != 1 {
+                return Err("删除命令需要一个搜索名称或 ID".to_string());
+            }
+            let reference = &options.positional[0];
+            let id = searches
+                .find_name_or_id(reference)
+                .map(|search| search.id.clone())
+                .ok_or_else(|| format!("找不到已保存搜索：{reference}"))?;
+            searches
+                .remove(&id)
+                .map_err(|error| format!("删除搜索失败：{error}"))?;
+            println!("已删除搜索“{reference}” [ID: {id}]");
+        }
+        "run" | "execute" | "执行" | "重跑" | "运行" => {
+            if options.json {
                 return Err("执行命令不支持 --json".to_string());
             }
-            let Some(reference) = positional.first() else {
-                return Err("执行命令需要搜索名称或 ID".to_string());
-            };
+            if options.has_filters() {
+                return Err("执行命令不接受筛选条件".to_string());
+            }
+            let reference = options
+                .positional
+                .first()
+                .ok_or_else(|| "执行命令需要搜索名称或 ID".to_string())?;
             let saved = searches
                 .find_name_or_id(reference)
                 .ok_or_else(|| format!("找不到已保存搜索：{reference}"))?;
-            let files = &positional[1..];
+            let files = &options.positional[1..];
+            println!("执行已保存搜索“{}” [ID: {}]", saved.name, saved.id);
+            print_saved_search_conditions(saved);
             let entries = run_saved_search(saved, files)?;
             println!("搜索“{}”命中 {} 条日志", saved.name, entries.len());
             for entry in entries {
@@ -878,9 +932,130 @@ fn run_saved_searches(args: &[String]) -> Result<(), String> {
                 );
             }
         }
-        _ => return Err("请指定 list 或 run 子命令".to_string()),
+        _ => return Err("请指定 list、save、rename、delete 或 run 子命令".to_string()),
     }
     Ok(())
+}
+
+#[derive(Debug, Default)]
+struct SavedSearchOptions {
+    store_path: Option<PathBuf>,
+    json: bool,
+    help: bool,
+    query: Option<String>,
+    level: Option<String>,
+    source: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    field: Option<String>,
+    value: Option<String>,
+    positional: Vec<String>,
+}
+
+impl SavedSearchOptions {
+    fn has_filters(&self) -> bool {
+        self.query.is_some()
+            || self.level.is_some()
+            || self.source.is_some()
+            || self.from.is_some()
+            || self.to.is_some()
+            || self.field.is_some()
+            || self.value.is_some()
+    }
+}
+
+fn parse_saved_search_options(args: &[String]) -> Result<SavedSearchOptions, String> {
+    let mut options = SavedSearchOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let option = args[index].as_str();
+        let value = match option {
+            "--store" | "--存储" => {
+                index += 1;
+                options.store_path = Some(PathBuf::from(saved_search_option_value(
+                    args, index, option,
+                )?));
+                None
+            }
+            "--query" | "--关键词" | "-q" => {
+                index += 1;
+                options.query = Some(saved_search_option_value(args, index, option)?.to_string());
+                None
+            }
+            "--level" | "--级别" => {
+                index += 1;
+                options.level = Some(saved_search_option_value(args, index, option)?.to_string());
+                None
+            }
+            "--source" | "--来源" => {
+                index += 1;
+                options.source = Some(saved_search_option_value(args, index, option)?.to_string());
+                None
+            }
+            "--from" | "--起始时间" => {
+                index += 1;
+                options.from = Some(saved_search_option_value(args, index, option)?.to_string());
+                None
+            }
+            "--to" | "--结束时间" => {
+                index += 1;
+                options.to = Some(saved_search_option_value(args, index, option)?.to_string());
+                None
+            }
+            "--field" | "--字段" => {
+                index += 1;
+                options.field = Some(saved_search_option_value(args, index, option)?.to_string());
+                None
+            }
+            "--value" | "--字段值" => {
+                index += 1;
+                options.value = Some(saved_search_option_value(args, index, option)?.to_string());
+                None
+            }
+            "--json" => {
+                options.json = true;
+                None
+            }
+            "-h" | "--help" => {
+                options.help = true;
+                None
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知已保存搜索选项：{value}\n运行 `logloom saved-searches --help` 查看用法"
+                ));
+            }
+            value => Some(value.to_string()),
+        };
+        if let Some(value) = value {
+            options.positional.push(value);
+        }
+        index += 1;
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    if options.value.is_some()
+        && !options
+            .field
+            .as_deref()
+            .is_some_and(|field| !field.trim().is_empty())
+    {
+        return Err("选项 --value 需要同时指定非空的 --field".to_string());
+    }
+    Ok(options)
+}
+
+fn saved_search_option_value<'a>(
+    args: &'a [String],
+    index: usize,
+    option: &str,
+) -> Result<&'a str, String> {
+    args.get(index)
+        .map(String::as_str)
+        .ok_or_else(|| format!("选项 {option} 需要一个值"))
 }
 
 fn run_saved_search(
@@ -925,19 +1100,41 @@ fn print_saved_searches(searches: &[SavedSearch]) {
     println!("已保存搜索（{} 条）", searches.len());
     for search in searches {
         println!("- {} [ID: {}]", search.name, search.id);
-        println!("  关键词：{}", search.query);
-        if let Some(level) = &search.level {
-            println!("  级别：{level}");
+        print_saved_search_conditions(search);
+    }
+}
+
+fn print_saved_search_conditions(search: &SavedSearch) {
+    println!(
+        "  关键词：{}",
+        if search.query.is_empty() {
+            "不限".to_string()
+        } else {
+            search.query.clone()
         }
-        if let Some(source) = &search.source {
-            println!("  文件：{source}");
-        }
+    );
+    println!("  级别：{}", search.level.as_deref().unwrap_or("全部级别"));
+    println!(
+        "  文件范围：{}",
+        search.source.as_deref().unwrap_or("全部文件")
+    );
+    if let Some(from) = search.from.as_deref() {
+        println!("  起始时间：{from}");
+    }
+    if let Some(to) = search.to.as_deref() {
+        println!("  结束时间：{to}");
+    }
+    if let Some(field) = search.field.as_deref() {
+        println!("  字段：{field}");
+    }
+    if let Some(value) = search.value.as_deref() {
+        println!("  字段值：{value}");
     }
 }
 
 fn print_saved_search_help() {
     println!(
-        "logloom saved-searches — 查看和执行已保存搜索\n\n用法：\n  logloom saved-searches list [--json] [--store <文件>]\n  logloom saved-searches run <名称或 ID> [日志文件...] [--store <文件>]\n\nlist 按名称列出已保存搜索及其 ID、关键词、级别和文件范围；run 可使用名称或 ID 执行。限定了文件范围的搜索会自动读取该文件；未限定文件的搜索需在命令中提供一个或多个日志文件。结果包含文件和行号，可用 logloom context --file <文件> --line <行号> 展开上下文，也可用 logloom bookmarks 查看已保存线索。搜索文件默认是当前目录下的 .logloom-saved-searches.json，也可用 LOGLOOM_SAVED_SEARCHES 或 --store 指定。\n\n示例：\n  logloom saved-searches list\n  logloom saved-searches run '数据库连接错误'\n  logloom saved-searches run 1\n  logloom saved-searches run '所有错误' ./app.log ./worker.log"
+        "logloom saved-searches — 管理和重跑已保存搜索\n\n用法：\n  logloom saved-searches list [--json] [--store <文件>]\n  logloom saved-searches save <名称> [筛选选项] [--store <文件>]\n  logloom saved-searches rename <名称或 ID> <新名称> [--store <文件>]\n  logloom saved-searches delete <名称或 ID> [--store <文件>]\n  logloom saved-searches run <名称或 ID> [日志文件...] [--store <文件>]\n\n筛选选项：\n  --query <关键词>    匹配日志原文或消息（兼容 -q、--关键词）\n  --level <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选（兼容 --级别）\n  --source <文件>     仅筛选指定来源（兼容 --来源）\n  --from <时间>       筛选此时间及之后的日志（兼容 --起始时间）\n  --to <时间>         筛选此时间及之前的日志（兼容 --结束时间）\n  --field <字段>      要求日志包含指定字段（兼容 --字段）\n  --value <值>        筛选字段值包含的文本，需同时指定 --field（兼容 --字段值）\n  --store <文件>      指定已保存搜索文件（兼容 --存储）\n  -h, --help          显示此帮助\n\n操作也支持中文别名：列表、保存、重命名、删除、重跑。save 会记录关键词、级别、来源、时间范围和字段条件，未设置的条件不参与筛选。时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳，--from 不能晚于 --to。rename 与 delete 可通过名称或 ID 指定搜索。run 会展示保存时的实际条件并执行筛选。指定了来源的搜索会自动读取该日志文件；未指定来源时，需在名称后提供一个或多个日志文件。结果包含文件和行号，可用 logloom context --file <文件> --line <行号> 展开上下文。\n\n搜索文件默认是当前目录下的 .logloom-saved-searches.json，也可通过 LOGLOOM_SAVED_SEARCHES 环境变量或 --store 指定。\n\n示例：\n  logloom saved-searches list\n  logloom saved-searches save '数据库连接错误' --query '连接失败' --level ERROR --source ./app.log\n  logloom saved-searches save '近期管理员登录' --from 2026-12-01 --field user --value admin\n  logloom saved-searches rename '数据库连接错误' '数据库连接故障'\n  logloom saved-searches run '数据库连接故障'\n  logloom saved-searches run 1 --store ./searches.json\n  logloom saved-searches delete 1"
     );
 }
 
@@ -1896,6 +2093,7 @@ fn print_help() {
 mod tests {
     use super::{
         parse_diagnostic_export_options, parse_filtered_log_export_options, parse_options,
+        parse_saved_search_options,
     };
 
     #[test]
@@ -1977,5 +2175,104 @@ mod tests {
         let options = parse_filtered_log_export_options(&args).unwrap();
         assert!(options.help);
         assert!(options.format.is_none());
+    }
+
+    #[test]
+    fn parses_saved_search_filter_options() {
+        let args = [
+            "nightly errors",
+            "--query",
+            "connection timeout",
+            "--level",
+            "ERROR",
+            "--source",
+            "api.log",
+            "--from",
+            "2026-12-01",
+            "--to",
+            "2026-12-15T23:59:59Z",
+            "--field",
+            "user",
+            "--value",
+            "admin",
+            "--store",
+            "searches.json",
+        ]
+        .map(str::to_string);
+
+        let options = parse_saved_search_options(&args).unwrap();
+        assert_eq!(options.positional, ["nightly errors"]);
+        assert_eq!(options.query.as_deref(), Some("connection timeout"));
+        assert_eq!(options.level.as_deref(), Some("ERROR"));
+        assert_eq!(options.source.as_deref(), Some("api.log"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-01"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-15T23:59:59Z"));
+        assert_eq!(options.field.as_deref(), Some("user"));
+        assert_eq!(options.value.as_deref(), Some("admin"));
+        assert_eq!(
+            options.store_path,
+            Some(std::path::PathBuf::from("searches.json"))
+        );
+        assert!(options.has_filters());
+    }
+
+    #[test]
+    fn parses_saved_search_chinese_filter_aliases() {
+        let args = [
+            "--关键词",
+            "连接失败",
+            "--级别",
+            "WARN",
+            "--来源",
+            "worker.log",
+            "--起始时间",
+            "2026-12-01",
+            "--结束时间",
+            "2026-12-15",
+            "--字段",
+            "request_id",
+            "--字段值",
+            "req-42",
+            "--存储",
+            "saved.json",
+        ]
+        .map(str::to_string);
+
+        let options = parse_saved_search_options(&args).unwrap();
+        assert_eq!(options.query.as_deref(), Some("连接失败"));
+        assert_eq!(options.level.as_deref(), Some("WARN"));
+        assert_eq!(options.source.as_deref(), Some("worker.log"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-01"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-15"));
+        assert_eq!(options.field.as_deref(), Some("request_id"));
+        assert_eq!(options.value.as_deref(), Some("req-42"));
+        assert_eq!(
+            options.store_path,
+            Some(std::path::PathBuf::from("saved.json"))
+        );
+    }
+
+    #[test]
+    fn saved_search_parser_rejects_missing_values_and_unknown_options() {
+        let missing_value = ["--from"].map(str::to_string);
+        assert!(parse_saved_search_options(&missing_value)
+            .unwrap_err()
+            .contains("选项 --from 需要一个值"));
+
+        let unknown_option = ["--since", "2026-12-01"].map(str::to_string);
+        assert!(parse_saved_search_options(&unknown_option)
+            .unwrap_err()
+            .contains("未知已保存搜索选项：--since"));
+
+        let value_without_field = ["--value", "admin"].map(str::to_string);
+        assert!(parse_saved_search_options(&value_without_field)
+            .unwrap_err()
+            .contains("--value 需要同时指定非空的 --field"));
+
+        let inverted_date_range =
+            ["--from", "2026-12-16", "--to", "2026-12-15"].map(str::to_string);
+        assert!(parse_saved_search_options(&inverted_date_range)
+            .unwrap_err()
+            .contains("--from 不能晚于 --to"));
     }
 }

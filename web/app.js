@@ -13,6 +13,7 @@
     results: [],
     total: 0,
     offset: 0,
+    emptyResultsMessage: '',
     exceptionSummaries: [],
     exceptionSummary: initialErrorGroup ? '' : (initialParams.get('summary') || ''),
     exceptionSummaryVersion: 0,
@@ -257,7 +258,10 @@
           savedSearch.query || savedSearch.q || '不限关键词',
           savedSearch.level || '全部级别',
           savedSearch.source || '全部文件',
-        ].join(' · ');
+          savedSearch.from ? `始于 ${savedSearch.from}` : '',
+          savedSearch.to ? `止于 ${savedSearch.to}` : '',
+          savedSearch.field ? `${savedSearch.field}${savedSearch.value ? `=${savedSearch.value}` : ''}` : '',
+        ].filter(Boolean).join(' · ');
         return `<article class="saved-search-item" data-id="${escapeHtml(savedSearch.id)}">
           <button type="button" class="saved-search-run" data-action="run" title="${escapeHtml(description)}"><span>${escapeHtml(savedSearch.name)}</span><small>${escapeHtml(description)}</small></button>
           <div class="saved-search-actions"><button type="button" class="saved-search-action" data-action="rename">重命名</button><button type="button" class="saved-search-action danger" data-action="delete">删除</button></div>
@@ -275,11 +279,16 @@
   async function saveCurrentSearch() {
     const name = window.prompt('为当前搜索输入名称');
     if (!name?.trim()) return;
+    const params = queryParams();
     const savedSearch = {
       name: name.trim(),
-      query: elements.query.value.trim(),
-      level: elements.level.value,
-      source: elements.source.value,
+      query: params.get('q') || '',
+      level: params.get('level') || '',
+      source: params.get('source') || '',
+      from: params.get('from') || '',
+      to: params.get('to') || '',
+      field: params.get('field') || '',
+      value: params.get('value') || '',
     };
     try {
       await api('/api/saved-searches', {
@@ -331,21 +340,98 @@
     select.value = value || '';
   }
 
-  function runSavedSearch(savedSearch) {
+  function savedTimeInputValue(value) {
+    if (value === null || value === undefined || value === '') return '';
+    const numeric = Number(value);
+    const date = Number.isFinite(numeric) && String(value).trim() !== ''
+      ? new Date(numeric * 1000)
+      : new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : localDateTime(date.getTime() / 1000);
+  }
+
+  async function runSavedSearch(savedSearch) {
+    window.clearTimeout(searchTimer);
+    const version = ++state.requestVersion;
+    state.timelineVersion += 1;
+    state.insightsVersion += 1;
+    state.exceptionSummaryVersion += 1;
+    state.errorGroupVersion += 1;
     invalidateErrorGroupContextReturn();
     elements.query.value = savedSearch.query ?? savedSearch.q ?? '';
     selectOption(elements.level, savedSearch.level || '', savedSearch.level || '');
     selectOption(elements.source, savedSearch.source || '', savedSearch.source || '');
-    elements.from.value = '';
-    elements.to.value = '';
-    elements.field.value = '';
-    elements.value.value = '';
+    elements.from.value = savedTimeInputValue(savedSearch.from);
+    elements.to.value = savedTimeInputValue(savedSearch.to);
+    elements.field.value = savedSearch.field || '';
+    elements.value.value = savedSearch.value || '';
     state.untimestampedOnly = false;
+    state.exceptionSummary = '';
+    state.errorGroup = null;
+    state.expanded.clear();
+    state.resultsMatchFilters = false;
+    state.searching = true;
+    state.emptyResultsMessage = '';
+    state.offset = 0;
+    state.results = [];
+    state.total = 0;
+    const fromSeconds = Number(savedSearch.from);
+    const toSeconds = Number(savedSearch.to);
+    state.timelineSelection = savedSearch.from !== null && savedSearch.from !== undefined
+      && savedSearch.to !== null && savedSearch.to !== undefined
+      && String(savedSearch.from).trim() !== '' && String(savedSearch.to).trim() !== ''
+      && Number.isFinite(fromSeconds) && Number.isFinite(toSeconds)
+      ? { from: fromSeconds, to: toSeconds }
+      : null;
+    state.timelineRangeSnapshot = null;
     renderTimelineControls();
-    clearTimelineSelection({ clearRange: true });
+    renderTimeline();
+    renderErrorGroups();
+    renderExceptionSummaries();
     setView('logs');
-    setSavedSearchStatus(`已恢复“${savedSearch.name}”的搜索条件`);
-    search();
+    updateFilteredExportButtons();
+    clearError();
+    elements.list.setAttribute('aria-busy', 'true');
+    elements.list.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在运行已保存的搜索…</span></div>';
+    setSavedSearchStatus(`正在运行“${savedSearch.name}”…`);
+
+    try {
+      const response = await api(`/api/saved-searches/${encodeURIComponent(savedSearch.id)}/run`, { method: 'POST' });
+      if (version !== state.requestVersion) return;
+      state.results = asArray(response.results);
+      state.total = number(response.total);
+      state.offset = state.results.length;
+      state.searching = false;
+      state.resultsMatchFilters = true;
+      state.emptyResultsMessage = state.results.length ? '' : (response.message || '没有找到匹配的日志');
+      if (state.results.length) {
+        const maxId = Math.max(...state.results.map((entry) => number(entry.id)));
+        state.lastTailId = Math.max(state.lastTailId, maxId);
+      }
+      renderResults();
+      renderErrorGroups();
+      elements.updatedAt.textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      const statusMessage = response.message || (response.status === 'ok'
+        ? `已运行“${savedSearch.name}”，命中 ${formatCount(state.total)} 条日志`
+        : response.status === 'missing_source'
+          ? `保存的来源尚未载入：${savedSearch.source || ''}`
+          : response.status === 'empty_filter'
+            ? '这条保存的搜索没有有效条件'
+            : `已运行“${savedSearch.name}”，没有匹配的日志`);
+      setSavedSearchStatus(statusMessage, response.status === 'missing_source' || response.status === 'empty_filter');
+
+      const params = queryParams();
+      loadErrorGroups(params);
+      loadLevelInsights();
+      loadTimeline();
+    } catch (error) {
+      if (version !== state.requestVersion) return;
+      state.searching = false;
+      state.resultsMatchFilters = false;
+      state.emptyResultsMessage = error.message;
+      updateFilteredExportButtons();
+      renderResults();
+      setSavedSearchStatus(`运行失败：${error.message}`, true);
+    }
   }
 
   elements.saveSearch.addEventListener('click', saveCurrentSearch);
@@ -1592,7 +1678,9 @@
     elements.more.hidden = results.length >= state.total || state.total === 0;
     elements.list.setAttribute('aria-busy', 'false');
     if (!results.length) {
-      elements.list.innerHTML = `<div class="empty-state"><strong>${state.meta?.count ? '没有找到匹配的日志' : '当前没有日志内容'}</strong><span>${state.meta?.count ? '尝试调整搜索词或筛选条件' : '向命令输入日志文件或通过 stdin 传入内容'}</span></div>`;
+      elements.list.innerHTML = state.emptyResultsMessage
+        ? `<div class="empty-state"><strong>${escapeHtml(state.emptyResultsMessage)}</strong><span>${state.meta?.count ? '尝试调整搜索词或筛选条件' : '向命令输入日志文件或通过 stdin 传入内容'}</span></div>`
+        : `<div class="empty-state"><strong>${state.meta?.count ? '没有找到匹配的日志' : '当前没有日志内容'}</strong><span>${state.meta?.count ? '尝试调整搜索词或筛选条件' : '向命令输入日志文件或通过 stdin 传入内容'}</span></div>`;
       return;
     }
     const html = results.map(card).join('');
@@ -2064,6 +2152,7 @@
     const version = ++state.requestVersion;
     state.searching = true;
     if (!append) state.resultsMatchFilters = false;
+    if (!append) state.emptyResultsMessage = '';
     updateFilteredExportButtons();
     if (!append) state.timelineVersion += 1;
     clearError();
