@@ -8,6 +8,7 @@ use std::path::Path;
 pub mod context_window;
 pub mod diagnostic_exports;
 pub mod error_groups;
+pub mod event_timeline;
 pub mod filtered_log_export;
 pub mod live_tail;
 pub mod log_bookmarks;
@@ -22,6 +23,10 @@ pub mod run_comparison;
 pub mod saved_searches;
 pub mod time_navigation;
 pub mod volume_timeline;
+pub use event_timeline::{
+    build_event_timeline, parse_window_seconds, render_event_timeline_markdown, EventTimeline,
+    EventTimelineEvent, EventTimelineFilter, EventTimelineHit,
+};
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
 pub use log_comparison::{
     compare_entries as compare_log_entries, compare_entries_with_normalization,

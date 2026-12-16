@@ -5,6 +5,7 @@
   const startFollowing = initialParams.get('follow') === '1';
   const startOnBookmarks = initialParams.get('bookmarks') === '1';
   const startOnCompare = initialParams.get('compare') === '1';
+  const startOnEventTimeline = initialParams.get('event_timeline') === '1';
   const initialErrorGroup = initialParams.has('error_level') && initialParams.has('error_message')
     ? { level: initialParams.get('error_level') || '', message: initialParams.get('error_message') || '' }
     : null;
@@ -67,6 +68,13 @@
     requestTrail: null,
     requestContextVersion: 0,
     requestContextReturnState: null,
+    eventTimelineReport: null,
+    eventTimelineVersion: 0,
+    eventTimelineParams: '',
+    eventTimelineHits: [],
+    eventTimelineDirty: false,
+    eventTimelineLoading: false,
+    eventTimelineRefreshTimer: null,
   };
 
   const elements = {
@@ -141,6 +149,20 @@
     logsNav: document.querySelector('#logs-nav'),
     bookmarksNav: document.querySelector('#bookmarks-nav'),
     compareNav: document.querySelector('#compare-nav'),
+    eventTimelineNav: document.querySelector('#event-timeline-nav'),
+    eventTimelineButton: document.querySelector('#event-timeline-button'),
+    eventTimelineView: document.querySelector('#event-timeline-view'),
+    eventTimelineForm: document.querySelector('#event-timeline-form'),
+    eventTimelineQuery: document.querySelector('#event-timeline-query'),
+    eventTimelineWindow: document.querySelector('#event-timeline-window'),
+    eventTimelineLevel: document.querySelector('#event-timeline-level'),
+    eventTimelineFrom: document.querySelector('#event-timeline-from'),
+    eventTimelineTo: document.querySelector('#event-timeline-to'),
+    eventTimelineReset: document.querySelector('#event-timeline-reset'),
+    eventTimelineStatus: document.querySelector('#event-timeline-status'),
+    eventTimelineEvents: document.querySelector('#event-timeline-events'),
+    eventTimelineExportMarkdown: document.querySelector('#event-timeline-export-markdown'),
+    eventTimelineExportJson: document.querySelector('#event-timeline-export-json'),
     bookmarkTotal: document.querySelector('#bookmark-total'),
     bookmarkQuery: document.querySelector('#bookmark-query'),
     bookmarkSource: document.querySelector('#bookmark-source'),
@@ -483,6 +505,11 @@
     }).join('');
     if (levels.some((item) => (typeof item === 'string' ? item : item.level) === selectedLevel)) {
       elements.level.value = selectedLevel;
+    }
+    const selectedEventTimelineLevel = elements.eventTimelineLevel.value;
+    elements.eventTimelineLevel.innerHTML = elements.level.innerHTML;
+    if (levels.some((item) => (typeof item === 'string' ? item : item.level) === selectedEventTimelineLevel)) {
+      elements.eventTimelineLevel.value = selectedEventTimelineLevel;
     }
 
     const keywords = Array.isArray(meta.keywords)
@@ -2016,6 +2043,129 @@
     if (sources.includes(selectedSource)) elements.bookmarkSource.value = selectedSource;
     renderBookmarks();
     if (state.view === 'logs') renderResults();
+    if (state.view === 'event-timeline') scheduleEventTimelineReload();
+  }
+
+  function eventTimelineParams() {
+    const params = new URLSearchParams();
+    params.set('window_seconds', elements.eventTimelineWindow.value.trim() || '5m');
+    const query = elements.eventTimelineQuery.value.trim();
+    const level = elements.eventTimelineLevel.value;
+    const from = localTimeToUtc(elements.eventTimelineFrom.value);
+    const to = localTimeToUtc(elements.eventTimelineTo.value, true);
+    if (query) params.set('q', query);
+    if (level) params.set('level', level);
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    return params;
+  }
+
+  function renderEventTimelineHit(hit, bookmarked = Boolean(hit?.bookmarked)) {
+    const source = String(hit?.source || '未知来源');
+    const lineNumber = hit?.line_number ?? '';
+    const raw = hit?.raw || '';
+    const location = `${source}:${lineNumber}`;
+    return `<article class="event-timeline-hit"><div class="event-timeline-hit-location">${escapeHtml(location)}${hit?.timestamp ? ` · ${escapeHtml(hit.timestamp)}` : ''}${hit?.level ? ` · ${escapeHtml(hit.level)}` : ''}</div><pre>${escapeHtml(raw)}</pre><div class="event-timeline-hit-actions"><button class="quiet-button" type="button" data-action="event-timeline-jump" data-source="${escapeHtml(source)}" data-line-number="${escapeHtml(lineNumber)}">定位日志</button><button class="quiet-button${bookmarked ? ' bookmarked' : ''}" type="button" data-action="event-timeline-bookmark" data-source="${escapeHtml(source)}" data-line-number="${escapeHtml(lineNumber)}">${bookmarked ? '取消收藏' : '收藏日志'}</button></div></article>`;
+  }
+
+  function renderEventTimeline(report) {
+    const events = asArray(report?.events);
+    const untimestampedCount = number(report?.untimestamped_hit_count);
+    const matched = number(report?.matched_count);
+    elements.eventTimelineStatus.classList.remove('error');
+    elements.eventTimelineStatus.textContent = `${formatCount(matched)} 条命中 · ${formatCount(events.length)} 个时间桶${untimestampedCount ? ` · ${formatCount(untimestampedCount)} 条无时间戳` : ''} · 窗口 ${formatCount(report?.window_seconds)} 秒`;
+    const timestampedCards = events.map((item) => {
+      const bookmarkedHits = asArray(item.bookmarked_hits);
+      const sourceCounts = Object.entries(item.source_counts || {}).map(([source, count]) => `<span>${escapeHtml(source)} · ${formatCount(count)}</span>`).join('');
+      const savedHits = bookmarkedHits.length
+        ? `<details class="event-timeline-bookmarks"><summary>本窗口收藏 ${formatCount(bookmarkedHits.length)} 条</summary>${bookmarkedHits.map((hit) => renderEventTimelineHit({ ...hit, bookmarked: true }, true)).join('')}</details>`
+        : '';
+      return `<article class="event-timeline-card"><header class="event-timeline-card-header"><h2>${escapeHtml(item.first_time || displayTimelineTime(item.bucket_start))} – ${escapeHtml(item.last_time || displayTimelineTime(item.bucket_end))}</h2><span class="event-timeline-count">${formatCount(item.hit_count)} 条日志</span></header><p class="event-timeline-meta">${escapeHtml(displayTimelineTime(item.bucket_start))} – ${escapeHtml(displayTimelineTime(item.bucket_end))}</p><div class="event-timeline-source-counts">${sourceCounts}</div>${renderEventTimelineHit(item.representative_hit)}${savedHits}</article>`;
+    }).join('');
+    const untimestampedBookmarks = asArray(report?.untimestamped_bookmarked_hits);
+    const untimestampedHits = asArray(report?.untimestamped_representative_hits);
+    const untimestampedSources = Object.entries(report?.untimestamped_source_counts || {}).map(([source, count]) => `<span>${escapeHtml(source)} · ${formatCount(count)}</span>`).join('');
+    const untimestampedCard = untimestampedCount
+      ? `<article class="event-timeline-card undated"><header class="event-timeline-card-header"><h2>无可解析时间戳</h2><span class="event-timeline-count">${formatCount(untimestampedCount)} 条日志</span></header><div class="event-timeline-source-counts">${untimestampedSources}</div>${untimestampedHits.map((hit) => renderEventTimelineHit(hit)).join('')}${untimestampedBookmarks.length ? `<details class="event-timeline-bookmarks"><summary>无时间戳收藏 ${formatCount(untimestampedBookmarks.length)} 条</summary>${untimestampedBookmarks.map((hit) => renderEventTimelineHit({ ...hit, bookmarked: true }, true)).join('')}</details>` : ''}</article>`
+      : '';
+    elements.eventTimelineEvents.innerHTML = timestampedCards + untimestampedCard
+      || '<div class="empty-state"><strong>没有匹配的事件</strong><span>调整关键词、级别或时间范围后重试</span></div>';
+    elements.eventTimelineExportMarkdown.disabled = false;
+    elements.eventTimelineExportJson.disabled = false;
+    state.eventTimelineReport = report;
+    state.eventTimelineHits = [...events.map((item) => item.representative_hit), ...events.flatMap((item) => asArray(item.bookmarked_hits)), ...untimestampedHits, ...untimestampedBookmarks];
+    state.eventTimelineDirty = false;
+  }
+
+  async function loadEventTimeline() {
+    const params = eventTimelineParams();
+    const query = params.toString();
+    const version = ++state.eventTimelineVersion;
+    state.eventTimelineParams = query;
+    state.eventTimelineLoading = true;
+    elements.eventTimelineStatus.classList.remove('error');
+    elements.eventTimelineStatus.textContent = '正在汇总事件…';
+    elements.eventTimelineExportMarkdown.disabled = true;
+    elements.eventTimelineExportJson.disabled = true;
+    elements.eventTimelineEvents.setAttribute('aria-busy', 'true');
+    try {
+      const report = await api(`/api/event-timeline?${query}`);
+      if (version !== state.eventTimelineVersion) return;
+      renderEventTimeline(report);
+    } catch (error) {
+      if (version !== state.eventTimelineVersion) return;
+      elements.eventTimelineStatus.classList.add('error');
+      elements.eventTimelineStatus.textContent = `事件时间线加载失败：${error.message}`;
+      elements.eventTimelineEvents.innerHTML = '<div class="empty-state"><strong>无法汇总事件时间线</strong><span>请检查筛选条件后重试</span></div>';
+      elements.eventTimelineExportMarkdown.disabled = true;
+      elements.eventTimelineExportJson.disabled = true;
+      state.eventTimelineReport = null;
+    } finally {
+      if (version === state.eventTimelineVersion) {
+        state.eventTimelineLoading = false;
+        elements.eventTimelineEvents.setAttribute('aria-busy', 'false');
+      }
+    }
+  }
+
+  function scheduleEventTimelineReload() {
+    state.eventTimelineDirty = true;
+    if (state.view !== 'event-timeline' || state.tailPaused) return;
+    if (state.eventTimelineRefreshTimer) window.clearTimeout(state.eventTimelineRefreshTimer);
+    state.eventTimelineRefreshTimer = window.setTimeout(() => {
+      state.eventTimelineRefreshTimer = null;
+      if (state.view === 'event-timeline' && !state.tailPaused) loadEventTimeline();
+    }, 160);
+  }
+
+  async function exportEventTimeline(format) {
+    const params = new URLSearchParams(state.eventTimelineParams);
+    params.set('format', format);
+    try {
+      const response = await fetch(`/api/event-timeline?${params}`, { headers: { Accept: format === 'markdown' ? 'text/markdown' : 'application/json' } });
+      if (!response.ok) throw new Error((await response.text()) || `请求失败（${response.status}）`);
+      const content = format === 'markdown' ? await response.text() : JSON.stringify(await response.json(), null, 2);
+      const blob = new Blob([content], { type: format === 'markdown' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `logloom-event-timeline.${format === 'markdown' ? 'md' : 'json'}`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (error) {
+      elements.eventTimelineStatus.classList.add('error');
+      elements.eventTimelineStatus.textContent = `导出失败：${error.message}`;
+    }
+  }
+
+  async function actOnEventTimelineHit(button) {
+    const hit = { source: button.dataset.source || '', line_number: number(button.dataset.lineNumber) };
+    const response = await api(`/api/locate?${new URLSearchParams({ source: hit.source, line_number: String(hit.line_number) })}`);
+    if (!response.entry) throw new Error('原始日志行已不可用');
+    if (button.dataset.action === 'event-timeline-bookmark') await toggleBookmark(response.entry);
+    else await jumpToBookmark({ source: hit.source, line_number: hit.line_number });
   }
 
   function setView(view) {
@@ -2023,36 +2173,45 @@
     updateFilteredExportButtons();
     const showBookmarks = view === 'bookmarks';
     const showCompare = view === 'compare';
-    elements.searchPanel.hidden = showBookmarks || showCompare;
-    elements.timelinePanel.hidden = showBookmarks || showCompare;
-    elements.insightsPanel.hidden = showBookmarks || showCompare;
-    elements.resultsSection.hidden = showBookmarks || showCompare;
+    const showEventTimeline = view === 'event-timeline';
+    elements.searchPanel.hidden = showBookmarks || showCompare || showEventTimeline;
+    elements.timelinePanel.hidden = showBookmarks || showCompare || showEventTimeline;
+    elements.insightsPanel.hidden = showBookmarks || showCompare || showEventTimeline;
+    elements.resultsSection.hidden = showBookmarks || showCompare || showEventTimeline;
+    elements.eventTimelineView.hidden = !showEventTimeline;
     elements.bookmarksView.hidden = !showBookmarks;
     elements.compareView.hidden = !showCompare;
     elements.logsNav.classList.toggle('active', view === 'logs');
     elements.bookmarksNav.classList.toggle('active', showBookmarks);
     elements.compareNav.classList.toggle('active', showCompare);
+    elements.eventTimelineNav.classList.toggle('active', showEventTimeline);
     elements.bookmarksButton.setAttribute('aria-pressed', String(showBookmarks));
     elements.compareButton.setAttribute('aria-pressed', String(showCompare));
-    const title = showBookmarks ? '排查线索' : showCompare ? '日志对比' : '日志分析';
+    elements.eventTimelineButton.setAttribute('aria-pressed', String(showEventTimeline));
+    const title = showBookmarks ? '排查线索' : showCompare ? '日志对比' : showEventTimeline ? '事件时间线' : '日志分析';
     document.querySelector('.breadcrumbs strong').textContent = title;
     document.querySelector('.page-heading h1').textContent = title;
     elements.subtitle.textContent = showBookmarks
       ? '集中回看收藏的日志行、备注和上下文'
       : showCompare
         ? '按规范化消息比较两份日志中的新增、消失和数量变化'
-        : (state.meta?.sources?.length ? `已载入 ${formatCount(state.meta.count)} 条日志，覆盖 ${state.meta.sources.length} 个文件` : '搜索、筛选并追踪当前日志中的异常');
+        : showEventTimeline
+          ? '按固定时间窗口聚合日志命中，保留来源、行号与收藏线索'
+          : (state.meta?.sources?.length ? `已载入 ${formatCount(state.meta.count)} 条日志，覆盖 ${state.meta.sources.length} 个文件` : '搜索、筛选并追踪当前日志中的异常');
     const params = new URLSearchParams(window.location.search);
     params.delete('bookmarks');
     params.delete('compare');
+    params.delete('event_timeline');
     if (showBookmarks) params.set('bookmarks', '1');
     if (showCompare) params.set('compare', '1');
+    if (showEventTimeline) params.set('event_timeline', '1');
     const query = params.toString();
     window.history.replaceState(null, '', `/${query ? `?${query}` : ''}`);
     if (showBookmarks) {
       if (state.bookmarksLoaded) renderBookmarks();
       else loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
     }
+    if (showEventTimeline && !state.tailPaused && (state.eventTimelineDirty || !state.eventTimelineReport)) loadEventTimeline();
   }
 
   async function changeBookmark(entry, note) {
@@ -2069,6 +2228,7 @@
     state.bookmarksLoaded = true;
     renderBookmarks();
     renderResults();
+    scheduleEventTimelineReload();
   }
 
   async function removeBookmark(bookmark) {
@@ -2077,6 +2237,7 @@
     state.bookmarks = state.bookmarks.filter((item) => bookmark !== item);
     renderBookmarks();
     renderResults();
+    scheduleEventTimelineReload();
   }
 
   async function editBookmark(entry, existing) {
@@ -2367,6 +2528,7 @@
       const response = await api(`/api/tail?${params}`);
       if (!state.tailing) return;
       const scanned = asArray(response.results);
+      if (scanned.length) scheduleEventTimelineReload();
       const scanEnd = Number(response.next_after);
       nextDelay = response.has_more ? 20 : 1200;
 
@@ -2486,6 +2648,7 @@
       }
       recordTailAdded(changed.added);
     }
+    if (!state.tailPaused && state.eventTimelineDirty) scheduleEventTimelineReload();
     updateTailStatus();
   }
 
@@ -2522,6 +2685,7 @@
       elements.tailPause.disabled = true;
       elements.tailPause.textContent = '暂停';
       elements.indexStatus.textContent = '实时追踪已停止';
+      if (state.eventTimelineDirty) scheduleEventTimelineReload();
     }
   }
 
@@ -2739,6 +2903,32 @@
   elements.compareNav.addEventListener('click', () => setView('compare'));
   elements.bookmarksNav.addEventListener('click', () => setView('bookmarks'));
   elements.logsNav.addEventListener('click', () => setView('logs'));
+  elements.eventTimelineNav.addEventListener('click', () => setView('event-timeline'));
+  elements.eventTimelineButton.addEventListener('click', () => setView('event-timeline'));
+  elements.eventTimelineForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    state.eventTimelineDirty = true;
+    if (!state.tailPaused) loadEventTimeline();
+  });
+  elements.eventTimelineReset.addEventListener('click', () => {
+    elements.eventTimelineQuery.value = '';
+    elements.eventTimelineWindow.value = '5m';
+    elements.eventTimelineLevel.value = '';
+    elements.eventTimelineFrom.value = '';
+    elements.eventTimelineTo.value = '';
+    state.eventTimelineDirty = true;
+    if (!state.tailPaused) loadEventTimeline();
+  });
+  elements.eventTimelineExportMarkdown.addEventListener('click', () => exportEventTimeline('markdown'));
+  elements.eventTimelineExportJson.addEventListener('click', () => exportEventTimeline('json'));
+  elements.eventTimelineEvents.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-action^="event-timeline-"]');
+    if (!button) return;
+    actOnEventTimelineHit(button).catch((error) => {
+      elements.eventTimelineStatus.classList.add('error');
+      elements.eventTimelineStatus.textContent = `日志操作失败：${error.message}`;
+    });
+  });
   elements.compareRun.addEventListener('click', runCompare);
   elements.compareKindFilter.addEventListener('change', renderCompare);
   elements.compareLevelFilter.addEventListener('change', renderCompare);
@@ -2853,6 +3043,9 @@
       } else if (startOnCompare) {
         setView('compare');
         await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
+      } else if (startOnEventTimeline) {
+        await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
+        setView('event-timeline');
       } else {
         await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
       }

@@ -6,6 +6,7 @@ Logloom 是一个本地优先的日志排查工作台。它从命令行读取普
 
 - 按关键词、级别、来源、时间范围和 JSON 字段组合筛选日志。
 - 查看级别统计、时间分布、错误分组和异常堆栈。
+- 按时间窗口生成事件时间线，支持筛选、收藏线索以及 Markdown 或 JSON 导出。
 - 展开命中行的前后文，并保留来源文件和原始行号。
 - 跟随文件追加内容，按当前筛选实时查看新增日志，也可以从标准输入接收持续日志。
 - 通过 `request_id` 或 `trace_id` 串联跨文件请求轨迹。
@@ -103,6 +104,7 @@ logloom --check ./app.log
 - 错误日志分组。`ERROR`、`FATAL` 和 `CRITICAL` 会按规范化消息聚合，并显示次数和首次出现位置。
 - 异常堆栈。常见 Python Traceback 和 Java 多行堆栈会作为完整事件呈现。
 - 请求时间线。可查询当前已载入来源中的跨文件记录；也可从 JSON 请求标识打开请求上下文。
+- 事件时间线。可按时间窗口、级别、关键词和起止时间筛选事件，结合实时跟随观察新增日志。
 - 日志对比。可以比较两次运行，查看新增、消失、增多、减少和未变化的消息组。
 - 书签和已保存搜索。书签可以附加备注，搜索条件可以在重启后恢复。
 - 下载和诊断导出。网页导出使用当前筛选条件，并包含全部匹配记录，不受当前分页影响。
@@ -181,6 +183,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
+| `event-timeline` | 按时间窗口整理和筛选事件，导出 Markdown 或 JSON 时间线 |
 | `context` | 按来源文件和行号查看前后文 |
 | `diagnostic-export` | 生成带上下文的 Markdown 诊断报告 |
 | `export` | 按筛选条件生成 JSONL 或 CSV |
@@ -273,6 +276,49 @@ logloom error-window-compare /tmp/error-windows.jsonl \
 | `--after-from <时间>`、`--after-to <时间>` | 右侧（之后）时间段的起止时间，包含边界 |
 | `--json` | 以 JSON 输出统计、两侧分组和原始记录 |
 | `-h`、`--help` | 显示命令帮助 |
+
+## 事件时间线
+
+`event-timeline` 将一个或多个日志文件整理为事件时间线。可指定时间窗口，并按级别、关键词和起止时间筛选；结果可导出为便于阅读的 Markdown，或供后续处理的 JSON。每条事件都会保留来源文件和原始行号，可据此回到 `source:line` 对应的原始日志位置。命令只读取日志，不会修改原始文件。
+
+```text
+logloom event-timeline <日志文件...> --window 5m --level ERROR --query timeout --format markdown|json [--from ... --to ...] [--output ...]
+```
+
+参数说明：
+
+| 参数 | 作用 |
+| --- | --- |
+| `<日志文件...>` | 一个或多个普通文本或 JSONL 日志文件 |
+| `--window <时长>` | 指定事件时间窗口，例如 `5m` 表示 5 分钟 |
+| `--level <级别>` | 只保留指定级别，例如 `ERROR` |
+| `--query <关键词>`、`-q` | 按关键词筛选日志内容 |
+| `--from <时间>`、`--to <时间>` | 限定包含起止边界的时间范围；支持日期、ISO 8601 时间和 Unix 时间戳 |
+| `--format markdown\|json` | 选择 Markdown 或 JSON 输出格式 |
+| `--output <路径>` | 可选；将结果写入文件，省略时输出到标准输出 |
+
+例如，筛选 2026 年 12 月 15 日 10:00 至 10:30 的超时错误，并保存为 Markdown；如需机器读取，可将格式和输出文件改为 JSON：
+
+```sh
+logloom event-timeline ./api.jsonl ./worker.log \
+  --window 5m --level ERROR --query timeout \
+  --from '2026-12-15T10:00:00Z' --to '2026-12-15T10:30:00Z' \
+  --format markdown --output ./event-timeline.md
+
+logloom event-timeline ./api.jsonl ./worker.log \
+  --window 5m --level ERROR --query timeout \
+  --format json --output ./event-timeline.json
+```
+
+在网页工作台中，通过“事件时间线”入口查看已载入日志，设置时间窗口、级别、关键词和时间范围后即可筛选。重要日志行可点击“收藏”添加收藏标记，并在“排查线索”中回看来源、原始行号和上下文；收藏或取消收藏都不会修改原始日志。
+
+若要持续观察新事件，可使用 `--follow` 启动工作台。网页会自动开始实时跟随；也可在工作台运行期间通过实时跟随控件开始或暂停展示。跟随新日志时，事件时间线继续使用当前筛选条件，可与收藏标记配合保存需要后续处理的线索。
+
+```sh
+logloom --follow ./api.jsonl ./worker.log
+```
+
+使用 `--no-open` 时，可复制终端打印的本机地址，在浏览器中进入工作台的“事件时间线”入口。
 
 ## Markdown 诊断报告
 

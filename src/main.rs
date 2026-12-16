@@ -2,6 +2,10 @@ use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
     error_groups::{error_groups, matches_error_group, ErrorGroup},
+    event_timeline::{
+        build_event_timeline, parse_window_seconds, render_event_timeline_markdown,
+        EventTimelineFilter,
+    },
     filtered_log_export::{render_csv, render_jsonl},
     live_tail::{LiveTail, TailStatus},
     log_level_insights::level_insights,
@@ -299,6 +303,7 @@ fn print_help() {
     println!(
         "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --context-before <数量>  每条命中日志前显示同一来源的上下文行\n  --context-after <数量>   每条命中日志后显示同一来源的上下文行\n                    上下文仅与筛选选项搭配使用；命中行以 > 标记\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom app.log --level ERROR --context-before 2 --context-after 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
+    println!("\n事件时间线命令：\n  logloom event-timeline <日志文件...> [选项]\n  logloom 事件时间线 <日志文件...> [选项]\n  使用 `logloom event-timeline --help` 查看详情。");
     println!(
         "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--关键词 <词>] [--级别 <级别>]\n  按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"
     );
@@ -664,6 +669,42 @@ fn serve_request(mut request: Request, state: &SharedState) {
             };
             let timeline = logloom::build_volume_timeline(entries.iter().copied(), granularity);
             respond(request, json_response(&timeline));
+        }
+        (Method::Get, "/api/event-timeline") => {
+            let filter = match event_timeline_filter(&query) {
+                Ok(filter) => filter,
+                Err(error) => {
+                    respond(
+                        request,
+                        Response::from_string(error).with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+            let format = query.get("format").map(String::as_str).unwrap_or("json");
+            if !matches!(format, "json" | "markdown") {
+                respond(
+                    request,
+                    Response::from_string("事件时间线格式必须是 json 或 markdown")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let state = state.read().unwrap();
+            match build_event_timeline(&state.store.entries, state.bookmarks.all(), &filter) {
+                Ok(timeline) if format == "markdown" => respond(
+                    request,
+                    text_response(
+                        render_event_timeline_markdown(&timeline),
+                        "text/markdown; charset=utf-8",
+                    ),
+                ),
+                Ok(timeline) => respond(request, json_response(&timeline)),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(error).with_status_code(StatusCode(400)),
+                ),
+            }
         }
         (Method::Get, "/api/request-trail" | "/api/request-timeline") => {
             let Some(request_id) = query.get("id").filter(|value| !value.trim().is_empty()) else {
@@ -1848,6 +1889,40 @@ fn timeline_filter(query: &HashMap<String, String>) -> SearchFilter {
         value: optional("value"),
         ..SearchFilter::default()
     }
+}
+
+fn event_timeline_filter(query: &HashMap<String, String>) -> Result<EventTimelineFilter, String> {
+    let optional = |key: &str| query.get(key).filter(|value| !value.is_empty()).cloned();
+    let window = query
+        .get("window_seconds")
+        .or_else(|| query.get("window"))
+        .map(String::as_str)
+        .unwrap_or("5m");
+    let filter = EventTimelineFilter {
+        window_seconds: parse_window_seconds(window)?,
+        query: query
+            .get("q")
+            .or_else(|| query.get("query"))
+            .cloned()
+            .unwrap_or_default(),
+        level: optional("level"),
+        from: optional("from"),
+        to: optional("to"),
+    };
+    for (name, value) in [
+        ("from", filter.from.as_deref()),
+        ("to", filter.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| parse_timestamp(value).is_none()) {
+            return Err(format!("{name} 时间格式无效"));
+        }
+    }
+    if let (Some(from), Some(to)) = (filter.from.as_deref(), filter.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("from 不能晚于 to".to_string());
+        }
+    }
+    Ok(filter)
 }
 
 fn events_from_store(store: &LogStore) -> Vec<MultilineEvent> {
