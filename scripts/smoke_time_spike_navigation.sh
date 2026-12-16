@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-binary="$repo_root/target/release/logloom"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -- "$script_dir/.." && pwd)"
+
+if [[ -n ${LOGLOOM_BIN:-} ]]; then
+  binary="$LOGLOOM_BIN"
+else
+  target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
+  if [[ "$target_dir" != /* ]]; then
+    target_dir="$repo_root/$target_dir"
+  fi
+  binary="$target_dir/release/logloom"
+fi
 
 if [[ ! -x "$binary" ]]; then
   needs_build=1
@@ -16,6 +26,11 @@ fi
 if [[ "${needs_build:-0}" == 1 ]]; then
   echo "Building release binary..."
   cargo build --release --bin logloom --manifest-path "$repo_root/Cargo.toml"
+fi
+
+if [[ ! -x "$binary" ]]; then
+  echo "Logloom binary is not executable: $binary" >&2
+  exit 1
 fi
 
 temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/logloom-time-spike.XXXXXX")"

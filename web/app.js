@@ -2224,9 +2224,11 @@
       return;
     }
     state.expanded.add(id);
+    const cardTop = cardElement.getBoundingClientRect().top;
     cardElement.outerHTML = card(entry);
     const updatedCard = elements.list.querySelector(`.log-card[data-id="${id}"]`);
     updatedCard.querySelector('.log-row').setAttribute('aria-expanded', 'true');
+    window.scrollBy(0, updatedCard.getBoundingClientRect().top - cardTop);
     loadContext(entry, updatedCard);
   }
 
