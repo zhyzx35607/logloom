@@ -17,6 +17,7 @@
 
         <nav class="side-nav" aria-label="工作区页面">
           <button id="logs-nav" class="side-nav-item active" type="button"><span aria-hidden="true">▤</span><span>日志分析</span></button>
+          <button id="event-timeline-nav" class="side-nav-item" type="button"><span aria-hidden="true">◷</span><span>事件时间线</span></button>
           <button id="compare-nav" class="side-nav-item" type="button"><span aria-hidden="true">⇄</span><span>日志对比</span></button>
           <button id="bookmarks-nav" class="side-nav-item" type="button"><span aria-hidden="true">★</span><span>排查线索</span><span id="bookmark-total" class="side-nav-count">0</span></button>
         </nav>
@@ -56,6 +57,7 @@
               <p id="workspace-subtitle">搜索、筛选并追踪当前日志中的异常</p>
             </div>
             <div class="heading-actions">
+              <button id="event-timeline-button" class="button button-secondary" type="button" title="按时间窗口汇总日志事件"><span aria-hidden="true">◷</span> 事件时间线</button>
               <button id="bookmarks-button" class="button button-secondary" type="button" title="查看已收藏的排查线索">
                 <span aria-hidden="true">★</span> 排查线索
               </button>
@@ -200,6 +202,23 @@
               <div class="loading-state"><span class="spinner"></span><span>正在载入日志索引…</span></div>
             </div>
             <div class="pagination"><button id="load-more" class="load-more" type="button" hidden>加载更多结果</button></div>
+          </section>
+
+          <section id="event-timeline-view" class="event-timeline-view" aria-label="事件时间线" hidden>
+            <form id="event-timeline-form" class="event-timeline-form">
+              <label class="filter-control event-timeline-query"><span>关键词</span><input id="event-timeline-query" type="search" placeholder="筛选日志内容，多个关键词以空格分隔" /></label>
+              <label class="filter-control"><span>时间窗口</span><input id="event-timeline-window" type="text" value="5m" placeholder="例如 30s、5m、2h" required /></label>
+              <label class="filter-control"><span>级别</span><select id="event-timeline-level"><option value="">全部级别</option></select></label>
+              <label class="filter-control"><span>开始时间</span><input id="event-timeline-from" type="datetime-local" step="any" /></label>
+              <label class="filter-control"><span>结束时间</span><input id="event-timeline-to" type="datetime-local" step="any" /></label>
+              <div class="event-timeline-actions"><button class="button button-tail" type="submit">筛选事件</button><button id="event-timeline-reset" class="reset-button" type="button">重置筛选</button></div>
+            </form>
+            <div class="event-timeline-toolbar">
+              <p id="event-timeline-status" class="event-timeline-status" role="status" aria-live="polite">按固定时间窗口聚合全部已载入日志，保留来源文件与原始行号。</p>
+              <button id="event-timeline-export-markdown" class="button button-secondary" type="button" disabled>导出 Markdown</button>
+              <button id="event-timeline-export-json" class="button button-secondary" type="button" disabled>导出 JSON</button>
+            </div>
+            <div id="event-timeline-events" class="event-timeline-events" aria-live="polite"></div>
           </section>
 
           <section id="bookmarks-view" class="bookmarks-view" aria-label="排查线索" hidden>

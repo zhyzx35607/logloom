@@ -33,6 +33,8 @@ jobs:
         run: bash scripts/smoke_log_bookmarks.sh
       - name: 请求时间线冒烟验证
         run: bash scripts/smoke_request_timeline.sh
+      - name: 事件时间线冒烟验证
+        run: bash scripts/smoke_event_timeline.sh
       - name: 日志上下文与诊断导出冒烟验证
         run: python3 scripts/smoke_log_context.py target/release/logloom
       - name: 筛选结果前后文冒烟验证
