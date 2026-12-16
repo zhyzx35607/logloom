@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-16T10:00:04Z","level":"INFO","request_id":"req-demo-20261216-17","trace_id":"trace-demo-20261216-9f31","message":"REQUEST_CONTEXT_ANCHOR API completed"}
+{"timestamp":"2026-12-16T10:00:01Z","level":"INFO","request_id":"req-demo-20261216-17","message":"API_REQUEST_EARLIER request accepted"}
+{"timestamp":"2026-12-16T10:00:05Z","level":"INFO","request_id":"req-demo-20261216-170","trace_id":"trace-demo-20261216-9f310","message":"NEAR_MATCH_MUST_NOT_APPEAR"}
+{"timestamp":"2026-12-16T10:00:06Z","level":"INFO","message":"TEXT_ONLY_MARKER mentions req-demo-20261216-17 and trace-demo-20261216-9f31 without identifier fields"}
+{"level":"WARN","request_id":"req-demo-20261216-17","trace_id":"trace-demo-20261216-9f31","message":"API_UNDATED_RECORD waiting for retry"}
+{"timestamp":"2026-12-16T10:00:03Z","level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"API_TRACE_ONLY span exported"}
+{"level":"INFO","request_id":"req-demo-undated-42","message":"UNDATED_ONLY_ANCHOR api queued"}

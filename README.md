@@ -101,12 +101,12 @@ logloom --check ./app.log
 - 级别统计和时间分布。无法解析时间的记录会单独统计。
 - 错误日志分组。`ERROR`、`FATAL` 和 `CRITICAL` 会按规范化消息聚合，并显示次数和首次出现位置。
 - 异常堆栈。常见 Python Traceback 和 Java 多行堆栈会作为完整事件呈现。
-- 请求时间线。点击已识别的 `request_id` 或 `trace_id`，可以查看当前已载入来源中的关联记录。
+- 请求时间线。可查询当前已载入来源中的跨文件记录；也可从 JSON 请求标识打开请求上下文。
 - 日志对比。可以比较两次运行，查看新增、消失、增多、减少和未变化的消息组。
 - 书签和已保存搜索。书签可以附加备注，搜索条件可以在重启后恢复。
 - 下载和诊断导出。网页导出使用当前筛选条件，并包含全部匹配记录，不受当前分页影响。
 
-请求标识按字段和值精确匹配。相似值例如 `demo-order-101` 和 `demo-order-1010` 会分别处理，消息正文中偶然出现的编号不会自动关联。
+手动查询请求时间线时，默认按编号精确匹配 JSON 中的 `request_id`、`trace_id` 字段，以及普通文本中明确标注的 `request_id=`、`trace_id=` 等键值；可以指定标识类型或使用正则提取。相似值例如 `demo-order-101` 和 `demo-order-1010` 会分别处理，JSON 消息正文中偶然出现的编号不会自动关联。请求上下文视图则只查找 JSON 对象中类型和值都相同的 `request_id` 或 `trace_id` 字段，不会把纯文本键值行或另一种标识类型混入。
 
 ## 实时查看与实时筛选
 
@@ -436,7 +436,80 @@ logloom request-timeline req-demo-17 \
 logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl"
 ```
 
-第一条命令会按时间显示两个文件中的匹配记录，保留来源和行号；相似编号不会混入，无时间记录会单独列出。第二条命令会在本机打开工作台，可在“请求时间线”面板输入 `req-demo-17` 查询，并展开原始日志上下文。
+第一条命令会查询这两个已指定文件，按可识别时间排列匹配记录，并把无时间记录另列为“缺少可识别时间”；相似编号不会混入。查询结果保留来源文件、原始行号和原始日志。
+
+第二条命令会在本机打开工作台并载入同一组文件。按以下步骤查看轨迹：
+
+1. 展开“按请求编号查看跨文件轨迹”面板。
+2. 输入 `req-demo-17`，将编号类型选为“请求 ID”，然后点击“查询轨迹”。
+3. 检查按时间排序的 `api.jsonl` 和 `worker.jsonl` 记录，以及单独列出的无时间记录。`req-demo-170` 不会匹配；JSON 消息正文里仅提到该编号、但没有标识字段的记录也不会匹配。
+4. 在任一结果中展开“原始日志”，或点击“查看原日志上下文”定位到对应来源和行号，并查看该行附近的原始日志。
+
+也可以直接点击 JSON 日志行旁的“上下文”入口，查看当前已载入日志中具有相同 JSON 标识字段和值的记录；“返回搜索结果”会恢复先前的搜索结果和滚动位置。此上下文视图不包含仅在普通文本中出现的键值标识；若要检索这类记录，请使用上面的手动轨迹查询。
+
+### 用两份完整合成日志验证请求编号上下文
+
+以下两个文件是本地合成数据，不含真实请求或凭据。它们也作为可复跑样例保存在 `examples/request_log_trail/`。
+
+`examples/request_log_trail/api.jsonl`：
+
+```jsonl
+{"timestamp":"2026-12-16T10:00:04Z","level":"INFO","request_id":"req-demo-20261216-17","trace_id":"trace-demo-20261216-9f31","message":"REQUEST_CONTEXT_ANCHOR API completed"}
+{"timestamp":"2026-12-16T10:00:01Z","level":"INFO","request_id":"req-demo-20261216-17","message":"API_REQUEST_EARLIER request accepted"}
+{"timestamp":"2026-12-16T10:00:05Z","level":"INFO","request_id":"req-demo-20261216-170","trace_id":"trace-demo-20261216-9f310","message":"NEAR_MATCH_MUST_NOT_APPEAR"}
+{"timestamp":"2026-12-16T10:00:06Z","level":"INFO","message":"TEXT_ONLY_MARKER mentions req-demo-20261216-17 and trace-demo-20261216-9f31 without identifier fields"}
+{"level":"WARN","request_id":"req-demo-20261216-17","trace_id":"trace-demo-20261216-9f31","message":"API_UNDATED_RECORD waiting for retry"}
+{"timestamp":"2026-12-16T10:00:03Z","level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"API_TRACE_ONLY span exported"}
+{"level":"INFO","request_id":"req-demo-undated-42","message":"UNDATED_ONLY_ANCHOR api queued"}
+```
+
+`examples/request_log_trail/worker.jsonl`：
+
+```jsonl
+{"timestamp":"2026-12-16T10:00:02Z","level":"INFO","request_id":"req-demo-20261216-17","message":"WORKER_REQUEST_STARTED job claimed"}
+{"timestamp":"2026-12-16T10:00:03Z","level":"WARN","request_id":"req-demo-20261216-17","message":"WORKER_REQUEST_RETRIED database busy"}
+{"level":"INFO","request_id":"req-demo-20261216-17","message":"WORKER_UNDATED_RECORD awaiting scheduler"}
+{"timestamp":"2026-12-16T10:00:07Z","level":"INFO","request_id":"req-demo-20261216-170","message":"WORKER_NEAR_MATCH_MUST_NOT_APPEAR"}
+{"timestamp":"2026-12-16T10:00:02Z","level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"WORKER_TRACE_STARTED span opened"}
+{"level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"WORKER_TRACE_UNDATED span flushed"}
+{"level":"INFO","request_id":"req-demo-undated-42","message":"UNDATED_ONLY_WORKER queued for retry"}
+```
+
+手动操作示例：
+
+1. 在仓库根目录运行 `target/release/logloom examples/request_log_trail/api.jsonl examples/request_log_trail/worker.jsonl --no-open`，然后在浏览器打开终端打印的本机地址。
+2. 搜索 `REQUEST_CONTEXT_ANCHOR` 并展开命中详情。详情中会显示完整的 `request_id=req-demo-20261216-17`、`trace_id=trace-demo-20261216-9f31` 字段值及对应的上下文按钮；点击“查看 request_id 上下文”或“查看 trace_id 上下文”。
+3. `request_id` 上下文应精确显示 6 条记录：按时间为 API 第 2 行、worker 第 1 和第 2 行、API 第 1 行；无时间记录另列为 API 第 5 行、worker 第 3 行。`trace_id` 上下文应显示 5 条记录：按时间为 worker 第 5 行、API 第 6 行、API 第 1 行；无时间记录另列为 API 第 5 行、worker 第 6 行。每条记录显示来源、原始行号和原始 JSONL。
+4. `req-demo-20261216-170` 和 `trace-demo-20261216-9f310` 是相似但不同的完整编号，不会混入结果。API 第 4 行只在普通 `message` 文本里提到两个编号，不会生成上下文入口，也不会自动关联。
+5. 点击“返回搜索结果”会关闭上下文并恢复原搜索命中及其滚动位置。
+
+可复跑真实 Chromium 浏览器 smoke（需要 Python Playwright 和 Chromium）：
+
+```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
+cargo build --release
+bash scripts/smoke_request_log_trail.sh
+```
+
+实际运行结果：
+
+```text
+真实 Chromium 验证通过：request_id/trace_id 精确跨文件关联、排序、原文和返回命中位置。
+覆盖无时间排序说明、相似编号排除及普通文本不自动关联。
+```
+
+以下截图由上述本机浏览器 smoke 生成，使用的日志和编号均为本节展示的合成数据：
+
+![request_id 跨文件上下文，含来源、原始行号和原文](examples/request_log_trail/screenshots/request-id-context.png)
+
+![trace_id 跨文件上下文，含来源、原始行号和原文](examples/request_log_trail/screenshots/trace-id-context.png)
+
+![无时间记录的排序说明](examples/request_log_trail/screenshots/undated-context.png)
+
+![返回到原搜索命中位置](examples/request_log_trail/screenshots/returned-search-hit.png)
+
+![普通文本中的编号不会自动生成关联入口](examples/request_log_trail/screenshots/ordinary-text-only.png)
 
 要用真实 CLI 和本机 Chromium 自动核对跨文件顺序、精确编号匹配、字段选择及原文展开，并保存截图到 `$TMPDIR` 下，需预先安装 Python Playwright 和 Chromium，然后运行：
 

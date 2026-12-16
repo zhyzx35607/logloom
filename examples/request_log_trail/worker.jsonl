@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-16T10:00:02Z","level":"INFO","request_id":"req-demo-20261216-17","message":"WORKER_REQUEST_STARTED job claimed"}
+{"timestamp":"2026-12-16T10:00:03Z","level":"WARN","request_id":"req-demo-20261216-17","message":"WORKER_REQUEST_RETRIED database busy"}
+{"level":"INFO","request_id":"req-demo-20261216-17","message":"WORKER_UNDATED_RECORD awaiting scheduler"}
+{"timestamp":"2026-12-16T10:00:07Z","level":"INFO","request_id":"req-demo-20261216-170","message":"WORKER_NEAR_MATCH_MUST_NOT_APPEAR"}
+{"timestamp":"2026-12-16T10:00:02Z","level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"WORKER_TRACE_STARTED span opened"}
+{"level":"INFO","trace_id":"trace-demo-20261216-9f31","message":"WORKER_TRACE_UNDATED span flushed"}
+{"level":"INFO","request_id":"req-demo-undated-42","message":"UNDATED_ONLY_WORKER queued for retry"}

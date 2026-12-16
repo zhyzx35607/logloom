@@ -1,10 +1,11 @@
 //! 按请求标识汇总多个日志来源中的事件。
 
+use crate::time_navigation::parse_timestamp;
 use crate::{request_trail::build_request_trail_from_entries, LogEntry, LogStore};
 use regex::Regex;
 use serde::Serialize;
-use std::str::FromStr;
 use std::sync::OnceLock;
+use std::{collections::BTreeMap, str::FromStr};
 
 pub use crate::request_trail::{RequestEvent, RequestTrail as RequestTimeline};
 
@@ -42,9 +43,17 @@ pub struct RequestContextEntry {
     pub entry: LogEntry,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestContextSortOrder {
+    TimestampThenSourceLine,
+    SourceLine,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RequestContext {
     pub identifier: RequestIdentifier,
+    pub sort_order: RequestContextSortOrder,
     pub entries: Vec<RequestContextEntry>,
 }
 
@@ -53,14 +62,7 @@ pub struct RequestContext {
 /// 文本格式支持 `request_id=value`、`request=value`、`req_id: value`、`trace=value`、`traceId=value` 等
 /// 常见写法。只提取明确标注的标识，不对任意文本猜测请求编号。
 pub fn extract_request_identifiers(entry: &LogEntry) -> Vec<RequestIdentifier> {
-    let mut identifiers = Vec::new();
-
-    for (key, value) in &entry.fields {
-        let field_name = key.rsplit('.').next().unwrap_or(key);
-        if let Some(kind) = identifier_kind(field_name) {
-            push_identifier(&mut identifiers, kind, value);
-        }
-    }
+    let mut identifiers = extract_field_identifiers(&entry.fields);
 
     // JSON 字段已从 fields 提取；扫描原始内容仅用于非 JSON 键值日志，
     // 避免把 JSON message 字符串中偶然出现的示例文本当成真实标识。
@@ -101,15 +103,11 @@ pub fn build_request_timeline_for(
 }
 
 pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -> RequestContext {
-    let entries = store
+    let mut entries: Vec<RequestContextEntry> = store
         .entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| {
-            extract_request_identifiers(entry)
-                .iter()
-                .any(|candidate| candidate == identifier)
-        })
+        .filter(|(_, entry)| json_has_request_identifier(&entry.raw, identifier))
         .map(|(position, entry)| RequestContextEntry {
             position,
             entry_id: entry.id,
@@ -117,10 +115,89 @@ pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -
         })
         .collect();
 
+    let has_timestamp = entries.iter().any(|record| {
+        record
+            .entry
+            .timestamp
+            .as_deref()
+            .and_then(parse_timestamp)
+            .is_some()
+    });
+    entries.sort_by(|left, right| {
+        let left_time = left.entry.timestamp.as_deref().and_then(parse_timestamp);
+        let right_time = right.entry.timestamp.as_deref().and_then(parse_timestamp);
+        match (left_time, right_time) {
+            (Some(left_time), Some(right_time)) => left_time
+                .total_cmp(&right_time)
+                .then_with(|| compare_source_line(left, right)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => compare_source_line(left, right),
+        }
+    });
+
     RequestContext {
         identifier: identifier.clone(),
+        sort_order: if has_timestamp {
+            RequestContextSortOrder::TimestampThenSourceLine
+        } else {
+            RequestContextSortOrder::SourceLine
+        },
         entries,
     }
+}
+
+fn json_has_request_identifier(raw: &str, identifier: &RequestIdentifier) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
+    json_value_has_request_identifier(&value, identifier)
+}
+
+fn json_value_has_request_identifier(
+    value: &serde_json::Value,
+    identifier: &RequestIdentifier,
+) -> bool {
+    match value {
+        serde_json::Value::Object(object) => object.iter().any(|(key, value)| {
+            let matching_key = match identifier.kind {
+                RequestIdentifierKind::RequestId => key == "request_id",
+                RequestIdentifierKind::TraceId => key == "trace_id",
+            };
+            let matching_value = match value {
+                serde_json::Value::String(value) => value == &identifier.value,
+                serde_json::Value::Number(value) => value.to_string() == identifier.value,
+                _ => false,
+            };
+            (matching_key && matching_value) || json_value_has_request_identifier(value, identifier)
+        }),
+        serde_json::Value::Array(values) => values
+            .iter()
+            .any(|value| json_value_has_request_identifier(value, identifier)),
+        _ => false,
+    }
+}
+
+fn extract_field_identifiers(fields: &BTreeMap<String, String>) -> Vec<RequestIdentifier> {
+    let mut identifiers = Vec::new();
+    for (key, value) in fields {
+        let field_name = key.rsplit('.').next().unwrap_or(key);
+        if let Some(kind) = identifier_kind(field_name) {
+            push_identifier(&mut identifiers, kind, value);
+        }
+    }
+    identifiers
+}
+
+fn compare_source_line(
+    left: &RequestContextEntry,
+    right: &RequestContextEntry,
+) -> std::cmp::Ordering {
+    left.entry
+        .source
+        .cmp(&right.entry.source)
+        .then_with(|| left.entry.line_number.cmp(&right.entry.line_number))
+        .then_with(|| left.position.cmp(&right.position))
 }
 
 fn build_timeline(
@@ -180,7 +257,8 @@ fn text_identifier_regex() -> &'static Regex {
 mod tests {
     use super::{
         build_request_context, build_request_timeline, build_request_timeline_for,
-        extract_request_identifiers, RequestIdentifier, RequestIdentifierKind,
+        extract_request_identifiers, RequestContextSortOrder, RequestIdentifier,
+        RequestIdentifierKind,
     };
     use crate::LogStore;
 
@@ -334,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn request_context_matches_exact_identifiers_and_preserves_store_order() {
+    fn request_context_matches_exact_json_identifiers_and_sorts_by_time_then_source_line() {
         let mut store = LogStore::new();
         store.append_line(
             "late.log",
@@ -346,9 +424,24 @@ mod tests {
             9,
             r#"{"timestamp":"2026-12-10T10:00:01Z","request_id":"r-7"}"#,
         );
-        store.append_line("other-request.log", 2, "ERROR request_id=r-70 failed");
-        store.append_line("other-kind.log", 1, "ERROR trace_id=r-7 failed");
-        store.append_line("exception.log", 5, "ERROR request_id=r-7 exception raised");
+        store.append_line(
+            "zeta.log",
+            2,
+            r#"{"request_id":"r-7","message":"undated later source"}"#,
+        );
+        store.append_line(
+            "middle.log",
+            4,
+            r#"{"timestamp":"2026-12-10T10:00:01Z","request_id":"r-7"}"#,
+        );
+        store.append_line(
+            "alpha.log",
+            1,
+            r#"{"request_id":"r-7","message":"undated earlier source"}"#,
+        );
+        store.append_line("other-request.log", 2, r#"{"request_id":"r-70"}"#);
+        store.append_line("plain.log", 1, "ERROR request_id=r-7 exception raised");
+        store.append_line("other-kind.log", 1, r#"{"trace_id":"r-7"}"#);
 
         let context = build_request_context(
             &store,
@@ -360,6 +453,10 @@ mod tests {
 
         assert_eq!(context.identifier.value, "r-7");
         assert_eq!(
+            context.sort_order,
+            RequestContextSortOrder::TimestampThenSourceLine
+        );
+        assert_eq!(
             context
                 .entries
                 .iter()
@@ -370,17 +467,20 @@ mod tests {
                 ))
                 .collect::<Vec<_>>(),
             vec![
-                (0, 0, "late.log"),
                 (1, 1, "early.log"),
-                (4, 4, "exception.log")
+                (3, 3, "middle.log"),
+                (0, 0, "late.log"),
+                (4, 4, "alpha.log"),
+                (2, 2, "zeta.log")
             ]
         );
-        assert_eq!(context.entries[0].entry.raw, store.entries[0].raw);
-        assert_eq!(context.entries[1].entry.line_number, 9);
+        assert_eq!(context.entries[0].entry.raw, store.entries[1].raw);
+        assert_eq!(context.entries[1].entry.line_number, 4);
+        assert_eq!(context.entries[3].entry.raw, store.entries[4].raw);
     }
 
     #[test]
-    fn request_context_ignores_json_message_mentions_and_unlabelled_exceptions() {
+    fn request_context_only_matches_exact_json_fields_not_aliases_or_text() {
         let mut store = LogStore::new();
         store.append_line(
             "message.jsonl",
@@ -392,6 +492,11 @@ mod tests {
             2,
             r#"{"level":"ERROR","message":"exception while processing request r-7"}"#,
         );
+        store.append_line("alias.jsonl", 3, r#"{"request":"r-7"}"#);
+        store.append_line("short-alias.jsonl", 4, r#"{"req_id":"r-7"}"#);
+        store.append_line("camel-case.jsonl", 5, r#"{"requestId":"r-7"}"#);
+        store.append_line("case-variant.jsonl", 6, r#"{"Request_id":"r-7"}"#);
+        store.append_line("nested.jsonl", 7, r#"{"context":{"request_id":"r-7"}}"#);
 
         let context = build_request_context(
             &store,
@@ -401,6 +506,76 @@ mod tests {
             },
         );
 
-        assert!(context.entries.is_empty());
+        assert_eq!(context.entries.len(), 1);
+        assert_eq!(
+            context
+                .entries
+                .iter()
+                .map(|record| record.entry.source.as_str())
+                .collect::<Vec<_>>(),
+            vec!["nested.jsonl"]
+        );
+    }
+
+    #[test]
+    fn request_context_matches_numeric_json_values_without_trimming_strings() {
+        let mut store = LogStore::new();
+        store.append_line("numeric.jsonl", 1, r#"{"request_id":42}"#);
+        store.append_line("spaced.jsonl", 2, r#"{"request_id":" r-7 "}"#);
+        store.append_line("trimmed.jsonl", 3, r#"{"request_id":"r-7"}"#);
+
+        let numeric = build_request_context(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::RequestId,
+                value: "42".to_string(),
+            },
+        );
+        let spaced = build_request_context(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::RequestId,
+                value: " r-7 ".to_string(),
+            },
+        );
+
+        assert_eq!(numeric.entries.len(), 1);
+        assert_eq!(numeric.entries[0].entry.source, "numeric.jsonl");
+        assert_eq!(spaced.entries.len(), 1);
+        assert_eq!(spaced.entries[0].entry.source, "spaced.jsonl");
+    }
+
+    #[test]
+    fn request_context_sorts_undated_entries_by_source_and_line() {
+        let mut store = LogStore::new();
+        store.append_line("worker.log", 9, r#"{"request_id":"r-7"}"#);
+        store.append_line("api.log", 8, r#"{"request_id":"r-7"}"#);
+        store.append_line("worker.log", 2, r#"{"request_id":"r-7"}"#);
+
+        let context = build_request_context(
+            &store,
+            &RequestIdentifier {
+                kind: RequestIdentifierKind::RequestId,
+                value: "r-7".to_string(),
+            },
+        );
+
+        assert_eq!(context.sort_order, RequestContextSortOrder::SourceLine);
+        assert_eq!(
+            context
+                .entries
+                .iter()
+                .map(|record| (
+                    record.position,
+                    record.entry.source.as_str(),
+                    record.entry.line_number
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (1, "api.log", 8),
+                (2, "worker.log", 2),
+                (0, "worker.log", 9)
+            ]
+        );
     }
 }
