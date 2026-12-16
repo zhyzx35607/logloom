@@ -1272,7 +1272,31 @@
   }
 
   function renderRequestContextLinks(fields, rawText) {
-    return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-context-link" data-testid="request-context-link" data-request-context-id="${escapeHtml(value)}" data-request-context-kind="${escapeHtml(key)}" aria-label="查看 ${escapeHtml(key)}=${escapeHtml(value)} 的请求上下文" title="查看此编号的请求上下文">上下文</button>`).join('');
+    let record;
+    try {
+      record = JSON.parse(String(rawText || ''));
+    } catch {
+      return '';
+    }
+    const identifiers = [];
+    const visit = (value) => {
+      if (Array.isArray(value)) {
+        value.forEach(visit);
+        return;
+      }
+      if (!value || typeof value !== 'object') return;
+      for (const [key, fieldValue] of Object.entries(value)) {
+        const kind = key === 'request_id' ? 'request_id' : key === 'trace_id' ? 'trace_id' : '';
+        if (kind && ['string', 'number'].includes(typeof fieldValue)) {
+          const identifier = String(fieldValue);
+          if (identifier.trim()) identifiers.push({ kind, value: identifier });
+        }
+        visit(fieldValue);
+      }
+    };
+    visit(record);
+    const uniqueIdentifiers = [...new Map(identifiers.map((identifier) => [`${identifier.kind}\u0000${identifier.value}`, identifier])).values()];
+    return uniqueIdentifiers.map(({ kind, value }) => `<button type="button" class="request-context-link" data-testid="request-context-link" data-request-context-id="${escapeHtml(value)}" data-request-context-kind="${escapeHtml(kind)}" aria-label="查看 ${escapeHtml(kind)}=${escapeHtml(value)} 的请求上下文" title="查看此编号的请求上下文">查看 ${escapeHtml(kind)} 上下文</button>`).join('');
   }
 
   function requestContextIsError(entry) {
@@ -1282,9 +1306,12 @@
 
   function renderRequestContext(context) {
     const identifier = context.identifier || {};
-    const entries = asArray(context.entries).slice().sort((left, right) => number(left.position) - number(right.position));
+    const entries = asArray(context.entries);
+    const orderDescription = context.sort_order === 'timestamp_then_source_line'
+      ? '按日志时间排序；同一时间按来源和行号排列，无时间记录置后'
+      : '按日志来源和原始行号排序';
     const content = entries.length
-      ? entries.map((item) => {
+      ? entries.map((item, index) => {
         const entry = item.entry || {};
         const level = entry.level || entry.fields?.level || 'LOG';
         const line = entry.line_number ?? '—';
@@ -1292,17 +1319,17 @@
         const raw = entry.raw ?? entry.message ?? '';
         const errorClass = requestContextIsError(entry) ? ' is-error-source' : '';
         return `<article class="request-context-entry${errorClass}" data-testid="request-context-entry">
-          <div class="request-context-entry-meta"><span class="request-context-position">顺序 ${formatCount(number(item.position) + 1)}</span><span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span><span class="request-context-location">${escapeHtml(source)} · 第 ${escapeHtml(line)} 行</span><time class="request-context-time">${escapeHtml(formatTimestamp(entry.timestamp))}</time></div>
+          <div class="request-context-entry-meta"><span class="request-context-position">记录 ${formatCount(index + 1)}</span><span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span><span class="request-context-location">${escapeHtml(source)} · 第 ${escapeHtml(line)} 行</span><time class="request-context-time">${escapeHtml(formatTimestamp(entry.timestamp))}</time></div>
           <pre class="request-context-raw">${escapeHtml(raw)}</pre>
         </article>`;
       }).join('')
       : '<div class="empty-state"><strong>没有找到匹配日志</strong><span>该编号在当前载入的日志中没有上下文记录</span></div>';
-    return `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(identifier.kind || '')}=${escapeHtml(identifier.value || '')}</h2><p>按日志载入顺序找到 ${formatCount(entries.length)} 条匹配记录</p></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="request-context-entries">${content}</div>`;
+    return `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(identifier.kind || '')}=${escapeHtml(identifier.value || '')}</h2><p>${orderDescription} · 找到 ${formatCount(entries.length)} 条匹配记录</p></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="request-context-entries">${content}</div>`;
   }
 
   async function openRequestContext(id, kind) {
-    const value = String(id || '').trim();
-    if (!value || !['request_id', 'trace_id'].includes(kind)) return;
+    const value = String(id ?? '');
+    if (!value.trim() || !['request_id', 'trace_id'].includes(kind)) return;
     window.clearTimeout(searchTimer);
     if (!state.requestContextReturnState) {
       const children = [...elements.resultsSection.children].filter((child) => child !== elements.requestContextView);
