@@ -88,7 +88,7 @@
                 <label class="filter-control level-control"><span>级别</span><select id="level-filter" name="level"><option value="">全部级别</option></select></label>
                 <label class="filter-control"><span>开始时间</span><input id="from-filter" name="from" type="datetime-local" step="any" /></label>
                 <label class="filter-control"><span>结束时间</span><input id="to-filter" name="to" type="datetime-local" step="any" /></label>
-                <label class="filter-control field-control"><span>JSON 字段</span><input id="field-filter" name="field" type="text" placeholder="如 service" /></label>
+                <label class="filter-control field-control"><span>结构化字段</span><input id="field-filter" name="field" type="text" placeholder="如 service" /></label>
                 <label class="filter-control value-control"><span>字段值</span><input id="value-filter" name="value" type="text" placeholder="输入匹配值" /></label>
                 <label class="filter-control source-control"><span>来源</span><select id="source-filter" name="source"><option value="">全部来源</option></select></label>
                 <button id="reset-button" class="reset-button" type="button">重置筛选</button>
@@ -147,6 +147,18 @@
             <div id="level-peaks" class="level-peaks" aria-live="polite">
               <div class="insights-empty">正在分析时间段…</div>
             </div>
+          </section>
+
+          <section id="field-stats-panel" class="field-stats-panel" aria-label="结构化字段值统计，支持 JSON 与 key=value">
+            <div class="field-stats-heading">
+              <div><strong>字段值分布</strong><span id="field-stats-summary">随上方字段名、来源和时间范围更新；不受关键词、级别和字段值筛选影响</span></div>
+              <div class="field-stats-export">
+                <button id="field-stats-export-json" class="button button-secondary" type="button" disabled>导出 JSON</button>
+                <button id="field-stats-export-csv" class="button button-secondary" type="button" disabled>导出 CSV</button>
+              </div>
+            </div>
+            <p id="field-stats-status" class="field-stats-status" role="status" aria-live="polite">在上方“结构化字段”中输入字段名并搜索，即可查看值分布；支持 JSON 与 key=value 日志。</p>
+            <div id="field-stats-values" class="field-stats-values" aria-live="polite"></div>
           </section>
 
           <section id="results-section" class="results-section" aria-label="日志搜索结果">

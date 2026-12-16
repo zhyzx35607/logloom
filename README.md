@@ -31,11 +31,19 @@ cargo install --path .
 logloom ./app.log
 ```
 
-命令会启动本机工作台并尝试打开浏览器。也可以直接从源码构建运行
+不带筛选参数时，命令会启动本机网页工作台并尝试打开浏览器。要直接查看命令行筛选结果，可指定级别或时间范围：
 
 ```sh
-cargo run --release -- ./app.log
+logloom --level ERROR ./app.log
 ```
+
+克隆仓库后，也可以用仓库自带的多文件样例一键构建并启动网页工作台：
+
+```sh
+cargo run --release -- examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
+```
+
+在已有 Rust 工具链的前提下，这条命令会编译程序、载入三个样例日志并启动本机工作台。
 
 常用启动方式
 
@@ -67,6 +75,23 @@ logloom --check ./app.log
 
 每行是一个 JSON 对象时，Logloom 将它作为一条结构化记录。对象中的嵌套值会递归展开为点号路径，例如 `request.id`。数组和标量值会保留为字段值。
 
+例如，以下 JSONL 文件包含两条记录，每行各一个 JSON 对象：
+
+```jsonl
+{"timestamp":"2026-12-16T09:00:00Z","level":"INFO","service":"api","request_id":"req-42","message":"开始处理订单"}
+{"timestamp":"2026-12-16T09:00:01Z","level":"ERROR","service":"api","request_id":"req-42","message":"数据库连接超时"}
+```
+
+### key=value 普通文本
+
+常见的键值日志也可以直接载入。Logloom 会尝试提取行内的 `key=value` 字段；值可不加引号，也可用单引号或双引号括起（带空格的值需要加引号）。例如：
+
+```text
+2026-12-16T09:00:01Z level=ERROR service=api request_id=req-42 detail="数据库连接超时"
+```
+
+这类行仍会作为普通文本保留原文，同时可将 `level`、`service`、`request_id`、`detail` 等键值作为字段筛选、统计和导出。Logloom 也会尝试从常见时间字段或行内时间识别时间，并从 `level` 等字段或文本中识别级别。请求轨迹命令同样支持文本中的 `request_id=`、`trace_id=` 等常见标识写法。
+
 识别字段使用以下候选名称，匹配时不区分大小写
 
 | 记录属性 | 候选字段 |
@@ -91,7 +116,7 @@ logloom --check ./app.log
 
 - 关键词搜索同时检查原始日志和解析后的消息。关键词按空格拆分，所有词都需要出现，匹配不区分大小写。
 - 级别筛选不区分大小写。
-- JSON 字段筛选要求字段存在，可继续按字段值做不区分大小写的包含匹配。
+- 字段筛选要求字段存在；字段可以来自 JSON 对象（嵌套字段使用点号路径）或普通文本中的 `key=value`，可继续按字段值做不区分大小写的包含匹配。
 - 来源筛选按来源名称精确匹配。
 - 时间范围筛选支持日期、ISO 8601 时间和 Unix 时间戳，开始和结束边界均包含。设置范围后，没有可识别时间的记录不会命中。
 - 网页和 CLI 均可按起止时间筛选并导出命中结果；JSONL、CSV 是便于分享和后续处理的文本格式，保留来源和原始行号。
@@ -101,6 +126,7 @@ logloom --check ./app.log
 工作台还提供以下排查页面和入口
 
 - 级别统计和时间分布。无法解析时间的记录会单独统计。
+- 字段值分布。在字段筛选框中输入字段名后，可查看该字段不同值的日志数量；统计按当前来源和时间范围筛选，不受关键词、级别和字段值筛选影响。点击某个值会将其填入字段值筛选并立即查询。
 - 错误日志分组。`ERROR`、`FATAL` 和 `CRITICAL` 会按规范化消息聚合，并显示次数和首次出现位置。
 - 异常堆栈。常见 Python Traceback 和 Java 多行堆栈会作为完整事件呈现。
 - 请求时间线。可查询当前已载入来源中的跨文件记录；也可从 JSON 请求标识打开请求上下文。
@@ -370,10 +396,24 @@ logloom export ./api.jsonl ./worker.log \
 | `--level <级别>` | 不区分大小写的级别匹配 |
 | `--source <文件>`、`--file` | 精确匹配来源 |
 | `--from <时间>`、`--to <时间>` | 按可识别时间戳筛选，起止边界均包含 |
-| `--field <字段>` | 要求字段存在，嵌套字段使用点号路径 |
+| `--field <字段>` | 要求字段存在；支持 JSON 字段（嵌套字段使用点号路径）和普通文本中的 `key=value` 字段 |
 | `--value <值>` | 在字段值中做不区分大小写的包含匹配，需要同时提供 `--field` |
 
+字段值分布统计可在网页工作台查看；命令行 `export` 支持按字段和值筛选，并将命中记录导出为 JSONL 或 CSV。
+
 JSONL 每行是一条结构化记录。CSV 列固定为 `id`、`source`、`line_number`、`timestamp`、`level`、`message`、`raw` 和 `fields`。来源保留输入路径，标准输入显示为 `stdin`，行号保留原文件行号。结果按输入文件和文件内原始顺序输出，不按时间重新排序。
+
+这里的 JSON 格式是 JSON Lines（JSONL），不是一个 JSON 数组；每行对应一条命中记录，包含来源、原始行号、解析出的时间和级别、消息、原始日志以及字段。例如：
+
+```json
+{"id":0,"source":"./app.jsonl","line_number":1,"timestamp":"2026-12-16T09:00:00Z","level":"ERROR","message":"数据库连接超时","raw":"{\"timestamp\":\"2026-12-16T09:00:00Z\",\"level\":\"ERROR\",\"request_id\":\"req-42\",\"message\":\"数据库连接超时\"}","fields":{"level":"ERROR","message":"数据库连接超时","request_id":"req-42","timestamp":"2026-12-16T09:00:00Z"}}
+```
+
+CSV 使用以上固定列名；`fields` 列保存 JSON 字段对象。包含逗号、引号或换行的单元格会按 CSV 规则加引号，并将单元格中的双引号写成两个双引号。
+
+```text
+id,source,line_number,timestamp,level,message,raw,fields
+```
 
 网页中的 JSONL 和 CSV 下载使用当前关键词、级别、来源、时间和字段筛选，并导出全部匹配记录。
 在网页结果区设置开始/结束时间及其他筛选条件，再点击“导出 JSONL”或“导出 CSV”，即可下载当前筛选结果；文件保留来源路径、原始行号、时间、级别和原始日志内容，不会导出未匹配记录。没有命中时，结果区显示“没有找到匹配的日志”，JSONL 和 CSV 导出按钮不可用。

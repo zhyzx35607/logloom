@@ -9,6 +9,7 @@ pub mod context_window;
 pub mod diagnostic_exports;
 pub mod error_groups;
 pub mod event_timeline;
+pub mod field_stats;
 pub mod filtered_log_export;
 pub mod live_tail;
 pub mod log_bookmarks;
@@ -178,7 +179,13 @@ impl LogStore {
                     }
                 }
                 if let Some(field) = field {
-                    let Some(field_value) = entry.fields.get(field) else {
+                    let Some(field_value) = entry.fields.get(field).or_else(|| {
+                        entry
+                            .fields
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case(field))
+                            .map(|(_, value)| value)
+                    }) else {
                         return false;
                     };
                     if value
@@ -299,31 +306,147 @@ fn parse_line(
         return (timestamp, level, message, fields);
     }
 
-    let level = detect_level(raw);
+    let mut fields = parse_key_value_fields(raw);
+    let level = find_field(&fields, &["level", "severity", "lvl"]).or_else(|| detect_level(raw));
     let tokens = raw.split_whitespace().collect::<Vec<_>>();
-    let timestamp = tokens
-        .windows(2)
-        .find_map(|pair| {
-            let date = trim_timestamp_token(pair[0]);
-            let time = trim_timestamp_token(pair[1]);
-            let combined = format!("{date} {time}");
-            time_navigation::parse_timestamp(&combined).map(|_| combined)
+    let timestamp = find_field(&fields, &["timestamp", "@timestamp", "time", "ts"])
+        .filter(|timestamp| time_navigation::parse_timestamp(timestamp).is_some())
+        .or_else(|| {
+            tokens.windows(2).find_map(|pair| {
+                let date = trim_timestamp_token(pair[0]);
+                let time = trim_timestamp_token(pair[1]);
+                let combined = format!("{date} {time}");
+                time_navigation::parse_timestamp(&combined).map(|_| combined)
+            })
         })
         .or_else(|| {
             tokens.iter().enumerate().find_map(|(index, token)| {
                 let timestamp = trim_timestamp_token(token);
-                // 纯数字时间戳应是日志的首个字段，避免把堆栈行号或正文计数当成时间。
                 if index > 0 && timestamp.parse::<f64>().is_ok() {
                     return None;
                 }
                 time_navigation::parse_timestamp(timestamp).map(|_| timestamp.to_string())
             })
         });
-    let mut fields = BTreeMap::new();
     if let Some(level) = &level {
-        fields.insert("level".to_string(), level.clone());
+        if find_field(&fields, &["level"]).is_none() {
+            fields.insert("level".to_string(), level.clone());
+        }
     }
     (timestamp, level, raw.to_string(), fields)
+}
+
+fn parse_key_value_fields(raw: &str) -> BTreeMap<String, String> {
+    let bytes = raw.as_bytes();
+    let mut fields = BTreeMap::new();
+    let mut cursor = 0;
+
+    while cursor < bytes.len() {
+        if matches!(bytes[cursor], b'\'' | b'"') {
+            cursor = skip_quoted_value(bytes, cursor);
+            continue;
+        }
+        if !is_field_key_start(bytes[cursor])
+            || (cursor > 0 && !is_field_boundary(bytes[cursor - 1]))
+        {
+            cursor += 1;
+            continue;
+        }
+
+        let key_start = cursor;
+        while cursor < bytes.len() && is_field_key_continue(bytes[cursor]) {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'=') {
+            if cursor < bytes.len() {
+                cursor += 1;
+            }
+            continue;
+        }
+        let key = raw[key_start..cursor].to_string();
+        cursor += 1;
+        let value = match bytes.get(cursor) {
+            Some(b'\'' | b'"') => {
+                let (value, next_cursor) = parse_quoted_value(raw, cursor);
+                cursor = next_cursor;
+                value
+            }
+            _ => {
+                let value_start = cursor;
+                while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                raw[value_start..cursor]
+                    .trim_end_matches([',', ';'])
+                    .to_string()
+            }
+        };
+        fields.insert(key, value);
+    }
+
+    fields
+}
+
+fn is_field_key_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'@')
+}
+
+fn is_field_key_continue(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-' | b'@')
+}
+
+fn is_field_boundary(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || matches!(byte, b'[' | b'(' | b'{' | b',' | b';')
+}
+
+fn skip_quoted_value(bytes: &[u8], start: usize) -> usize {
+    let quote = bytes[start];
+    let mut cursor = start + 1;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'\\' {
+            cursor = (cursor + 2).min(bytes.len());
+        } else if bytes[cursor] == quote {
+            return cursor + 1;
+        } else {
+            cursor += 1;
+        }
+    }
+    cursor
+}
+
+fn parse_quoted_value(raw: &str, start: usize) -> (String, usize) {
+    let bytes = raw.as_bytes();
+    let quote = bytes[start];
+    let mut cursor = start + 1;
+    let mut value = String::new();
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            byte if byte == quote => return (value, cursor + 1),
+            b'\\' if cursor + 1 < bytes.len() => {
+                cursor += 1;
+                match bytes[cursor] {
+                    b'n' => value.push('\n'),
+                    b'r' => value.push('\r'),
+                    b't' => value.push('\t'),
+                    escaped if escaped == quote || escaped == b'\\' => value.push(escaped as char),
+                    escaped => {
+                        value.push('\\');
+                        value.push(escaped as char);
+                    }
+                }
+                cursor += 1;
+            }
+            _ => {
+                let character = raw[cursor..]
+                    .chars()
+                    .next()
+                    .expect("cursor is within the string");
+                value.push(character);
+                cursor += character.len_utf8();
+            }
+        }
+    }
+    (value, cursor)
 }
 
 fn trim_timestamp_token(token: &str) -> &str {
@@ -380,7 +503,7 @@ fn detect_level(raw: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LogStore, SearchFilter};
+    use super::{parse_key_value_fields, LogStore, SearchFilter};
     use std::io::Cursor;
 
     fn context_lines(context: Vec<&super::LogEntry>) -> Vec<(String, usize, String)> {
@@ -402,6 +525,14 @@ mod tests {
         });
 
         assert_eq!(results, vec![1]);
+    }
+
+    #[test]
+    fn ordinary_text_does_not_block_key_value_parsing() {
+        let fields = parse_key_value_fields("request failed before retry; host=api-1");
+
+        assert_eq!(fields.get("host").map(String::as_str), Some("api-1"));
+        assert_eq!(fields.len(), 1);
     }
 
     #[test]

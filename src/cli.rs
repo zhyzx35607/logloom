@@ -11,6 +11,7 @@ use logloom::{
         build_event_timeline, parse_window_seconds, render_event_timeline_markdown,
         EventTimelineFilter,
     },
+    field_stats::{field_stats_report, FieldStatsFilter, FieldStatsReport},
     live_tail::LiveTail,
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
@@ -87,6 +88,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "event-timeline" | "事件时间线") {
         run_event_timeline(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "field-stats" | "字段统计") {
+        run_field_stats(&args[1..])?;
         return Ok(true);
     }
     if command == "smoke-error-groups" {
@@ -2131,6 +2136,291 @@ fn print_diagnostic_export_help() {
 }
 
 #[derive(Debug)]
+struct FieldStatsOptions {
+    files: Vec<String>,
+    field: Option<String>,
+    value: Option<String>,
+    source: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    format: String,
+    output: Option<PathBuf>,
+    help: bool,
+}
+
+fn run_field_stats(args: &[String]) -> Result<(), String> {
+    let options = parse_field_stats_options(args)?;
+    if options.help {
+        print_field_stats_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "字段统计至少需要一个日志文件；运行 `logloom field-stats --help` 查看用法".to_string(),
+        );
+    }
+    let field = options.field.as_deref().ok_or_else(|| {
+        "字段统计需要 --field 指定分组字段；运行 `logloom field-stats --help` 查看用法".to_string()
+    })?;
+    if let Some(output_path) = options
+        .output
+        .as_deref()
+        .filter(|path| *path != Path::new("-"))
+    {
+        validate_field_stats_output_path(output_path, &options.files)?;
+    }
+
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let report = field_stats_report(
+        &store.entries,
+        &FieldStatsFilter {
+            field: field.to_string(),
+            value: options.value,
+            source: options.source,
+            from: options.from,
+            to: options.to,
+        },
+    );
+    let content = match options.format.as_str() {
+        "json" => render_field_stats_json(&report)?,
+        "csv" => render_field_stats_csv(&report),
+        _ => unreachable!("field stats format was validated while parsing"),
+    };
+
+    match options.output.as_deref() {
+        Some(output_path) if output_path != Path::new("-") => {
+            fs::write(output_path, content).map_err(|error| {
+                format!("写入字段统计文件 {} 失败：{error}", output_path.display())
+            })?;
+            println!(
+                "字段统计完成：{} 个值、{} 条日志，输出到 {}",
+                report.total_groups,
+                report.total_entries,
+                output_path.display()
+            );
+        }
+        _ => {
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(content.as_bytes())
+                .map_err(|error| format!("写入标准输出失败：{error}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_field_stats_options(args: &[String]) -> Result<FieldStatsOptions, String> {
+    let mut options = FieldStatsOptions {
+        files: Vec::new(),
+        field: None,
+        value: None,
+        source: None,
+        from: None,
+        to: None,
+        format: "json".to_string(),
+        output: None,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--field" | "--字段" => {
+                let field = next_value(args, &mut index, argument)?;
+                if field.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空字段名"));
+                }
+                options.field = Some(field);
+            }
+            "--value" | "--值" => {
+                options.value = Some(next_value(args, &mut index, argument)?);
+            }
+            "--source" | "--file" | "--来源" => {
+                let source = next_value(args, &mut index, argument)?;
+                if source.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空文件来源"));
+                }
+                options.source = Some(source);
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "--format" | "-f" => {
+                let format = next_value(args, &mut index, argument)?;
+                if !matches!(format.as_str(), "json" | "csv") {
+                    return Err(format!(
+                        "不支持的字段统计格式：{format}；请选择 json 或 csv"
+                    ));
+                }
+                options.format = format;
+            }
+            "--output" | "-o" | "--输出" => {
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知字段统计选项：{value}\n运行 `logloom field-stats --help` 查看用法"
+                ));
+            }
+            path => options.files.push(path.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
+    if options.value.is_some() && options.field.is_none() {
+        return Err("选项 --value 需要同时指定 --field".to_string());
+    }
+    if options.field.is_none() && !options.help {
+        return Err(
+            "字段统计需要 --field 指定分组字段；运行 `logloom field-stats --help` 查看用法"
+                .to_string(),
+        );
+    }
+    Ok(options)
+}
+
+fn print_field_stats_help() {
+    println!(
+        "logloom field-stats — 按日志字段分组统计值与来源位置\n\n用法：\n  logloom field-stats <日志文件...> --field <字段> [选项]\n  logloom 字段统计 <日志文件...> --字段 <字段> [选项]\n\n选项：\n  --field <字段>      按指定结构化字段分组（兼容 --字段）\n  --value <文本>      只统计字段值包含此文本的日志（兼容 --值）\n  --source <文件>     仅统计指定日志来源（兼容 --file、--来源）\n  --from <时间>       筛选此时间及之后的日志\n  --to <时间>         筛选此时间及之前的日志\n  --format json|csv   选择 JSON 或 CSV 输出，默认 json\n  --output <路径>     写入文件；省略或指定 - 时输出到标准输出\n  -h, --help          显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。每个值包含计数、占比及首末命中日志的时间、来源、行号和 ID。\n\n示例：\n  logloom field-stats ./app.log ./worker.log --field status --from 2026-12-01 --format csv\n  logloom 字段统计 ./app.log --字段 service --值 api --输出 stats.json"
+    );
+}
+
+fn render_field_stats_json(report: &FieldStatsReport) -> Result<String, String> {
+    let groups = report
+        .groups
+        .iter()
+        .map(|group| {
+            json!({
+                "value": group.value,
+                "count": group.count,
+                "share_percent": group.percentage,
+                "first_id": group.first_id,
+                "last_id": group.last_id,
+                "first_timestamp": group.first_timestamp,
+                "last_timestamp": group.last_timestamp,
+                "first_source": group.first_source,
+                "first_line_number": group.first_line_number,
+                "last_source": group.last_source,
+                "last_line_number": group.last_line_number,
+            })
+        })
+        .collect::<Vec<_>>();
+    let output = json!({
+        "field": report.field,
+        "recognized": report.recognized,
+        "total_entries": report.total_entries,
+        "total_groups": report.total_groups,
+        "groups": groups,
+    });
+    serde_json::to_string_pretty(&output)
+        .map_err(|error| format!("序列化字段统计 JSON 失败：{error}"))
+}
+
+fn render_field_stats_csv(report: &FieldStatsReport) -> String {
+    let mut output = String::from(
+        "field,value,count,share_percent,first_id,first_timestamp,first_source,first_line_number,last_id,last_timestamp,last_source,last_line_number\n",
+    );
+    for group in &report.groups {
+        let row = [
+            report.field.clone(),
+            group.value.clone(),
+            group.count.to_string(),
+            group.percentage.to_string(),
+            group.first_id.to_string(),
+            group.first_timestamp.clone().unwrap_or_default(),
+            group.first_source.clone(),
+            group.first_line_number.to_string(),
+            group.last_id.to_string(),
+            group.last_timestamp.clone().unwrap_or_default(),
+            group.last_source.clone(),
+            group.last_line_number.to_string(),
+        ];
+        for (index, value) in row.iter().enumerate() {
+            if index != 0 {
+                output.push(',');
+            }
+            append_field_stats_csv_value(&mut output, value);
+        }
+        output.push('\n');
+    }
+    output
+}
+
+fn append_field_stats_csv_value(output: &mut String, value: &str) {
+    if value.contains(',') || value.contains('"') || value.contains('\r') || value.contains('\n') {
+        output.push('"');
+        for character in value.chars() {
+            if character == '"' {
+                output.push('"');
+            }
+            output.push(character);
+        }
+        output.push('"');
+    } else {
+        output.push_str(value);
+    }
+}
+
+fn validate_field_stats_output_path(output_path: &Path, files: &[String]) -> Result<(), String> {
+    if files
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .any(|path| same_path(output_path, Path::new(path)))
+    {
+        return Err(format!(
+            "字段统计输出不能覆盖输入日志文件：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
 struct FilteredLogExportOptions {
     files: Vec<String>,
     format: Option<String>,
@@ -2508,11 +2798,14 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_diagnostic_export_options, parse_event_timeline_options,
+        parse_diagnostic_export_options, parse_event_timeline_options, parse_field_stats_options,
         parse_filtered_log_export_options, parse_options, parse_saved_search_options,
-        render_bookmark_json, validate_bookmark_export_path, validate_event_timeline_output_path,
-        Bookmark,
+        render_bookmark_json, render_field_stats_csv, render_field_stats_json,
+        validate_bookmark_export_path, validate_event_timeline_output_path,
+        validate_field_stats_output_path, Bookmark,
     };
+    use logloom::field_stats::{field_stats_report, FieldStatsFilter};
+    use logloom::LogStore;
     use std::path::Path;
 
     #[test]
@@ -2745,6 +3038,142 @@ mod tests {
         let options = parse_filtered_log_export_options(&args).unwrap();
         assert!(options.help);
         assert!(options.format.is_none());
+    }
+
+    #[test]
+    fn parses_field_stats_options_and_defaults_to_json_stdout() {
+        let defaults =
+            parse_field_stats_options(&["api.log", "--field", "status"].map(str::to_string))
+                .unwrap();
+        assert_eq!(defaults.files, ["api.log"]);
+        assert_eq!(defaults.field.as_deref(), Some("status"));
+        assert_eq!(defaults.format, "json");
+        assert!(defaults.output.is_none());
+
+        let args = [
+            "api.log",
+            "worker.log",
+            "--字段",
+            "service",
+            "--值",
+            "api",
+            "--来源",
+            "api.log",
+            "--起始时间",
+            "2026-12-10",
+            "--结束时间",
+            "2026-12-10T23:59:59Z",
+            "--format",
+            "csv",
+            "--输出",
+            "stats.csv",
+        ]
+        .map(str::to_string);
+        let options = parse_field_stats_options(&args).unwrap();
+        assert_eq!(options.files, ["api.log", "worker.log"]);
+        assert_eq!(options.field.as_deref(), Some("service"));
+        assert_eq!(options.value.as_deref(), Some("api"));
+        assert_eq!(options.source.as_deref(), Some("api.log"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-10"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-10T23:59:59Z"));
+        assert_eq!(options.format, "csv");
+        assert_eq!(options.output.as_deref(), Some(Path::new("stats.csv")));
+    }
+
+    #[test]
+    fn field_stats_parser_rejects_missing_fields_and_invalid_filters() {
+        for args in [
+            vec!["api.log".to_string()],
+            vec![
+                "api.log".to_string(),
+                "--value".to_string(),
+                "x".to_string(),
+            ],
+            vec![
+                "api.log".to_string(),
+                "--field".to_string(),
+                "status".to_string(),
+                "--from".to_string(),
+                "not-a-time".to_string(),
+            ],
+            vec![
+                "api.log".to_string(),
+                "--field".to_string(),
+                "status".to_string(),
+                "--from".to_string(),
+                "2026-12-11".to_string(),
+                "--to".to_string(),
+                "2026-12-10".to_string(),
+            ],
+            vec![
+                "api.log".to_string(),
+                "--field".to_string(),
+                "status".to_string(),
+                "--format".to_string(),
+                "jsonl".to_string(),
+            ],
+        ] {
+            assert!(parse_field_stats_options(&args).is_err(), "{args:?}");
+        }
+
+        assert!(
+            parse_field_stats_options(&["--help".to_string()])
+                .unwrap()
+                .help
+        );
+    }
+
+    #[test]
+    fn field_stats_json_and_csv_export_counts_shares_and_source_locations() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"timestamp":"2026-12-16T10:00:00Z","service":"api, \"primary\""}"#,
+        );
+        store.append_line(
+            "worker.log",
+            9,
+            r#"{"timestamp":"2026-12-16T10:01:00Z","service":"worker"}"#,
+        );
+        store.append_line(
+            "api.log",
+            6,
+            r#"{"timestamp":"2026-12-16T10:02:00Z","service":"api, \"primary\""}"#,
+        );
+        let report = field_stats_report(
+            &store.entries,
+            &FieldStatsFilter {
+                field: "service".to_string(),
+                ..FieldStatsFilter::default()
+            },
+        );
+
+        let json: serde_json::Value =
+            serde_json::from_str(&render_field_stats_json(&report).unwrap()).unwrap();
+        assert_eq!(json["total_entries"], 3);
+        assert_eq!(json["total_groups"], 2);
+        assert_eq!(json["recognized"], true);
+        assert_eq!(json["groups"][0]["value"], "api, \"primary\"");
+        assert_eq!(json["groups"][0]["count"], 2);
+        assert!((json["groups"][0]["share_percent"].as_f64().unwrap() - 200.0 / 3.0).abs() < 1e-10);
+        assert_eq!(json["groups"][0]["first_source"], "api.log");
+        assert_eq!(json["groups"][0]["first_line_number"], 4);
+        assert_eq!(json["groups"][0]["last_line_number"], 6);
+        assert!(json["groups"][0].get("entries").is_none());
+
+        let csv = render_field_stats_csv(&report);
+        assert!(csv.starts_with("field,value,count,share_percent,first_id,first_timestamp,first_source,first_line_number,last_id,last_timestamp,last_source,last_line_number\n"));
+        assert!(csv.contains("\"api, \"\"primary\"\"\",2,66.66666666666667"));
+        assert!(csv.contains(",api.log,4,"));
+        assert!(csv.contains(",api.log,6\n"));
+    }
+
+    #[test]
+    fn field_stats_output_cannot_overwrite_an_input_log() {
+        let inputs = vec!["./logs/../api.log".to_string(), "-".to_string()];
+        assert!(validate_field_stats_output_path(Path::new("api.log"), &inputs).is_err());
+        assert!(validate_field_stats_output_path(Path::new("stats.json"), &inputs).is_ok());
     }
 
     #[test]

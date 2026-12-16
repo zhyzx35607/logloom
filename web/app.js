@@ -64,6 +64,8 @@
     untimestampedOnly: false,
     levelInsights: null,
     insightsVersion: 0,
+    fieldStatsVersion: 0,
+    fieldStats: null,
     requestTrailVersion: 0,
     requestTrail: null,
     requestContextVersion: 0,
@@ -141,6 +143,11 @@
     insightsLive: document.querySelector('#insights-live'),
     levelCounts: document.querySelector('#level-counts'),
     levelPeaks: document.querySelector('#level-peaks'),
+    fieldStatsSummary: document.querySelector('#field-stats-summary'),
+    fieldStatsStatus: document.querySelector('#field-stats-status'),
+    fieldStatsValues: document.querySelector('#field-stats-values'),
+    fieldStatsExportJson: document.querySelector('#field-stats-export-json'),
+    fieldStatsExportCsv: document.querySelector('#field-stats-export-csv'),
     resultsSection: document.querySelector('#results-section'),
     bookmarksView: document.querySelector('#bookmarks-view'),
     compareView: document.querySelector('#compare-view'),
@@ -1081,6 +1088,164 @@
       if (version !== state.insightsVersion) return;
       elements.levelCounts.innerHTML = '<div class="insights-empty">级别统计暂不可用</div>';
       elements.levelPeaks.innerHTML = `<div class="insights-empty">峰值分析暂不可用：${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function renderFieldStatsLoading(field) {
+    state.fieldStats = null;
+    elements.fieldStatsSummary.textContent = `${field} · 按当前来源和时间范围统计`;
+    elements.fieldStatsStatus.textContent = '正在统计字段值…';
+    elements.fieldStatsValues.innerHTML = '';
+    setFieldStatsExportEnabled(false);
+  }
+
+  function setFieldStatsExportEnabled(enabled) {
+    elements.fieldStatsExportJson.disabled = !enabled;
+    elements.fieldStatsExportCsv.disabled = !enabled;
+  }
+
+  function formatFieldStatsPercentage(value, count, total) {
+    const percentage = Number.isFinite(Number(value))
+      ? Number(value)
+      : (total ? number(count) * 100 / total : 0);
+    return `${percentage.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}%`;
+  }
+
+  function renderFieldStatsEntries(entries) {
+    return asArray(entries).map((entry) => {
+      const source = entry.source || '未知来源';
+      const line = entry.line_number ?? '未知';
+      const timestamp = formatTimestamp(entry.timestamp) || '时间未知';
+      return `<article class="field-stat-entry">
+        <div class="field-stat-entry-meta"><span>${escapeHtml(source)}</span><span>第 ${escapeHtml(line)} 行</span><time>${escapeHtml(timestamp)}</time></div>
+        <pre>${escapeHtml(entry.raw || entry.message || '')}</pre>
+      </article>`;
+    }).join('');
+  }
+
+  function renderFieldStats(report, requestedField) {
+    const values = asArray(report.values ?? report.groups);
+    const recognized = typeof report.recognized === 'boolean'
+      ? report.recognized
+      : (typeof report.recognized_field === 'boolean' ? report.recognized_field : values.length > 0);
+    const totalEntries = number(report.total_entries ?? values.reduce((total, item) => total + number(item.count), 0));
+    state.fieldStats = report;
+    elements.fieldStatsSummary.textContent = `${formatCount(totalEntries)} 条日志 · ${formatCount(values.length)} 个不同值 · 当前来源和时间范围`;
+
+    if (!recognized) {
+      elements.fieldStatsStatus.textContent = `未识别到字段“${requestedField}”。请检查字段名；支持 JSON 与 key=value 日志中的结构化字段。`;
+      elements.fieldStatsValues.innerHTML = '';
+      setFieldStatsExportEnabled(false);
+      return;
+    }
+    if (!values.length) {
+      elements.fieldStatsStatus.textContent = `字段“${requestedField}”已识别，但当前来源和时间范围内没有匹配日志。`;
+      elements.fieldStatsValues.innerHTML = '';
+      setFieldStatsExportEnabled(false);
+      return;
+    }
+
+    elements.fieldStatsStatus.textContent = '点击一个字段值，可将其应用到当前字段筛选。';
+    setFieldStatsExportEnabled(true);
+    elements.fieldStatsValues.innerHTML = values.map((item, index) => {
+      const value = String(item.value ?? '');
+      const count = number(item.count);
+      const percentage = formatFieldStatsPercentage(item.percentage, count, totalEntries);
+      const firstTimestamp = formatTimestamp(item.first_timestamp) || '时间未知';
+      const lastTimestamp = formatTimestamp(item.last_timestamp) || '时间未知';
+      const timeRange = item.first_timestamp || item.last_timestamp
+        ? `${firstTimestamp} – ${lastTimestamp}`
+        : '时间未知';
+      const entries = asArray(item.entries);
+      const groupId = `field-stat-entries-${index}`;
+      return `<article class="field-stat-group">
+        <button class="field-stat-value" type="button" data-field-stat-value="${escapeHtml(value)}" aria-label="筛选字段值 ${escapeHtml(value || '空值')}，${formatCount(count)} 条日志，占 ${percentage}，时间范围 ${escapeHtml(timeRange)}">
+          <span class="field-stat-value-main"><span class="field-stat-value-text">${escapeHtml(value) || '(空值)'}</span><strong>${formatCount(count)} 条 · ${percentage}</strong></span>
+          <span class="field-stat-value-range">${escapeHtml(timeRange)}</span>
+        </button>
+        <details class="field-stat-entry-details">
+          <summary aria-controls="${groupId}">展开原始日志（${formatCount(entries.length)}）</summary>
+          <div id="${groupId}" class="field-stat-entries">${renderFieldStatsEntries(entries)}</div>
+        </details>
+      </article>`;
+    }).join('');
+  }
+
+  function exportFieldStats(format) {
+    const report = state.fieldStats;
+    const groups = asArray(report?.values ?? report?.groups);
+    if (!groups.length) return;
+
+    let content;
+    let mimeType;
+    let extension;
+    if (format === 'json') {
+      content = `${JSON.stringify(report, null, 2)}\n`;
+      mimeType = 'application/json;charset=utf-8';
+      extension = 'json';
+    } else {
+      const columns = [
+        'field', 'value', 'count', 'percentage', 'first_timestamp', 'last_timestamp',
+        'first_source', 'first_line_number', 'last_source', 'last_line_number',
+      ];
+      const quote = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+      const rows = groups.map((group) => [
+        report.field,
+        group.value,
+        group.count,
+        group.percentage,
+        group.first_timestamp,
+        group.last_timestamp,
+        group.first_source,
+        group.first_line_number,
+        group.last_source,
+        group.last_line_number,
+      ]);
+      content = `\uFEFF${[columns, ...rows].map((row) => row.map(quote).join(',')).join('\r\n')}\r\n`;
+      mimeType = 'text/csv;charset=utf-8';
+      extension = 'csv';
+    }
+
+    const fieldName = String(report.field || 'field').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 80) || 'field';
+    const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `字段统计-${fieldName}.${extension}`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function loadFieldStats(searchParams) {
+    const version = ++state.fieldStatsVersion;
+    const field = elements.field.value.trim();
+    if (!field) {
+      state.fieldStats = null;
+      elements.fieldStatsSummary.textContent = '统计不受关键词、级别和字段值筛选影响';
+      elements.fieldStatsStatus.textContent = '输入结构化字段名称以查看值分布（支持 JSON 与 key=value）。';
+      elements.fieldStatsValues.innerHTML = '';
+      setFieldStatsExportEnabled(false);
+      return;
+    }
+
+    renderFieldStatsLoading(field);
+    const params = new URLSearchParams();
+    params.set('field', field);
+    for (const key of ['from', 'to', 'source']) {
+      const value = searchParams.get(key);
+      if (value) params.set(key, value);
+    }
+    try {
+      const response = await api(`/api/field-stats?${params}`);
+      if (version !== state.fieldStatsVersion) return;
+      renderFieldStats(response, field);
+    } catch (error) {
+      if (version !== state.fieldStatsVersion) return;
+      state.fieldStats = null;
+      elements.fieldStatsStatus.textContent = `字段统计暂不可用：${error.message}`;
+      elements.fieldStatsValues.innerHTML = '';
+      setFieldStatsExportEnabled(false);
     }
   }
 
@@ -2350,7 +2515,10 @@
       elements.list.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在搜索索引…</span></div>';
     }
     const params = queryParams();
-    if (!append) loadErrorGroups(params);
+    if (!append) {
+      loadErrorGroups(params);
+      loadFieldStats(params);
+    }
     params.set('limit', String(PAGE_SIZE));
     params.set('offset', String(append ? state.offset : 0));
     try {
@@ -2790,6 +2958,17 @@
       group.level === state.errorGroup?.level && group.message === state.errorGroup?.message ? null : group,
     );
   });
+  elements.fieldStatsValues.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-field-stat-value]');
+    if (!button) return;
+    invalidateErrorGroupContextReturn();
+    elements.field.value = elements.field.value.trim();
+    elements.value.value = button.dataset.fieldStatValue;
+    clearTimelineSelection();
+    search();
+  });
+  elements.fieldStatsExportJson.addEventListener('click', () => exportFieldStats('json'));
+  elements.fieldStatsExportCsv.addEventListener('click', () => exportFieldStats('csv'));
   elements.errorGroupContext.addEventListener('click', (event) => {
     if (event.target.closest('[data-error-group-context-back]')) closeErrorGroupContext();
   });

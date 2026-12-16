@@ -6,6 +6,7 @@ use logloom::{
         build_event_timeline, parse_window_seconds, render_event_timeline_markdown,
         EventTimelineFilter,
     },
+    field_stats::{field_stats_report, FieldStatsFilter},
     filtered_log_export::{render_csv, render_jsonl},
     live_tail::{LiveTail, TailStatus},
     log_level_insights::level_insights,
@@ -830,6 +831,42 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let state = state.read().unwrap();
             let summary = level_insights(&state.store.entries, source, from, to, buckets);
             respond(request, json_response(&summary));
+        }
+        (Method::Get, "/api/field-stats") => {
+            let Some(field) = query
+                .get("field")
+                .filter(|value| !value.trim().is_empty())
+                .cloned()
+            else {
+                respond(
+                    request,
+                    Response::from_string("请提供字段参数 field").with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let optional = |key: &str| query.get(key).filter(|value| !value.is_empty()).cloned();
+            let from = optional("from");
+            let to = optional("to");
+            for (name, value) in [("from", from.as_deref()), ("to", to.as_deref())] {
+                if value.is_some_and(|value| parse_timestamp(value).is_none()) {
+                    respond(
+                        request,
+                        Response::from_string(format!("{name} 时间格式无效"))
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            }
+            let filter = FieldStatsFilter {
+                field,
+                value: None,
+                source: optional("source"),
+                from,
+                to,
+            };
+            let state = state.read().unwrap();
+            let report = field_stats_report(&state.store.entries, &filter);
+            respond(request, json_response(&report));
         }
         (Method::Post, "/api/import") => {
             #[derive(Deserialize)]
