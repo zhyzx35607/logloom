@@ -7,6 +7,7 @@ use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export, render_markdown},
     error_groups::{error_group_report, ErrorGroupFilter, ErrorGroupReport},
+    error_timeline::{build_error_timeline, ErrorTimeline, ErrorTimelineFilter},
     event_timeline::{
         build_event_timeline, parse_window_seconds, render_event_timeline_markdown,
         EventTimelineFilter,
@@ -84,6 +85,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "error-summary" | "errors" | "错误摘要") {
         run_error_summary(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "error-timeline" | "错误时间线") {
+        run_error_timeline(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "event-timeline" | "事件时间线") {
@@ -888,6 +893,347 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
         print_request_trail(&trail);
     }
     Ok(())
+}
+
+#[derive(Debug)]
+struct ErrorTimelineOptions {
+    files: Vec<String>,
+    window_seconds: u64,
+    source: Option<String>,
+    service: Option<String>,
+    level: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    format: Option<String>,
+    output: Option<PathBuf>,
+    help: bool,
+}
+
+fn run_error_timeline(args: &[String]) -> Result<(), String> {
+    let options = parse_error_timeline_options(args)?;
+    if options.help {
+        print_error_timeline_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "错误时间线至少需要一个日志文件；运行 `logloom error-timeline --help` 查看用法"
+                .to_string(),
+        );
+    }
+    if let Some(output_path) = options.output.as_deref() {
+        validate_error_timeline_output_path(output_path, &options.files)?;
+    }
+
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let filter = ErrorTimelineFilter {
+        window_seconds: options.window_seconds,
+        source: options.source,
+        service: options.service,
+        level: options.level,
+        from: options.from,
+        to: options.to,
+    };
+    let timeline = build_error_timeline(&store.entries, &filter)
+        .map_err(|error| format!("生成错误时间线失败：{error}"))?;
+    let mut rendered = match options.format.as_deref().unwrap_or("markdown") {
+        "json" => serde_json::to_string_pretty(&timeline)
+            .map_err(|error| format!("序列化错误时间线失败：{error}"))?,
+        "markdown" => render_error_timeline_markdown(&timeline, &filter),
+        _ => unreachable!("error-timeline parser validates --format"),
+    };
+    if !rendered.ends_with('\n') {
+        rendered.push('\n');
+    }
+
+    if let Some(output) = options.output {
+        std::fs::write(&output, rendered)
+            .map_err(|error| format!("写入错误时间线文件 {} 失败：{error}", output.display()))?;
+        println!("错误时间线已输出到 {}", output.display());
+    } else {
+        print!("{rendered}");
+    }
+    Ok(())
+}
+
+fn parse_error_timeline_options(args: &[String]) -> Result<ErrorTimelineOptions, String> {
+    let mut options = ErrorTimelineOptions {
+        files: Vec::new(),
+        window_seconds: parse_window_seconds("5m").expect("default error timeline window is valid"),
+        source: None,
+        service: None,
+        level: None,
+        from: None,
+        to: None,
+        format: None,
+        output: None,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--window" | "--窗口" => {
+                let value = next_value(args, &mut index, argument)?;
+                options.window_seconds = parse_window_seconds(&value)
+                    .map_err(|error| format!("选项 {argument} 无效：{error}"))?;
+            }
+            "--source" | "--file" | "--来源" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空来源"));
+                }
+                options.source = Some(value);
+            }
+            "--service" | "--服务" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空服务名"));
+                }
+                options.service = Some(value);
+            }
+            "--level" | "--级别" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(value);
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "--format" | "--格式" => {
+                let value = next_value(args, &mut index, argument)?
+                    .trim()
+                    .to_ascii_lowercase();
+                set_error_timeline_format(&mut options.format, &value)?;
+            }
+            "--json" => set_error_timeline_format(&mut options.format, "json")?,
+            "--output" | "--输出" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空文件路径"));
+                }
+                options.output = Some(PathBuf::from(value));
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误时间线选项：{value}\n运行 `logloom error-timeline --help` 查看用法"
+                ));
+            }
+            value => options.files.push(value.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    Ok(options)
+}
+
+fn set_error_timeline_format(format: &mut Option<String>, value: &str) -> Result<(), String> {
+    if !matches!(value, "json" | "markdown") {
+        return Err("错误时间线格式必须是 json 或 markdown".to_string());
+    }
+    if format.as_deref().is_some_and(|existing| existing != value) {
+        return Err("--json 与 --format 指定的输出格式冲突".to_string());
+    }
+    *format = Some(value.to_string());
+    Ok(())
+}
+
+fn validate_error_timeline_output_path(
+    output_path: &Path,
+    input_files: &[String],
+) -> Result<(), String> {
+    let overwrites_input = input_files
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .any(|path| same_path(output_path, Path::new(path)));
+    if overwrites_input {
+        return Err(format!(
+            "错误时间线输出文件不能覆盖输入日志：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn render_error_timeline_markdown(
+    timeline: &ErrorTimeline,
+    filter: &ErrorTimelineFilter,
+) -> String {
+    let mut markdown = String::new();
+    let _ = writeln!(markdown, "# 错误时间线\n");
+    let _ = writeln!(markdown, "- 匹配错误：{}", timeline.matched_count);
+    let _ = writeln!(markdown, "- 时间窗口：{} 秒", timeline.window_seconds);
+    let _ = writeln!(markdown, "- 已分桶：{}", timeline.timestamped_count);
+    let _ = writeln!(markdown, "- 无法分桶：{}", timeline.untimestamped_count);
+    if let Some(peak) = timeline
+        .buckets
+        .iter()
+        .rev()
+        .max_by_key(|bucket| bucket.count)
+    {
+        let _ = writeln!(
+            markdown,
+            "- 错误峰值：[{}, {})（{} 条）",
+            format_error_timeline_timestamp(peak.bucket_start),
+            format_error_timeline_timestamp(peak.bucket_end),
+            peak.count
+        );
+    }
+    let source = filter
+        .source
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "全部来源".to_string());
+    let service = filter
+        .service
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "全部服务".to_string());
+    let level = filter
+        .level
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "ERROR、FATAL、CRITICAL".to_string());
+    let from = filter
+        .from
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "不限".to_string());
+    let to = filter
+        .to
+        .as_deref()
+        .map(markdown_escape)
+        .unwrap_or_else(|| "不限".to_string());
+    let _ = writeln!(markdown, "- 来源：{source}");
+    let _ = writeln!(markdown, "- 服务：{service}");
+    let _ = writeln!(markdown, "- 级别：{level}");
+    let _ = writeln!(markdown, "- 时间范围：{from} 至 {to}（包含边界）\n");
+
+    if timeline.matched_count == 0 {
+        markdown.push_str("没有匹配的 ERROR、FATAL 或 CRITICAL 日志。\n");
+        return markdown;
+    }
+    for (index, bucket) in timeline.buckets.iter().enumerate() {
+        let _ = writeln!(
+            markdown,
+            "## {}. 时间桶 [{}, {})（{} 条）\n",
+            index + 1,
+            format_error_timeline_timestamp(bucket.bucket_start),
+            format_error_timeline_timestamp(bucket.bucket_end),
+            bucket.count
+        );
+        markdown.push_str("| 时间戳（UTC） | 级别 | 来源 | 行号 | 原始日志 |\n");
+        markdown.push_str("| --- | --- | --- | ---: | --- |\n");
+        for record in &bucket.records {
+            let timestamp = record
+                .timestamp
+                .map(format_error_timeline_timestamp)
+                .unwrap_or_default();
+            let _ = writeln!(
+                markdown,
+                "| {} | {} | {} | {} | {} |",
+                timestamp,
+                markdown_escape(&record.level),
+                markdown_escape(&record.source),
+                record.line_number,
+                markdown_escape(&record.raw)
+            );
+        }
+        markdown.push('\n');
+    }
+
+    if !timeline.untimestamped_records.is_empty() {
+        let _ = writeln!(
+            markdown,
+            "## 无法分桶的错误（{} 条）\n",
+            timeline.untimestamped_records.len()
+        );
+        markdown.push_str("| 级别 | 来源 | 行号 | 原始日志 |\n");
+        markdown.push_str("| --- | --- | ---: | --- |\n");
+        for record in &timeline.untimestamped_records {
+            let _ = writeln!(
+                markdown,
+                "| {} | {} | {} | {} |",
+                markdown_escape(&record.level),
+                markdown_escape(&record.source),
+                record.line_number,
+                markdown_escape(&record.raw)
+            );
+        }
+    }
+    markdown
+}
+
+fn format_error_timeline_timestamp(timestamp: f64) -> String {
+    let milliseconds = (timestamp * 1000.0).round();
+    if !(-62_167_219_200_000.0..253_402_300_800_000.0).contains(&milliseconds) {
+        return format!("{timestamp:.3} Unix 秒");
+    }
+    let milliseconds = milliseconds as i64;
+    let seconds = milliseconds.div_euclid(1000);
+    let seconds_in_day = seconds.rem_euclid(86_400);
+    let shifted_days = seconds.div_euclid(86_400) + 719_468;
+    let era = shifted_days.div_euclid(146_097);
+    let day_of_era = shifted_days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = shifted_month + if shifted_month < 10 { 3 } else { -9 };
+    year += i64::from(month <= 2);
+    let hour = seconds_in_day / 3600;
+    let minute = seconds_in_day % 3600 / 60;
+    let second = seconds_in_day % 60;
+    let fraction = milliseconds.rem_euclid(1000);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{fraction:03}Z")
+}
+
+fn print_error_timeline_help() {
+    println!(
+        "logloom error-timeline / 错误时间线 — 按固定时间窗口汇总 ERROR、FATAL 和 CRITICAL 日志\n\n用法：\n  logloom error-timeline <日志文件...> [选项]\n  logloom 错误时间线 <日志文件...> [选项]\n\n选项：\n  --window <时间>      时间窗口，默认 5m；按 Unix 时间对齐\n  --source <文件>      仅包含指定来源（兼容 --file、--来源）\n  --service <服务>     仅包含指定服务（兼容 --服务）\n  --level <级别>       仅包含指定错误级别（兼容 --级别）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --format <格式>      输出 json 或 markdown，默认 markdown\n  --json               --format json 的简写\n  --output <路径>      写入指定文件；省略时输出到标准输出\n  -h, --help           显示此帮助\n\n时间窗口示例：30s、5m、2h；时间边界支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。无有效时间戳的匹配记录会单独列出。\n\n示例：\n  logloom error-timeline ./api.log ./worker.log --window 5m\n  logloom 错误时间线 ./app.log --服务 api --from 2026-12-10 --json --输出 ./timeline.json"
+    );
 }
 
 #[derive(Debug)]
@@ -2798,12 +3144,15 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_diagnostic_export_options, parse_event_timeline_options, parse_field_stats_options,
+        format_error_timeline_timestamp, parse_diagnostic_export_options,
+        parse_error_timeline_options, parse_event_timeline_options, parse_field_stats_options,
         parse_filtered_log_export_options, parse_options, parse_saved_search_options,
-        render_bookmark_json, render_field_stats_csv, render_field_stats_json,
-        validate_bookmark_export_path, validate_event_timeline_output_path,
+        render_bookmark_json, render_error_timeline_markdown, render_field_stats_csv,
+        render_field_stats_json, validate_bookmark_export_path,
+        validate_error_timeline_output_path, validate_event_timeline_output_path,
         validate_field_stats_output_path, Bookmark,
     };
+    use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
     use logloom::LogStore;
     use std::path::Path;
@@ -2972,6 +3321,141 @@ mod tests {
             Some(bookmarks_path),
         )
         .is_ok());
+    }
+
+    #[test]
+    fn parses_error_timeline_options_and_defaults() {
+        let defaults = parse_error_timeline_options(&["api.log".to_string()]).unwrap();
+        assert_eq!(defaults.files, ["api.log"]);
+        assert_eq!(defaults.window_seconds, 300);
+        assert_eq!(defaults.format, None);
+        assert_eq!(defaults.output, None);
+
+        let args = [
+            "api.log",
+            "worker.log",
+            "--窗口",
+            "2m",
+            "--来源",
+            "api.log",
+            "--service",
+            "api",
+            "--级别",
+            "fatal",
+            "--from",
+            "2026-12-10T10:00:00Z",
+            "--to",
+            "2026-12-10T11:00:00Z",
+            "--format",
+            "JSON",
+            "--输出",
+            "timeline.json",
+        ]
+        .map(str::to_string);
+        let options = parse_error_timeline_options(&args).unwrap();
+
+        assert_eq!(options.files, ["api.log", "worker.log"]);
+        assert_eq!(options.window_seconds, 120);
+        assert_eq!(options.source.as_deref(), Some("api.log"));
+        assert_eq!(options.service.as_deref(), Some("api"));
+        assert_eq!(options.level.as_deref(), Some("fatal"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-10T10:00:00Z"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-10T11:00:00Z"));
+        assert_eq!(options.format.as_deref(), Some("json"));
+        assert_eq!(options.output.as_deref(), Some(Path::new("timeline.json")));
+
+        let json_alias =
+            parse_error_timeline_options(&["api.log", "--json"].map(str::to_string)).unwrap();
+        assert_eq!(json_alias.format.as_deref(), Some("json"));
+    }
+
+    #[test]
+    fn error_timeline_parser_rejects_invalid_options() {
+        for args in [
+            vec!["--window".to_string(), "0s".to_string()],
+            vec!["--source".to_string(), " ".to_string()],
+            vec!["--service".to_string(), " ".to_string()],
+            vec!["--level".to_string(), " ".to_string()],
+            vec!["--format".to_string(), "csv".to_string()],
+            vec![
+                "--format".to_string(),
+                "markdown".to_string(),
+                "--json".to_string(),
+            ],
+            vec!["--from".to_string(), "not-a-time".to_string()],
+            vec![
+                "--from".to_string(),
+                "2026-12-11".to_string(),
+                "--to".to_string(),
+                "2026-12-10".to_string(),
+            ],
+            vec!["--unknown".to_string()],
+            vec!["--output".to_string()],
+        ] {
+            assert!(parse_error_timeline_options(&args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn error_timeline_output_cannot_overwrite_an_input_log() {
+        let inputs = vec!["./logs/../api.log".to_string(), "-".to_string()];
+        assert!(validate_error_timeline_output_path(Path::new("api.log"), &inputs).is_err());
+        assert!(validate_error_timeline_output_path(Path::new("timeline.json"), &inputs).is_ok());
+    }
+
+    #[test]
+    fn error_timeline_markdown_and_json_preserve_record_location_and_raw_log() {
+        let raw = r#"{"timestamp":"2024-01-01T00:00:10Z","level":"ERROR","message":"database unavailable"}"#;
+        let mut store = LogStore::new();
+        store.append_line("api.log", 17, raw);
+        let filter = ErrorTimelineFilter {
+            window_seconds: 300,
+            ..ErrorTimelineFilter::default()
+        };
+        let timeline = build_error_timeline(&store.entries, &filter).unwrap();
+
+        let json = serde_json::to_string_pretty(&timeline).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let record = &value["buckets"][0]["records"][0];
+        assert_eq!(record["source"], "api.log");
+        assert_eq!(record["line_number"], 17);
+        assert_eq!(record["raw"], raw);
+        assert_eq!(record["timestamp"], 1_704_067_210.0);
+        assert_eq!(value["buckets"][0]["bucket_start"], 1_704_067_200.0);
+
+        let markdown = render_error_timeline_markdown(&timeline, &filter);
+        assert!(markdown.contains("| api.log | 17 |"));
+        assert!(markdown.contains(raw));
+        assert!(markdown
+            .contains("- 错误峰值：[2024-01-01T00:00:00.000Z, 2024-01-01T00:05:00.000Z)（1 条）"));
+        assert!(markdown.contains("| 时间戳（UTC） |"));
+        assert!(markdown.contains("| 2024-01-01T00:00:10.000Z | ERROR |"));
+    }
+
+    #[test]
+    fn error_timeline_timestamps_are_readable_utc() {
+        for (input, expected) in [
+            ("0", "1970-01-01T00:00:00.000Z"),
+            ("-0.125", "1969-12-31T23:59:59.875Z"),
+            ("0.9996", "1970-01-01T00:00:01.000Z"),
+            ("0000-01-01", "0000-01-01T00:00:00.000Z"),
+            ("1900-03-01", "1900-03-01T00:00:00.000Z"),
+            ("2000-02-29", "2000-02-29T00:00:00.000Z"),
+            ("2024-01-01T00:00:10.123Z", "2024-01-01T00:00:10.123Z"),
+            ("2024-01-01T00:00:00+02:00", "2023-12-31T22:00:00.000Z"),
+            ("9999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.999Z"),
+        ] {
+            let timestamp = logloom::time_navigation::parse_timestamp(input).unwrap();
+            assert_eq!(
+                format_error_timeline_timestamp(timestamp),
+                expected,
+                "{input}"
+            );
+        }
+        assert_eq!(
+            format_error_timeline_timestamp(1.0e16),
+            "10000000000000000.000 Unix 秒"
+        );
     }
 
     #[test]
