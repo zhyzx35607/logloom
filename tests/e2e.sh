@@ -1166,6 +1166,24 @@ for control in ('id="save-search-button"', 'id="saved-search-list"'):
     assert control in html, f'网页缺少常用搜索控件：{control}'
 for behavior in ('/api/saved-searches', 'data-action="run"', 'data-action="rename"', 'data-action="delete"'):
     assert behavior in javascript, f'网页缺少常用搜索操作：{behavior}'
+saved_search_replay = re.search(
+    r"function runSavedSearch\(savedSearch\) \{([\s\S]*?)\n  \}",
+    javascript,
+)
+assert saved_search_replay, '网页缺少恢复已保存搜索条件的处理'
+saved_search_replay_body = saved_search_replay.group(1)
+for behavior in (
+    "elements.query.value = savedSearch.query ?? savedSearch.q ?? '';",
+    "selectOption(elements.level, savedSearch.level || '', savedSearch.level || '');",
+    "selectOption(elements.source, savedSearch.source || '', savedSearch.source || '');",
+    "elements.from.value = '';",
+    "elements.to.value = '';",
+    "elements.field.value = '';",
+    "elements.value.value = '';",
+    "setView('logs');",
+    'search();',
+):
+    assert behavior in saved_search_replay_body, f'恢复已保存搜索时缺少行为：{behavior}'
 
 # 保存真实示例日志的组合条件，重命名和删除另一条搜索，再重启服务验证 Web 与 CLI 仍可执行。
 saved_searches = api('/api/saved-searches')['results']

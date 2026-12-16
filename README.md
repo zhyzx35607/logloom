@@ -392,11 +392,24 @@ logloom bookmarks --file ./app.log --query 数据库
 logloom bookmarks --level ERROR --json
 ```
 
-工作台的“保存当前搜索”会记录关键词、级别和来源范围。默认文件为 `.logloom-saved-searches.json`，也可以通过 `LOGLOOM_SAVED_SEARCHES` 或 `--store` 指定文件
+网页中的“保存当前搜索”会记录关键词、级别和来源。点击已保存的搜索会在当前已载入的日志中恢复这三项条件并重新搜索，同时清空开始时间、结束时间、JSON 字段和字段值筛选。可以在网页中重命名或删除搜索，名称必须非空且唯一，删除前会要求确认。
+
+CLI 的 `saved-searches save` 同样保存关键词、级别和来源。使用 `list` 查看搜索，`run` 执行搜索，`rename` 重命名，`delete` 删除。命令支持通过名称或 ID 引用搜索，`list --json` 会以 JSON 输出。保存了来源的搜索会自动读取对应日志文件；没有来源时，执行命令需要在名称或 ID 后提供一个或多个日志文件。
+
+已保存搜索默认使用进程当前工作目录中的 `.logloom-saved-searches.json`。网页和 CLI 都可以用 `LOGLOOM_SAVED_SEARCHES` 指定存储文件，CLI 还可以用 `--store <文件>` 为单条命令指定文件，该选项会覆盖环境变量。下面的例子使用仓库中的日志样例，重跑时会自动读取指定来源并命中第 6 行：
 
 ```sh
+export LOGLOOM_SAVED_SEARCHES=./saved-searches.json
+
+logloom saved-searches save '数据库连接池错误' \
+  --query '数据库连接池耗尽' \
+  --level ERROR \
+  --source ./tests/fixtures/release-failure.jsonl
 logloom saved-searches list
-logloom saved-searches run '数据库连接失败' ./app.log
+logloom saved-searches run '数据库连接池错误'
+logloom saved-searches rename '数据库连接池错误' '连接池错误'
+logloom saved-searches run '连接池错误'
+logloom saved-searches delete '连接池错误'
 ```
 
 ## 示例和验证
