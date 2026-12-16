@@ -81,11 +81,9 @@ impl Bookmark {
         }
     }
 
-    /// 兼容旧版手工保存的数据，缺失 id 或更新时间时补齐稳定值。
+    /// 兼容旧版手工保存的数据，并按来源和行号恢复稳定标识。
     fn normalize(&mut self) {
-        if self.id.is_empty() {
-            self.id = bookmark_id(&self.source, self.line_number);
-        }
+        self.id = bookmark_id(&self.source, self.line_number);
         if self.updated_at == 0 {
             self.updated_at = unix_seconds();
         }
@@ -389,6 +387,35 @@ mod tests {
         };
         store.upsert(bookmark).unwrap();
         assert_eq!(store.all().len(), 1);
+    }
+
+    #[test]
+    fn upsert_and_remove_use_source_and_line_identity() {
+        let mut store = BookmarkStore::in_memory();
+        let mut bookmark = Bookmark {
+            id: "stale-id".to_string(),
+            source: "api.log".to_string(),
+            line_number: 12,
+            timestamp: None,
+            level: Some("ERROR".to_string()),
+            message: "first version".to_string(),
+            raw: "ERROR first version".to_string(),
+            note: String::new(),
+            context: Vec::new(),
+            updated_at: 1,
+        };
+        store.upsert(bookmark.clone()).unwrap();
+
+        bookmark.id = "another-stale-id".to_string();
+        bookmark.message = "updated version".to_string();
+        bookmark.raw = "ERROR updated version".to_string();
+        store.upsert(bookmark).unwrap();
+
+        assert_eq!(store.all().len(), 1);
+        assert_eq!(store.all()[0].id, bookmark_id("api.log", 12));
+        assert_eq!(store.all()[0].message, "updated version");
+        assert!(store.remove_at("api.log", 12).unwrap());
+        assert!(store.all().is_empty());
     }
 
     #[test]

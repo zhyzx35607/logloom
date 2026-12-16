@@ -149,6 +149,7 @@
     bookmarkCount: document.querySelector('#bookmark-count'),
     bookmarkUpdated: document.querySelector('#bookmark-updated'),
     bookmarksList: document.querySelector('#bookmarks-list'),
+    bookmarksExport: document.querySelector('#bookmarks-export-button'),
     compareBaseline: document.querySelector('#compare-baseline'),
     compareCandidate: document.querySelector('#compare-candidate'),
     compareBaselineFile: document.querySelector('#compare-baseline-file'),
@@ -1696,7 +1697,7 @@
     return String(bookmark.level || '').trim().toUpperCase() || '未标记';
   }
 
-  function renderBookmarks() {
+  function filteredBookmarks() {
     const query = elements.bookmarkQuery.value.trim().toLowerCase();
     const source = elements.bookmarkSource.value;
     const selectedLevel = elements.bookmarkLevel.value;
@@ -1706,14 +1707,20 @@
       + levels.map((level) => `<option value="${escapeHtml(level)}">${escapeHtml(level)}</option>`).join('');
     if (levels.includes(selectedLevel)) elements.bookmarkLevel.value = selectedLevel;
     const level = elements.bookmarkLevel.value;
-    const bookmarks = state.bookmarks.filter((bookmark) => {
+    return state.bookmarks.filter((bookmark) => {
       const text = `${bookmark.note || ''} ${bookmark.message || ''} ${bookmark.raw || ''} ${bookmark.source || ''}`.toLowerCase();
       return (!source || bookmark.source === source)
         && (!level || bookmarkLevel(bookmark) === level)
         && (!query || text.includes(query));
     });
+  }
+
+  function renderBookmarks() {
+    const query = elements.bookmarkQuery.value.trim().toLowerCase();
+    const bookmarks = filteredBookmarks();
     elements.bookmarkCount.textContent = formatCount(bookmarks.length);
     elements.bookmarkTotal.textContent = formatCount(state.bookmarks.length);
+    elements.bookmarksExport.disabled = bookmarks.length === 0;
     elements.bookmarkUpdated.textContent = state.bookmarksLoaded ? `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : '';
     elements.bookmarksList.innerHTML = bookmarks.length
       ? bookmarks.map((bookmark) => `<article class="bookmark-card" data-id="${escapeHtml(bookmarkStableId(bookmark))}" data-source="${escapeHtml(bookmark.source || '')}" data-line="${number(bookmark.line_number)}">
@@ -1724,6 +1731,28 @@
           <div class="bookmark-card-actions"><button type="button" data-action="toggle-bookmark-context" class="button button-secondary" aria-expanded="${state.expandedBookmarkContexts.has(bookmarkContextKey(bookmark))}">${state.expandedBookmarkContexts.has(bookmarkContextKey(bookmark)) ? '收起上下文' : '查看前后上下文'}</button><button type="button" data-action="jump" class="button button-secondary">回到原日志位置</button><button type="button" data-action="note" class="quiet-action">编辑备注</button><button type="button" data-action="remove" class="quiet-action danger-action">取消收藏</button></div>
         </article>`).join('')
       : `<div class="empty-state"><strong>${state.bookmarks.length ? '没有符合条件的线索' : '还没有排查线索'}</strong><span>${state.bookmarks.length ? '调整关键词或文件筛选条件' : '在日志行上点击“收藏”，保存排查线索'}</span></div>`;
+  }
+
+  function exportBookmarksJson() {
+    const bookmarks = filteredBookmarks();
+    if (!bookmarks.length) {
+      showError('当前筛选没有可导出的排查线索。');
+      return;
+    }
+    clearError();
+    try {
+      const content = `${JSON.stringify(bookmarks, null, 2)}\n`;
+      const url = URL.createObjectURL(new Blob([content], { type: 'application/json;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'logloom-bookmarks.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (error) {
+      showError(`导出排查线索失败：${error.message}`);
+    }
   }
 
   function compareEntries(item, side) {
@@ -2754,6 +2783,7 @@
   elements.bookmarkQuery.addEventListener('input', renderBookmarks);
   elements.bookmarkSource.addEventListener('change', renderBookmarks);
   elements.bookmarkLevel.addEventListener('change', renderBookmarks);
+  elements.bookmarksExport.addEventListener('click', exportBookmarksJson);
   elements.bookmarkReset.addEventListener('click', () => {
     elements.bookmarkQuery.value = '';
     elements.bookmarkSource.value = '';
