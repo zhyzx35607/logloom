@@ -31,6 +31,8 @@ jobs:
         run: bash scripts/smoke_request_timeline.sh
       - name: 日志上下文与诊断导出冒烟验证
         run: python3 scripts/smoke_log_context.py target/release/logloom
+      - name: 筛选结果前后文冒烟验证
+        run: bash scripts/smoke_result_context.sh
       - name: 筛选日志导出冒烟验证
         run: bash scripts/smoke_filtered_log_export.sh
       - name: 筛选日志 CSV 网页导出冒烟验证

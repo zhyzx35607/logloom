@@ -21,6 +21,7 @@ pub enum TailStatus {
 pub struct TailRecord {
     pub source: String,
     pub line_number: usize,
+    pub file_generation: u64,
     pub raw: String,
 }
 
@@ -29,6 +30,7 @@ pub struct TailPoll {
     pub records: Vec<TailRecord>,
     pub status: TailStatus,
     pub offset: u64,
+    pub file_generation: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +39,7 @@ pub struct LiveTail {
     source: String,
     offset: u64,
     line_number: usize,
+    file_generation: u64,
     pending: Vec<u8>,
     identity: Option<FileIdentity>,
     status: TailStatus,
@@ -58,6 +61,7 @@ impl LiveTail {
             source: source.into(),
             offset,
             line_number,
+            file_generation: 0,
             pending: Vec::new(),
             identity,
             status: TailStatus::Watching,
@@ -106,6 +110,7 @@ impl LiveTail {
                 let status = reset_status.clone().unwrap_or(TailStatus::Watching);
                 if reset_status.is_some() {
                     self.offset = 0;
+                    self.file_generation = self.file_generation.saturating_add(1);
                     self.pending.clear();
                     self.identity = Some(identity.clone());
                 }
@@ -117,12 +122,14 @@ impl LiveTail {
                     records,
                     status,
                     offset: self.offset,
+                    file_generation: self.file_generation,
                 }
             }
             Err(status) => TailPoll {
                 records: Vec::new(),
                 status,
                 offset: self.offset,
+                file_generation: self.file_generation,
             },
         };
         self.status = report.status.clone();
@@ -172,6 +179,7 @@ impl LiveTail {
             records.push(TailRecord {
                 source: self.source.clone(),
                 line_number: self.line_number,
+                file_generation: self.file_generation,
                 raw,
             });
             consumed = end + 1;

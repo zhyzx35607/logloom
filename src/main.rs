@@ -33,6 +33,7 @@ type SharedState = Arc<RwLock<AppState>>;
 struct AppState {
     store: LogStore,
     sources: Vec<String>,
+    source_generations: HashMap<String, u64>,
     tailers: Vec<TailerStatus>,
     tailer_generation: u64,
     bookmarks: BookmarkStore,
@@ -87,6 +88,7 @@ fn run() -> Result<(), String> {
 
     let mut store = LogStore::new();
     let mut sources = Vec::new();
+    let mut source_generations = HashMap::new();
     let mut file_tailers = Vec::new();
     let mut tailers = Vec::new();
     let mut loaded_files = HashSet::new();
@@ -98,6 +100,7 @@ fn run() -> Result<(), String> {
             }
             stdin_seen = true;
             sources.push("stdin".to_string());
+            source_generations.insert("stdin".to_string(), 0);
             if options.check
                 || options.has_time_range()
                 || options.level.is_some()
@@ -127,6 +130,7 @@ fn run() -> Result<(), String> {
                 .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
             let line_number = store.entries.len() - first_entry;
             sources.push(source.clone());
+            source_generations.insert(source.clone(), 0);
             file_tailers.push(LiveTail::new(
                 path,
                 source.clone(),
@@ -171,6 +175,7 @@ fn run() -> Result<(), String> {
     let state = Arc::new(RwLock::new(AppState {
         store,
         sources,
+        source_generations,
         tailers,
         tailer_generation: 0,
         bookmarks,
@@ -495,12 +500,19 @@ fn start_file_tailers(mut tailers: Vec<LiveTail>, state: SharedState) {
             let mut app_state = state.write().unwrap();
             let AppState {
                 store,
+                source_generations,
                 tailers: statuses,
                 tailer_generation,
                 ..
             } = &mut *app_state;
+            source_generations.insert(tailer.source().to_string(), report.file_generation);
             for record in report.records {
-                store.append_line(record.source, record.line_number, record.raw);
+                store.append_line_in_generation(
+                    record.source,
+                    record.line_number,
+                    record.file_generation,
+                    record.raw,
+                );
             }
             if let Some(status) = statuses.get_mut(index) {
                 update_tailer_status(status, report.status, report.offset, tailer_generation);
@@ -1247,20 +1259,67 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(5)
                 .min(100);
-            let results = id
-                .filter(|id| state.store.entries.get(*id).is_some())
-                .map(|id| state.store.context(id, before, after))
-                .or_else(|| {
-                    let source = query.get("source")?;
-                    let line_number = query
+            let response = id.and_then(|id| {
+                let entry = state.store.entries.get(id)?;
+                let current_generation = state
+                    .source_generations
+                    .get(&entry.source)
+                    .copied()
+                    .unwrap_or(entry.file_generation);
+                Some(if current_generation != entry.file_generation {
+                    json!({
+                        "results": [],
+                        "available": false,
+                        "message": "该日志位置已不可用，无法可靠读取上下文。"
+                    })
+                } else {
+                    json!({"results": state.store.context(id, before, after)})
+                })
+            });
+            if let Some(response) = response {
+                respond(request, json_response(&response));
+            } else {
+                let source_line = query.get("source").and_then(|source| {
+                    query
                         .get("line_number")
                         .or_else(|| query.get("line"))?
                         .parse::<usize>()
-                        .ok()?;
+                        .ok()
+                        .map(|line_number| (source.as_str(), line_number))
+                });
+                let results = source_line.and_then(|(source, line_number)| {
                     context_for_line(&state.store, source, line_number, before, after)
-                })
-                .unwrap_or_default();
-            respond(request, json_response(&json!({"results": results})));
+                });
+                let unavailable =
+                    results.as_ref().is_some_and(|results| {
+                        results.iter().any(|entry| {
+                            state
+                                .source_generations
+                                .get(&entry.source)
+                                .is_some_and(|generation| *generation != entry.file_generation)
+                        })
+                    }) || source_line.is_some_and(|(source, line_number)| {
+                        results.is_none()
+                            && state.store.entries.iter().any(|entry| {
+                                entry.source == source && entry.line_number == line_number
+                            })
+                    });
+                if unavailable {
+                    respond(
+                        request,
+                        json_response(&json!({
+                            "results": [],
+                            "available": false,
+                            "message": "该日志位置已不可用，无法可靠读取上下文。"
+                        })),
+                    );
+                } else {
+                    respond(
+                        request,
+                        json_response(&json!({"results": results.unwrap_or_default()})),
+                    );
+                }
+            }
         }
         (Method::Get, "/api/tail") => {
             let after = query

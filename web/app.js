@@ -1481,6 +1481,35 @@
     }).join('');
   }
 
+  function renderResultContext(response, entry) {
+    if (response?.available === false) {
+      return `<div class="result-context-unavailable" role="status">${escapeHtml(response.message || '该日志位置已不可用，无法可靠读取上下文。')}</div>`;
+    }
+
+    const lines = asArray(response?.results);
+    const source = entry.source || lines[0]?.source || '日志';
+    const rows = lines.map((line) => {
+      const matchesById = line.id !== undefined && line.id !== null
+        && entry.id !== undefined && entry.id !== null
+        && number(line.id) === number(entry.id);
+      const matchesByLocation = line.source === source
+        && line.line_number !== undefined && entry.line_number !== undefined
+        && number(line.line_number) === number(entry.line_number);
+      const isMatch = matchesById || matchesByLocation;
+      return `<div class="result-context-line${isMatch ? ' is-match' : ''}"${isMatch ? ' aria-current="true"' : ''}>
+        <span class="result-context-number">第 ${escapeHtml(line.line_number ?? '未知')} 行</span>
+        ${isMatch ? '<span class="result-context-match">匹配结果</span>' : '<span class="result-context-spacer" aria-hidden="true"></span>'}
+        <code class="result-context-raw">${escapeHtml(line.raw || line.message || '')}</code>
+      </div>`;
+    }).join('');
+
+    return `<div class="result-context-heading">
+      <div><strong>原始日志上下文</strong><span title="${escapeHtml(source)}">来源文件：${escapeHtml(source)}</span></div>
+      <span class="result-context-location">匹配行：第 ${escapeHtml(entry.line_number ?? '未知')} 行</span>
+    </div>
+    <div class="result-context-lines">${rows || '<div class="result-context-empty">暂无可显示的上下文内容。</div>'}</div>`;
+  }
+
   function contextRange(ranges, key) {
     return ranges.get(key) || { before: 5, after: 5 };
   }
@@ -2090,10 +2119,10 @@
     try {
       const response = await api(`/api/context?${params}`);
       if (!state.expanded.has(id) || state.contextVersions.get(id) !== version) return;
-      target.innerHTML = renderContext(response.results, entry);
+      target.innerHTML = renderResultContext(response, entry);
     } catch (error) {
       if (state.contextVersions.get(id) !== version) return;
-      target.innerHTML = `<div class="error-banner">上下文载入失败：${escapeHtml(error.message)}</div>${renderContext([], entry)}`;
+      target.innerHTML = `<div class="result-context-unavailable" role="status">上下文载入失败：${escapeHtml(error.message)}</div>`;
     }
   }
 

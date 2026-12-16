@@ -48,6 +48,8 @@ pub struct LogEntry {
     pub id: usize,
     pub source: String,
     pub line_number: usize,
+    #[serde(skip)]
+    pub file_generation: u64,
     pub timestamp: Option<String>,
     pub level: Option<String>,
     pub message: String,
@@ -99,6 +101,16 @@ impl LogStore {
         line_number: usize,
         raw: impl Into<String>,
     ) -> usize {
+        self.append_line_in_generation(source, line_number, 0, raw)
+    }
+
+    pub fn append_line_in_generation(
+        &mut self,
+        source: impl Into<String>,
+        line_number: usize,
+        file_generation: u64,
+        raw: impl Into<String>,
+    ) -> usize {
         let raw = raw.into();
         let (timestamp, level, message, fields) = parse_line(&raw);
         let id = self.entries.len();
@@ -106,6 +118,7 @@ impl LogStore {
             id,
             source: source.into(),
             line_number,
+            file_generation,
             timestamp,
             level,
             message,
@@ -193,25 +206,38 @@ impl LogStore {
         before: usize,
         after: usize,
     ) -> Option<Vec<&LogEntry>> {
-        let entries = self.source_entries(source);
+        let matching_entries = self
+            .entries
+            .iter()
+            .filter(|entry| entry.source == source)
+            .filter(|entry| entry.line_number == line_number)
+            .collect::<Vec<_>>();
+        let file_generation = matching_entries.first()?.file_generation;
+        if matching_entries
+            .iter()
+            .any(|entry| entry.file_generation != file_generation)
+        {
+            return None;
+        }
+        let entries = self.source_entries(source, file_generation);
         let target = entries
             .iter()
             .find(|entry| entry.line_number == line_number)?;
         Some(self.context_for_entry(target, before, after))
     }
 
-    fn source_entries(&self, source: &str) -> Vec<&LogEntry> {
+    fn source_entries(&self, source: &str, file_generation: u64) -> Vec<&LogEntry> {
         let mut entries = self
             .entries
             .iter()
-            .filter(|entry| entry.source == source)
+            .filter(|entry| entry.source == source && entry.file_generation == file_generation)
             .collect::<Vec<_>>();
         entries.sort_by_key(|entry| (entry.line_number, entry.id));
         entries
     }
 
     fn context_for_entry(&self, target: &LogEntry, before: usize, after: usize) -> Vec<&LogEntry> {
-        let entries = self.source_entries(&target.source);
+        let entries = self.source_entries(&target.source, target.file_generation);
         let Some(position) = entries.iter().position(|entry| entry.id == target.id) else {
             return Vec::new();
         };
@@ -473,6 +499,23 @@ mod tests {
                 ("api.log".to_string(), 2, "api second 2".to_string()),
                 ("api.log".to_string(), 3, "api 3".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn source_line_context_rejects_locations_reused_after_rotation() {
+        let mut store = LogStore::new();
+        store.append_line_in_generation("api.log", 1, 0, "old file line");
+        store.append_line_in_generation("api.log", 1, 1, "replacement file line");
+
+        assert!(store.context_for_source_line("api.log", 1, 1, 1).is_none());
+        assert_eq!(
+            context_lines(store.context(1, 1, 1)),
+            vec![(
+                "api.log".to_string(),
+                1,
+                "replacement file line".to_string()
+            )]
         );
     }
 }
