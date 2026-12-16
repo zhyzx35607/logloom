@@ -92,7 +92,8 @@ logloom --check ./app.log
 - 级别筛选不区分大小写。
 - JSON 字段筛选要求字段存在，可继续按字段值做不区分大小写的包含匹配。
 - 来源筛选按来源名称精确匹配。
-- 时间范围筛选支持日期、ISO 8601 时间和 Unix 时间戳。设置范围后，没有可识别时间的记录不会命中。
+- 时间范围筛选支持日期、ISO 8601 时间和 Unix 时间戳，开始和结束边界均包含。设置范围后，没有可识别时间的记录不会命中。
+- 网页和 CLI 均可按起止时间筛选并导出命中结果；JSONL、CSV 是便于分享和后续处理的文本格式，保留来源和原始行号。
 
 点击结果可以查看同一来源的原始行及前后文。实时跟随时可以暂停页面更新，工作台仍会接收并缓存新日志，恢复后可以继续查看新增记录。
 
@@ -284,7 +285,8 @@ logloom export ./api.jsonl ./worker.log \
 
 logloom export ./api.jsonl ./worker.log \
   --format csv --output ./payments.csv \
-  --source ./worker.log --field service --value payments
+  --source ./worker.log --field service --value payments \
+  --from '2026-12-10T09:00:00Z' --to '2026-12-10T10:00:00Z'
 ```
 
 筛选参数
@@ -294,14 +296,14 @@ logloom export ./api.jsonl ./worker.log \
 | `--query <关键词>`、`-q` | 原始日志和消息的全文匹配，空格分隔的词需要全部出现 |
 | `--level <级别>` | 不区分大小写的级别匹配 |
 | `--source <文件>`、`--file` | 精确匹配来源 |
-| `--from <时间>`、`--to <时间>` | 按可识别时间戳筛选 |
+| `--from <时间>`、`--to <时间>` | 按可识别时间戳筛选，起止边界均包含 |
 | `--field <字段>` | 要求字段存在，嵌套字段使用点号路径 |
 | `--value <值>` | 在字段值中做不区分大小写的包含匹配，需要同时提供 `--field` |
 
 JSONL 每行是一条结构化记录。CSV 列固定为 `id`、`source`、`line_number`、`timestamp`、`level`、`message`、`raw` 和 `fields`。来源保留输入路径，标准输入显示为 `stdin`，行号保留原文件行号。结果按输入文件和文件内原始顺序输出，不按时间重新排序。
 
 网页中的 JSONL 和 CSV 下载使用当前关键词、级别、来源、时间和字段筛选，并导出全部匹配记录。
-在网页结果区先设置筛选条件，再点击“导出 CSV”，即可把当前筛选结果交给表格工具分析；文件保留来源路径、原始行号、时间、级别和原始日志内容，不会导出未匹配记录。
+在网页结果区设置开始/结束时间及其他筛选条件，再点击“导出 JSONL”或“导出 CSV”，即可下载当前筛选结果；文件保留来源路径、原始行号、时间、级别和原始日志内容，不会导出未匹配记录。没有命中时，结果区显示“没有找到匹配的日志”，JSONL 和 CSV 导出按钮不可用。
 
 ## 从网页结果回到 CLI 和原始日志
 
@@ -337,7 +339,7 @@ CLI 普通筛选和上下文输出采用 `来源:行号: 原始内容` 的形式
 - 普通 CLI 筛选会打印 0 条结果。`--level-stats` 会显示没有可识别级别或时间峰值的状态。
 - `request` 和 `request-trail` 的文本输出会提示没有找到匹配日志。
 - `request-trail --json` 会返回空的 `events` 和 `undated_events` 数组。
-- `export` 生成的 JSONL 文件为空，CSV 文件仍保留表头。
+- `export` 无命中时会提示“没有匹配的日志；已写入空导出文件：<路径>”；JSONL 文件为空，CSV 文件仍保留表头。
 - `diagnostic-export` 仍然生成 Markdown 文件，并记录命中数量为 0。
 - 网页结果区显示无匹配状态，原有筛选条件仍可继续调整。
 
@@ -603,10 +605,11 @@ cargo build --release
 python3 scripts/smoke_log_context.py target/release/logloom
 python3 scripts/smoke_error_summary.py --binary target/release/logloom
 bash scripts/smoke_filtered_log_export.sh
+bash scripts/smoke_log_range_export.sh
 python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
 bash scripts/smoke_log_context.sh
 bash tests/e2e.sh target/release/logloom
 python3 scripts/smoke_request_trace.py
 ```
 
-`smoke_log_context.py` 使用临时日志实跑 CLI，验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出内容，并确认输入日志未被修改。`smoke_filtered_log_export.sh` 会验证 CLI 的 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果；`smoke_filtered_log_csv_export.py` 会启动真实本地工作台，通过 HTTP 对照筛选查询和 CSV 下载，核对当前筛选范围、文件名、来源、行号、时间、级别及原始内容。`smoke_log_context.sh` 保留既有上下文检查；`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_log_context.py` 使用临时日志实跑 CLI，验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出内容，并确认输入日志未被修改。`smoke_filtered_log_export.sh` 会验证 CLI 的 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果；`smoke_log_range_export.sh` 会用临时日志实跑 CLI，核对包含起止边界的筛选、来源与原始行号、导出内容及无命中提示。`smoke_filtered_log_csv_export.py` 会启动真实本地工作台，通过 HTTP 对照筛选查询和 CSV 下载，核对当前筛选范围、文件名、来源、行号、时间、级别及原始内容。`smoke_log_context.sh` 保留既有上下文检查；`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。

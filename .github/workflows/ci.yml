@@ -11,7 +11,7 @@ on:
 jobs:
   rust:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: 2
     steps:
@@ -35,6 +35,8 @@ jobs:
         run: bash scripts/smoke_result_context.sh
       - name: 筛选日志导出冒烟验证
         run: bash scripts/smoke_filtered_log_export.sh
+      - name: 时间范围日志导出冒烟验证
+        run: bash scripts/smoke_log_range_export.sh
       - name: 筛选日志 CSV 网页导出冒烟验证
         run: python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
       - name: 错误分组摘要冒烟验证
