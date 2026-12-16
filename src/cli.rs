@@ -7,6 +7,7 @@ use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export, render_markdown},
     error_groups::{error_group_report, ErrorGroupFilter, ErrorGroupReport},
+    live_tail::LiveTail,
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
     request_timeline::{
@@ -23,7 +24,15 @@ use logloom::{
 use serde_json::json;
 use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::thread;
+use std::time::Duration;
 
 /// 运行书签查看命令。
 ///
@@ -33,6 +42,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     let Some(command) = args.first().map(String::as_str) else {
         return Ok(false);
     };
+    if matches!(command, "follow" | "实时跟随") {
+        run_follow(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "stacktraces" | "堆栈") {
         run_stacktraces(&args[1..])?;
         return Ok(true);
@@ -136,6 +149,124 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
 
     print_text(&bookmarks, path.as_path());
     Ok(true)
+}
+
+fn run_follow(args: &[String]) -> Result<(), String> {
+    let mut paths = Vec::new();
+    let mut query = String::new();
+    let mut level = None;
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => help = true,
+            "-q" | "--query" | "--关键词" => {
+                index += 1;
+                query = args
+                    .get(index)
+                    .ok_or_else(|| "选项 --query 需要一个关键词".to_string())?
+                    .clone();
+                if query.trim().is_empty() {
+                    return Err("选项 --query 需要非空关键词".to_string());
+                }
+            }
+            "--level" | "--级别" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| "选项 --level 需要一个级别".to_string())?;
+                if value.trim().is_empty() {
+                    return Err("选项 --level 需要非空级别".to_string());
+                }
+                level = Some(value.clone());
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知实时跟随选项：{value}\n运行 `logloom follow --help` 查看用法"
+                ));
+            }
+            value => paths.push(PathBuf::from(value)),
+        }
+        index += 1;
+    }
+    if help {
+        print_follow_help();
+        return Ok(());
+    }
+    if paths.is_empty() {
+        return Err(
+            "实时跟随至少需要一个日志文件；运行 `logloom follow --help` 查看用法".to_string(),
+        );
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut tails = Vec::new();
+    for path in paths {
+        let canonical_path = fs::canonicalize(&path)
+            .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+        if !seen.insert(canonical_path) {
+            continue;
+        }
+        let file = File::open(&path)
+            .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+        let snapshot_length = file
+            .metadata()
+            .map_err(|error| format!("读取日志文件 {} 元数据失败：{error}", path.display()))?
+            .len();
+        let mut snapshot = BufReader::new(file.take(snapshot_length));
+        let mut line_number = 0;
+        loop {
+            let available = snapshot
+                .fill_buf()
+                .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+            if available.is_empty() {
+                break;
+            }
+            line_number += available.iter().filter(|byte| **byte == b'\n').count();
+            let consumed = available.len();
+            snapshot.consume(consumed);
+        }
+        tails.push(LiveTail::new(
+            path.clone(),
+            path.display().to_string(),
+            snapshot_length,
+            line_number,
+        ));
+    }
+
+    let running = Arc::new(AtomicBool::new(true));
+    let signal_running = Arc::clone(&running);
+    ctrlc::set_handler(move || signal_running.store(false, Ordering::SeqCst))
+        .map_err(|error| format!("无法注册 Ctrl-C 停止处理：{error}"))?;
+
+    println!("实时跟随已启动（按 Ctrl-C 停止）；只显示新增且匹配的完整行。来源与行号会保留。\n");
+    std::io::stdout()
+        .flush()
+        .map_err(|error| format!("刷新输出失败：{error}"))?;
+    let filter = SearchFilter {
+        query,
+        level,
+        ..SearchFilter::default()
+    };
+    while running.load(Ordering::SeqCst) {
+        for tail in &mut tails {
+            for record in tail.poll_filtered(&filter).records {
+                println!("{}:{}: {}", record.source, record.line_number, record.raw);
+                std::io::stdout()
+                    .flush()
+                    .map_err(|error| format!("刷新输出失败：{error}"))?;
+            }
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    println!("\n实时跟随已停止。日志文件未被修改。\n");
+    Ok(())
+}
+
+fn print_follow_help() {
+    println!(
+        "logloom follow — 实时跟随新增日志\n\n用法：\n  logloom follow <日志文件...> [-q|--query <关键词>] [--level <级别>]\n\n选项：\n  -q, --query <关键词>  仅显示包含关键词的新日志行（兼容 --关键词）\n  --level <级别>        仅显示指定级别的新日志行（兼容 --级别）\n  -h, --help            显示此帮助\n\n命令启动后只检查文件末尾新增的完整行，筛选条件可组合使用。输出保留文件路径、原始行号和原始内容；按 Ctrl-C 优雅停止，不会修改日志文件。\n\n示例：\n  logloom follow ./app.log --query timeout --level ERROR\n  logloom follow ./app.log ./worker.log -q 数据库\n  logloom 实时跟随 ./app.log --级别 WARN"
+    );
 }
 
 fn run_stacktraces(args: &[String]) -> Result<(), String> {
