@@ -417,6 +417,22 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .event-timeline-hit pre { overflow: auto; max-height: 220px; padding: 11px; margin: 8px 0; border-radius: 5px; color: #38465b; background: #f7f9fc; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .event-timeline-hit-actions { display: flex; gap: 8px; }
 .event-timeline-hit-actions .bookmarked { color: #a57821; border-color: #e6d5aa; background: #fffaf0; }
+.error-timeline-view { margin-top: 3px; }
+.error-timeline-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 12px; padding: 16px; border: 1px solid #e6eaf0; border-radius: 9px; background: #fff; }
+.error-timeline-actions { display: flex; justify-content: flex-end; gap: 12px; }
+.error-timeline-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 15px 0; }
+.error-timeline-status { flex: 1; min-width: 220px; margin: 0; color: #7d8999; font-size: 11px; }
+.error-timeline-status.error { color: #a7423e; }
+.error-timeline-buckets { display: grid; gap: 12px; }
+.error-timeline-card { min-width: 0; padding: 16px; border: 1px solid #e2e7ee; border-left: 3px solid #d67870; border-radius: 7px; background: #fff; }
+.error-timeline-card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.error-timeline-card h2 { margin: 0; color: #42516a; font-size: 13px; font-weight: 600; }
+.error-timeline-count { color: #b44e47; font-size: 11px; }
+.error-timeline-record { padding-top: 12px; margin-top: 12px; border-top: 1px solid #edf0f5; }
+.error-timeline-record-location { color: #6d7c92; font-family: var(--mono); font-size: 10px; overflow-wrap: anywhere; }
+.error-timeline-record pre { overflow: auto; max-height: 220px; padding: 11px; margin: 8px 0; border-radius: 5px; color: #38465b; background: #f7f9fc; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.error-timeline-record-actions { display: flex; gap: 8px; }
+.error-timeline-card.undated { border-left-color: #b7c0ce; }
 
 .bookmarks-view { margin-top: 3px; }
 .bookmarks-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(170px, 230px) minmax(130px, 170px) auto; align-items: end; gap: 10px; padding: 14px; border: 1px solid #e6eaf0; border-radius: 9px; background: #fff; box-shadow: 0 3px 12px rgb(20 33 51 / 2%); }
@@ -574,6 +590,8 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
   .bookmarks-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; padding: 11px; }
   .event-timeline-form { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px; }
   .event-timeline-actions { grid-column: 1 / -1; }
+  .error-timeline-form { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px; }
+  .error-timeline-actions { grid-column: 1 / -1; }
   .bookmark-search { grid-column: 1 / -1; }
   .bookmark-source { min-width: 0; }
   .bookmark-level { min-width: 0; }

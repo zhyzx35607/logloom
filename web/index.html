@@ -18,6 +18,7 @@
         <nav class="side-nav" aria-label="工作区页面">
           <button id="logs-nav" class="side-nav-item active" type="button"><span aria-hidden="true">▤</span><span>日志分析</span></button>
           <button id="event-timeline-nav" class="side-nav-item" type="button"><span aria-hidden="true">◷</span><span>事件时间线</span></button>
+          <button id="error-timeline-nav" class="side-nav-item" type="button"><span aria-hidden="true">⚠</span><span>错误时间线</span></button>
           <button id="compare-nav" class="side-nav-item" type="button"><span aria-hidden="true">⇄</span><span>日志对比</span></button>
           <button id="bookmarks-nav" class="side-nav-item" type="button"><span aria-hidden="true">★</span><span>排查线索</span><span id="bookmark-total" class="side-nav-count">0</span></button>
         </nav>
@@ -58,6 +59,7 @@
             </div>
             <div class="heading-actions">
               <button id="event-timeline-button" class="button button-secondary" type="button" title="按时间窗口汇总日志事件"><span aria-hidden="true">◷</span> 事件时间线</button>
+              <button id="error-timeline-button" class="button button-secondary" type="button" title="按时间窗口查看错误日志"><span aria-hidden="true">⚠</span> 错误时间线</button>
               <button id="bookmarks-button" class="button button-secondary" type="button" title="查看已收藏的排查线索">
                 <span aria-hidden="true">★</span> 排查线索
               </button>
@@ -231,6 +233,19 @@
               <button id="event-timeline-export-json" class="button button-secondary" type="button" disabled>导出 JSON</button>
             </div>
             <div id="event-timeline-events" class="event-timeline-events" aria-live="polite"></div>
+          </section>
+
+          <section id="error-timeline-view" class="error-timeline-view" aria-label="错误时间线" hidden>
+            <form id="error-timeline-form" class="error-timeline-form">
+              <label class="filter-control"><span>时间窗口</span><input id="error-timeline-window" type="text" value="5m" placeholder="例如 30s、5m、2h" required /></label>
+              <label class="filter-control"><span>开始时间</span><input id="error-timeline-from" type="datetime-local" step="any" /></label>
+              <label class="filter-control"><span>结束时间</span><input id="error-timeline-to" type="datetime-local" step="any" /></label>
+              <div class="error-timeline-actions"><button class="button button-tail" type="submit">筛选错误</button><button id="error-timeline-reset" class="reset-button" type="button">重置筛选</button></div>
+            </form>
+            <div class="error-timeline-toolbar">
+              <p id="error-timeline-status" class="error-timeline-status" role="status" aria-live="polite">仅显示 ERROR、FATAL 和 CRITICAL 日志，并按固定时间窗口分桶。</p>
+            </div>
+            <div id="error-timeline-buckets" class="error-timeline-buckets" aria-live="polite"></div>
           </section>
 
           <section id="bookmarks-view" class="bookmarks-view" aria-label="排查线索" hidden>

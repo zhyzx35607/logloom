@@ -209,6 +209,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
+| `error-timeline` | 按时间窗口汇总错误日志，并保留原始记录位置 |
 | `event-timeline` | 按时间窗口整理和筛选事件，导出 Markdown 或 JSON 时间线 |
 | `context` | 按来源文件和行号查看前后文 |
 | `diagnostic-export` | 生成带上下文的 Markdown 诊断报告 |
@@ -302,6 +303,25 @@ logloom error-window-compare /tmp/error-windows.jsonl \
 | `--after-from <时间>`、`--after-to <时间>` | 右侧（之后）时间段的起止时间，包含边界 |
 | `--json` | 以 JSON 输出统计、两侧分组和原始记录 |
 | `-h`、`--help` | 显示命令帮助 |
+
+## 错误时间线
+
+`error-timeline` 按固定时间窗口聚合 `ERROR`、`FATAL` 和 `CRITICAL` 日志，显示每个时间桶中的错误记录数及对应原始记录。`--window` 指定窗口长度，默认 `5m`，支持秒、分钟和小时，并按 Unix 时间对齐。每个桶使用 `[开始时间, 结束时间)` 半开区间；Markdown 中的桶边界和记录时间以 UTC 显示，JSON 中的时间戳为 Unix 秒。`--from` 和 `--to` 的筛选边界均包含在内；日期格式的 `--to` 包含整天，精确到分钟的 `--to` 包含整分钟。时间参数支持日期、ISO 时间和 Unix 时间戳，建议在命令行使用带时区的 ISO 时间以明确时区。
+
+`--source`、`--service` 和 `--level` 分别按来源、服务及错误级别筛选。默认输出 Markdown，使用 `--format json`（或 `--json`）输出 JSON，`--output <路径>` 可写入报告文件，但不能覆盖输入日志。未设置时间边界时，缺失或无法解析时间戳的匹配错误会单独列出；设置任一时间边界后不包含这些记录。输出保留来源文件和原始行号，可用结果中的行号回查上下文。
+
+网页工作台可通过左侧“错误时间线”导航，或在“日志分析”页面点击“错误时间线”按钮进入。每条错误记录旁的“定位日志”按钮会跳转到对应来源和行号；网页时间输入和显示使用浏览器本地时区。
+
+```sh
+logloom error-timeline ./api.jsonl ./worker.log \
+  --window 5m \
+  --from '2026-12-15T10:00:00Z' --to '2026-12-15T10:30:00Z'
+
+logloom error-timeline ./api.jsonl --json --output ./errors.json
+logloom context --file ./api.jsonl --line 42 --before 2 --after 2
+```
+
+上下文示例中的 `42` 应替换为错误时间线结果中 `./api.jsonl` 对应记录的行号。
 
 ## 事件时间线
 
