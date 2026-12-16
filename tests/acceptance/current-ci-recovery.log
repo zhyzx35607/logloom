@@ -1,0 +1,7 @@
+$ LOGLOOM_BIN=/data/factory-tmp/auto-20261224-logloom-current-rust-failure/cargo-target/release/logloom bash scripts/smoke_current_ci_recovery.sh
+Logloom binary: /data/factory-tmp/auto-20261224-logloom-current-rust-failure/cargo-target/release/logloom
+Temporary fixtures: /data/factory-tmp/auto-20261224-logloom-current-rust-failure/logloom-current-ci-recovery.Q4Ypfx/service.log, /data/factory-tmp/auto-20261224-logloom-current-rust-failure/logloom-current-ci-recovery.Q4Ypfx/worker.log
+Chromium: 159.0.8154.6
+Current CI recovery browser smoke test passed.
+Screenshot: /data/factory-workspaces/auto-20261224-logloom-current-rust-failure/tests/acceptance/current-ci-recovery.png
+Exit code: 0

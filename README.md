@@ -483,42 +483,57 @@ Logloom 在本机读取日志，并通过回环地址提供网页工作台，不
 
 ## CI 失败取证与恢复
 
-本次修复针对提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242` 的真实失败，而不是引用历史绿灯：
+### 当前失败：已保存搜索命令缺少可变绑定
 
-- 失败工作流：[CI run 49348596233](https://github.com/zhyzx35607/logloom/actions/runs/49348596233)，失败 Job：[rust 151863270821](https://github.com/zhyzx35607/logloom/actions/runs/49348596233/job/151863270821)。
-- 失败步骤和命令：`测试` 步骤执行 `cargo test`；格式检查成功，后续 Clippy、发布构建和冒烟检查因前置失败而跳过。
-- 认证 GitHub REST API 下载了该 Job 的完整日志。关键编译输出为：
+- 失败运行：[CI run 49737702716](https://github.com/zhyzx35607/logloom/actions/runs/49737702716)，失败 Job：[rust 153218676733](https://github.com/zhyzx35607/logloom/actions/runs/49737702716/job/153218676733)，失败提交 `7ab9ed93744461b36c50b32b385086d7f1c1e6b3`。
+- GitHub Job 元数据显示 `格式检查` 通过，`测试` 步骤的 `cargo test` 以退出码 101 失败；之后的 Clippy、发布构建和冒烟步骤未运行。这个编译失败没有进入任何测试用例，因此不存在失败用例名称。
+- 该提交中 `src/cli.rs:814` 将 `SavedSearchStore` 绑定为不可变变量，后续保存、重命名和删除分支却需要可变访问。使用失败提交快照运行 `cargo test` 可本地复现 `E0596`（cannot borrow as mutable）；这是本地复现结果，不是 runner 原始日志内容。
+- 当前运行的 GitHub 原始日志无法下载：日志 API 返回 `403 Must have admin rights to Repository`，当前环境也没有已登录的 GitHub CLI 会话。可核实的原始证据限于 Job 元数据及退出码注解；不将本地复现伪称为原始日志。
+- 最小修复已在后续提交 `2f5ffa6bfcc79a01935a20f565c68cbabe2ad5cd` 将绑定改为 `let mut searches`；当前源码已包含此修复，没有删除测试、断言或 CI 检查。
 
-  ```text
-  error[E0425]: cannot find type `ErrorGroup` in this scope at src/main.rs:1520:84
-  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1484:34
-  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1511:46
-  error[E0425]: cannot find function `error_groups` in this scope at src/main.rs:1525:5
-  error: could not compile `logloom` (bin "logloom" test) due to 4 previous errors
-  error: could not compile `logloom` (bin "logloom") due to 4 previous errors
-  ##[error]Process completed with exit code 101.
-  ```
-
-根因是 `src/error_groups.rs` 仍在提交中，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。修复恢复了 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；没有删除测试、断言或 CI 门禁。
-
-### 一键恢复验证
-
-先构建真实 CLI，再运行仓库提供的恢复脚本。脚本使用 `tests/fixtures/release-failure.jsonl`，把标准输出和错误输出完整保存到 `${TMPDIR}`，并断言筛选结果数量、原始行号和错误消息：
+可复现失败提交的本地检查（需要该提交对象可从远端获取）：
 
 ```sh
+git fetch origin 7ab9ed93744461b36c50b32b385086d7f1c1e6b3
+git worktree add --detach "${TMPDIR:-/tmp}/logloom-failed-7ab9ed9" 7ab9ed93744461b36c50b32b385086d7f1c1e6b3
+cd "${TMPDIR:-/tmp}/logloom-failed-7ab9ed9"
+cargo test
+```
+
+### 历史失败：错误分组导入缺失
+
+这与当前故障是不同的一次历史运行：[CI run 49348596233](https://github.com/zhyzx35607/logloom/actions/runs/49348596233)，Job `151863270821`，失败提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242`。其 `cargo test` 编译错误涉及 `ErrorGroup`、`matches_error_group` 和 `error_groups` 未导入；根因是 `src/lib.rs` 的模块声明和 `src/main.rs` 的对应导入缺失。该问题在历史代码中已修复，不是本次 `E0596` 的原因。
+
+### 当前故障恢复冒烟
+
+先按“安装与快速开始”安装，或构建真实 CLI，再运行浏览器冒烟脚本。脚本创建两份临时脱敏日志，启动 Logloom 服务和 Chromium，通过网页验证关键词筛选、来源文件与行号、展开/收起上下文，以及通过来源筛选器切换日志文件；同时检查浏览器错误和 HTTP 5xx。截图与运行记录保存在 `tests/acceptance/`。
+
+```sh
+cargo build --release --bin logloom
+bash scripts/smoke_current_ci_recovery.sh
+```
+
+## 开发与验证
+
+安装后先执行锁定依赖的回归测试，再原样运行 CI 工作流中的完整检查：
+
+```sh
+cargo test --locked
+cargo fmt --check
+cargo test
+cargo clippy -- -D warnings
 cargo build --release
-bash scripts/smoke_ci_recovery.sh
+bash scripts/smoke_request_timeline.sh
+python3 scripts/smoke_log_context.py target/release/logloom
+bash scripts/smoke_result_context.sh
+bash scripts/smoke_filtered_log_export.sh
+python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
+python3 scripts/smoke_error_summary.py target/release/logloom
+bash tests/e2e.sh target/release/logloom
+bash scripts/smoke_current_ci_recovery.sh
 ```
 
-也可以显式指定二进制和临时目录：
-
-```sh
-LOGLOOM_BIN="${CARGO_TARGET_DIR:-target}/release/logloom" \
-TMPDIR="${TMPDIR:-/tmp}" \
-bash scripts/smoke_ci_recovery.sh
-```
-
-成功时脚本输出结果文件路径，例如 `logloom-ci-recovery.<随机后缀>.log`；使用 `cat` 查看完整 CLI 输出。预期命中 1 条 `ERROR` 记录，即样例第 6 行“数据库连接池耗尽，等待连接超时 30 秒”。
+CI 工作流定义于 `.github/workflows/ci.yml`；以上命令保留其全部检查，并额外运行 `cargo test --locked` 和本次真实网页恢复冒烟。冒烟脚本使用临时脱敏日志与真实二进制，不会替代既有测试。
 
 ## 开发与验证
 
