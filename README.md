@@ -486,19 +486,24 @@ Logloom 在本机读取日志，并通过回环地址提供网页工作台，不
 ### 当前失败：已保存搜索命令缺少可变绑定
 
 - 失败运行：[CI run 49737702716](https://github.com/zhyzx35607/logloom/actions/runs/49737702716)，失败 Job：[rust 153218676733](https://github.com/zhyzx35607/logloom/actions/runs/49737702716/job/153218676733)，失败提交 `7ab9ed93744461b36c50b32b385086d7f1c1e6b3`。
-- GitHub Job 元数据显示 `格式检查` 通过，`测试` 步骤的 `cargo test` 以退出码 101 失败；之后的 Clippy、发布构建和冒烟步骤未运行。这个编译失败没有进入任何测试用例，因此不存在失败用例名称。
-- 该提交中 `src/cli.rs:814` 将 `SavedSearchStore` 绑定为不可变变量，后续保存、重命名和删除分支却需要可变访问。使用失败提交快照运行 `cargo test` 可本地复现 `E0596`（cannot borrow as mutable）；这是本地复现结果，不是 runner 原始日志内容。
-- 当前运行的 GitHub 原始日志无法下载：日志 API 返回 `403 Must have admin rights to Repository`，当前环境也没有已登录的 GitHub CLI 会话。可核实的原始证据限于 Job 元数据及退出码注解；不将本地复现伪称为原始日志。
-- 最小修复已在后续提交 `2f5ffa6bfcc79a01935a20f565c68cbabe2ad5cd` 将绑定改为 `let mut searches`；当前源码已包含此修复，没有删除测试、断言或 CI 检查。
+- GitHub Job 元数据显示 `格式检查` 通过，`测试` 步骤中的 `cargo test` 以退出码 101 失败；Clippy、发布构建和冒烟步骤随后未运行。失败发生在编译阶段，没有执行任何测试用例，因此没有失败用例名称。
+- 失败版本 `src/cli.rs:814` 将 `SavedSearchStore` 绑定为不可变变量，保存、重命名和删除分支却要求可变访问。提交 `2f5ffa6bfcc79a01935a20f565c68cbabe2ad5cd` 的父提交正是失败 SHA `7ab9ed93744461b36c50b32b385086d7f1c1e6b3`，它将该绑定改为 `let mut searches`。主线基线 `eb932fd9a53ec02bab553e05ecf808e4f1cfb8cf` 也包含同一修复行；对照中失败版 `cargo test` 本地复现为退出码 101，基线测试通过（退出码 0），无需在当前基线上重复改代码。
+- [失败版本本地复现日志](tests/acceptance/current-ci-failure-local-repro.log)保存 `cargo test` 的 Rust 原始编译诊断、完整 SHA 和退出码；它是本地复现，不是 GitHub runner 原始日志。runner 原始日志仍无法取得：当前没有已登录的 `gh` 会话，GitHub Actions 日志 API 请求返回 HTTP 403（匿名 API 额度受限）。这里明确保留这一证据缺口，不将本地输出冒称为 runner 日志。
 
-可复现失败提交的本地检查（需要该提交对象可从远端获取）：
+可复现失败提交的本地检查（需要本仓库中有失败提交对象）：
 
 ```sh
-git fetch origin 7ab9ed93744461b36c50b32b385086d7f1c1e6b3
-git worktree add --detach "${TMPDIR:-/tmp}/logloom-failed-7ab9ed9" 7ab9ed93744461b36c50b32b385086d7f1c1e6b3
-cd "${TMPDIR:-/tmp}/logloom-failed-7ab9ed9"
-cargo test
+repo_root=$PWD
+repro_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-failed-7ab9ed9.XXXXXX")
+rmdir "$repro_dir"
+git worktree add --detach "$repro_dir" 7ab9ed93744461b36c50b32b385086d7f1c1e6b3
+(cd "$repro_dir" && CARGO_BUILD_JOBS=2 cargo test)
+status=$?
+git -C "$repo_root" worktree remove --force "$repro_dir"
+test "$status" -eq 101
 ```
+
+修复对照提交为直接修复 `2f5ffa6bfcc79a01935a20f565c68cbabe2ad5cd` 和已包含相同绑定的主线基线 `eb932fd9a53ec02bab553e05ecf808e4f1cfb8cf`。失败版本在编译阶段因 `E0596` 退出 101，主线基线的 `cargo test` 退出 0；完整基线输出见[对照测试记录](tests/acceptance/current-ci-baseline-test.log)。该比较与下面的历史错误分组故障相互独立。
 
 ### 历史失败：错误分组导入缺失
 
@@ -506,11 +511,11 @@ cargo test
 
 ### 当前故障恢复冒烟
 
-先按“安装与快速开始”安装，或构建真实 CLI，再运行浏览器冒烟脚本。脚本创建两份临时脱敏日志，启动 Logloom 服务和 Chromium，通过网页验证关键词筛选、来源文件与行号、展开/收起上下文，以及通过来源筛选器切换日志文件；同时检查浏览器错误和 HTTP 5xx。截图与运行记录保存在 `tests/acceptance/`。
+先按“安装与快速开始”安装，或构建真实 CLI，再运行恢复验收脚本。脚本创建两份临时脱敏日志，通过真实 CLI 保存并重跑关键词筛选、校验来源与行号，再用 `context` 命令展开上下文；随后启动 Logloom 服务和 Chromium，验证网页关键词筛选、来源文件与行号、展开/收起上下文及切换文件，并检查浏览器错误和 HTTP 5xx。截图、实际命令输出及独立验收结论保存在 `tests/acceptance/`。
 
 ```sh
 cargo build --release --bin logloom
-bash scripts/smoke_current_ci_recovery.sh
+LOGLOOM_BIN="${CARGO_TARGET_DIR:-target}/release/logloom" bash scripts/smoke_current_ci_recovery.sh
 ```
 
 ## 开发与验证
@@ -534,21 +539,3 @@ bash scripts/smoke_current_ci_recovery.sh
 ```
 
 CI 工作流定义于 `.github/workflows/ci.yml`；以上命令保留其全部检查，并额外运行 `cargo test --locked` 和本次真实网页恢复冒烟。冒烟脚本使用临时脱敏日志与真实二进制，不会替代既有测试。
-
-## 开发与验证
-
-```sh
-cargo fmt --check
-cargo test
-cargo clippy -- -D warnings
-cargo build --release
-python3 scripts/smoke_log_context.py target/release/logloom
-python3 scripts/smoke_error_summary.py --binary target/release/logloom
-bash scripts/smoke_filtered_log_export.sh
-python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
-bash scripts/smoke_log_context.sh
-bash tests/e2e.sh target/release/logloom
-python3 scripts/smoke_request_trace.py
-```
-
-`smoke_log_context.py` 使用临时日志实跑 CLI，验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出内容，并确认输入日志未被修改。`smoke_filtered_log_export.sh` 会验证 CLI 的 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果；`smoke_filtered_log_csv_export.py` 会启动真实本地工作台，通过 HTTP 对照筛选查询和 CSV 下载，核对当前筛选范围、文件名、来源、行号、时间、级别及原始内容。`smoke_log_context.sh` 保留既有上下文检查；`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。

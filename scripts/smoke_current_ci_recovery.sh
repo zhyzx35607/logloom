@@ -49,6 +49,7 @@ python3 - "$logloom_bin" "$fixture_dir" "$repo_root/tests/acceptance/current-ci-
 import os
 import queue
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -159,6 +160,7 @@ def run_browser_checks(base_url, screenshot_path, timeout):
             expect(api_card.locator(".log-message")).to_contain_text(API_MARKER)
             expect(api_card.locator(".log-source")).to_have_text("service.log")
             expect(api_card.locator(".log-line")).to_have_text("#2")
+            print("网页关键词筛选：API 标记命中 1 条，来源 service.log 第 2 行。")
 
             api_card.locator(".expand-hint").click()
             expect(api_card.locator(".log-row")).to_have_attribute("aria-expanded", "true")
@@ -171,12 +173,14 @@ def run_browser_checks(base_url, screenshot_path, timeout):
             expect(api_card.locator(".result-context-line.is-match .result-context-raw")).to_have_text(
                 SERVICE_LINES[1]
             )
+            print("网页上下文展开：service.log 第 1–3 行可见，命中行标记正确。")
 
             api_card.locator(".expand-hint").click()
             expect(api_card.locator(".log-row")).to_have_attribute("aria-expanded", "false")
             expect(api_card.locator(".result-context-heading")).to_have_count(0)
             expect(query).to_have_value(API_MARKER)
             expect(cards).to_have_count(1)
+            print("网页上下文收起：上下文面板关闭，筛选结果保留。")
 
             source_filter.select_option(label="worker.log")
             expect(cards).to_have_count(0)
@@ -186,11 +190,13 @@ def run_browser_checks(base_url, screenshot_path, timeout):
             expect(worker_card.locator(".log-message")).to_contain_text(WORKER_MARKER)
             expect(worker_card.locator(".log-source")).to_have_text("worker.log")
             expect(worker_card.locator(".log-line")).to_have_text("#2")
+            print("网页切换文件：选择 worker.log 后筛选 WORKER 标记，命中第 2 行。")
             worker_card.locator(".expand-hint").click()
             expect(worker_card.locator(".result-context-heading")).to_be_visible()
             expect(worker_card.locator(".result-context-heading")).to_contain_text("worker.log")
             expect(worker_card.locator(".result-context-raw")).to_have_text(WORKER_LINES)
             expect(worker_card.locator(".result-context-line.is-match")).to_have_count(1)
+            print("网页上下文展开：worker.log 第 1–3 行可见，命中行标记正确。")
 
             if console_errors or page_errors or server_errors:
                 raise AssertionError(
@@ -201,6 +207,72 @@ def run_browser_checks(base_url, screenshot_path, timeout):
             page.screenshot(path=screenshot_path, full_page=True)
         finally:
             browser.close()
+
+
+def run_cli_checks(binary, fixture_dir):
+    store_path = fixture_dir / "saved-searches.json"
+    commands = [
+        (
+            "保存关键词搜索",
+            [
+                "saved-searches",
+                "save",
+                "当前 CI 恢复关键词",
+                "--query",
+                API_MARKER,
+                "--source",
+                "service.log",
+                "--store",
+                str(store_path),
+            ],
+            ("已保存搜索", API_MARKER),
+        ),
+        (
+            "重跑关键词搜索",
+            [
+                "saved-searches",
+                "run",
+                "当前 CI 恢复关键词",
+                "--store",
+                str(store_path),
+            ],
+            (API_MARKER, "service.log:2:"),
+        ),
+        (
+            "展开命中行上下文",
+            [
+                "context",
+                "--file",
+                "service.log",
+                "--line",
+                "2",
+                "--before",
+                "1",
+                "--after",
+                "1",
+            ],
+            tuple(SERVICE_LINES),
+        ),
+    ]
+    for label, arguments, expected in commands:
+        command = [str(binary), *arguments]
+        print(f"真实 CLI：{label}")
+        print("$ " + shlex.join(command))
+        result = subprocess.run(
+            command,
+            cwd=fixture_dir,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.stdout:
+            print(result.stdout.rstrip())
+        if result.stderr:
+            print(result.stderr.rstrip(), file=sys.stderr)
+        if result.returncode != 0:
+            raise AssertionError(f"CLI 退出码为 {result.returncode}：{label}")
+        if any(value not in result.stdout for value in expected):
+            raise AssertionError(f"CLI 输出缺少预期内容：{label}")
 
 
 def main():
@@ -214,6 +286,7 @@ def main():
     try:
         process, base_url = start_server(binary, fixture_dir, timeout)
         print("临时脱敏日志：service.log、worker.log")
+        run_cli_checks(binary, fixture_dir)
         run_browser_checks(base_url, screenshot_path, timeout)
     finally:
         stop_server(process)
