@@ -69,6 +69,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_request(&args[1..])?;
         return Ok(true);
     }
+    if matches!(command, "json-filter" | "JSON筛选") {
+        run_json_filter(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(
         command,
         "request-trail" | "trail" | "请求轨迹" | "request-timeline" | "timeline" | "请求时间线"
@@ -815,6 +819,146 @@ fn print_request_event(event: &logloom::request_trail::RequestEvent) {
 fn print_request_help() {
     println!(
         "logloom request — 按字段和值精确查找请求记录\n\n用法：\n  logloom request --field <字段> --value <编号> <日志文件或目录...>\n  logloom 请求 --字段 <字段> --值 <编号> <日志文件或目录...>\n\n说明：\n  递归读取目录中的日志文件，按字段和值精确匹配 JSON 字段或文本键值。结果展示来源位置、时间、级别、消息和原始日志；时间跨度只根据可识别时间的匹配记录计算。\n\n示例：\n  logloom request --field request_id --value req-42 ./logs\n  logloom request --field trace_id --value trace-17 ./api.log ./worker-logs"
+    );
+}
+
+fn run_json_filter(args: &[String]) -> Result<(), String> {
+    let mut field = None;
+    let mut value = None;
+    let mut paths = Vec::new();
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => help = true,
+            "--field" | "--字段" => {
+                if field.is_some() {
+                    return Err("选项 --field 只能指定一次".to_string());
+                }
+                field = Some(next_value(args, &mut index, argument)?);
+            }
+            "--value" | "--值" => {
+                if value.is_some() {
+                    return Err("选项 --value 只能指定一次".to_string());
+                }
+                value = Some(next_value(args, &mut index, argument)?);
+            }
+            option if option.starts_with('-') => {
+                return Err(format!(
+                    "未知 JSON 字段筛选选项：{option}\n运行 `logloom json-filter --help` 查看用法"
+                ));
+            }
+            path => paths.push(PathBuf::from(path)),
+        }
+        index += 1;
+    }
+    if help {
+        print_json_filter_help();
+        return Ok(());
+    }
+
+    let field = field.ok_or_else(|| {
+        "JSON 字段筛选需要 --field 指定字段；运行 `logloom json-filter --help` 查看用法".to_string()
+    })?;
+    let value = value.ok_or_else(|| {
+        "JSON 字段筛选需要 --value 指定值；运行 `logloom json-filter --help` 查看用法".to_string()
+    })?;
+    if field.trim().is_empty() {
+        return Err("--field 的字段名不能为空".to_string());
+    }
+    if paths.is_empty() {
+        return Err(
+            "JSON 字段筛选至少需要一个日志文件或目录；运行 `logloom json-filter --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let mut files = Vec::new();
+    for path in &paths {
+        collect_request_files(path, &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("指定目录中没有找到日志文件".to_string());
+    }
+
+    let mut valid_lines = 0usize;
+    let mut fields_found = 0usize;
+    let mut matched_lines = 0usize;
+    for path in &files {
+        let file = File::open(path)
+            .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+        for (line_index, line) in BufReader::new(file).lines().enumerate() {
+            let line_number = line_index + 1;
+            let raw = line.map_err(|error| {
+                format!(
+                    "读取日志文件 {} 第 {line_number} 行失败：{error}",
+                    path.display()
+                )
+            })?;
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let json: serde_json::Value = match serde_json::from_str(&raw) {
+                Ok(json) => json,
+                Err(error) => {
+                    println!("JSON 格式错误：{}:{line_number}: {error}", path.display());
+                    continue;
+                }
+            };
+            valid_lines += 1;
+            let Some(field_value) = json_value_at_path(&json, &field) else {
+                continue;
+            };
+            fields_found += 1;
+            if json_scalar_matches(field_value, &value) {
+                println!("{}:{line_number}: {raw}", path.display());
+                matched_lines += 1;
+            }
+        }
+    }
+
+    if matched_lines > 0 {
+        println!("匹配记录：{matched_lines} 条");
+    } else if valid_lines == 0 {
+        println!("没有可筛选的有效 JSON 日志行。");
+    } else if fields_found == 0 {
+        println!("字段“{field}”在有效 JSON 日志行中不存在。");
+    } else {
+        println!("没有找到匹配记录：字段“{field}”的值不等于“{value}”。");
+    }
+    Ok(())
+}
+
+fn json_value_at_path<'a>(
+    value: &'a serde_json::Value,
+    field: &str,
+) -> Option<&'a serde_json::Value> {
+    field
+        .split('.')
+        .try_fold(value, |current, part| match current {
+            serde_json::Value::Object(object) => object.get(part),
+            serde_json::Value::Array(items) => part
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| items.get(index)),
+            _ => None,
+        })
+}
+
+fn json_scalar_matches(value: &serde_json::Value, expected: &str) -> bool {
+    match value {
+        serde_json::Value::String(value) => value == expected,
+        serde_json::Value::Number(value) => value.to_string() == expected,
+        serde_json::Value::Bool(value) => value.to_string() == expected,
+        serde_json::Value::Null => expected == "null",
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => false,
+    }
+}
+
+fn print_json_filter_help() {
+    println!(
+        "logloom json-filter — 按 JSON 字段和值筛选原始日志行\n\n用法：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 <日志文件或目录...> --字段 <字段路径> --值 <值>\n\n说明：\n  递归读取日志目录，逐行解析 JSON，并按字段路径和标量值精确匹配。字段路径使用点号访问嵌套对象，也可用数组下标，例如 context.service 或 items.0.id。匹配结果保留来源、原始行号和原始日志内容；格式错误的 JSON 行会提示并跳过。字符串按原文匹配，数字、布尔值和 null 按 JSON 写法匹配。\n\n示例：\n  logloom json-filter ./app.jsonl --field level --value ERROR\n  logloom json-filter ./logs --field context.service --value payments"
     );
 }
 

@@ -209,6 +209,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
+| `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
 | `error-timeline` | 按时间窗口汇总错误日志，并保留原始记录位置 |
 | `error-trend`、`错误趋势` | 按时间窗口统计错误数量变化，并排行常见错误消息 |
@@ -552,6 +553,15 @@ logloom request --field request_id --value req-001 ./日志目录
 ```
 
 输出包含来源、行号、时间、级别、消息和原始日志。带可识别时间的记录会按时间排列，没有时间的记录会单独显示。时间跨度只代表匹配日志中最早和最晚时间戳之差。
+
+按 JSON 字段和值筛选日志行
+
+```sh
+logloom json-filter ./app.jsonl --field level --value ERROR
+logloom JSON筛选 ./logs --字段 context.service --值 payments
+```
+
+`json-filter` 递归读取指定目录，并逐行解析 JSON；字段和值采用精确匹配。字段路径使用点号访问嵌套对象，也支持数组下标，例如 `context.service`、`items.0.id`。命中时输出 `来源:行号: 原始内容`。字符串按原文匹配，数字、布尔值和 `null` 按 JSON 写法传值。格式错误的行会显示来源行号和解析错误后跳过；字段不存在、没有匹配记录或没有有效 JSON 行时会给出中文提示。与 `request` 不同，此命令只筛选 JSON，不匹配文本 `key=value`。
 
 串联多个文件中的请求轨迹
 
