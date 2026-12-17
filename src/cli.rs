@@ -28,7 +28,7 @@ use logloom::{
     SearchFilter,
 };
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -77,6 +77,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "context" | "上下文") {
         run_context(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "error-context" | "错误上下文") {
+        run_error_context(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "diagnostic-export" | "导出诊断") {
@@ -1936,6 +1940,152 @@ fn print_context_help() {
 }
 
 #[derive(Debug, Default)]
+struct ErrorContextOptions {
+    files: Vec<String>,
+    before: usize,
+    after: usize,
+    query: String,
+    help: bool,
+}
+
+fn run_error_context(args: &[String]) -> Result<(), String> {
+    let options = parse_error_context_options(args)?;
+    if options.help {
+        print_error_context_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "错误上下文至少需要一个日志文件；运行 `logloom error-context --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let mut store = LogStore::new();
+    let mut loaded_paths = HashSet::new();
+    let mut stdin_loaded = false;
+    for source in &options.files {
+        if source == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        let path = Path::new(source);
+        let canonical_path = fs::canonicalize(path)
+            .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+        if loaded_paths.insert(canonical_path) {
+            store
+                .load_path(path)
+                .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+        }
+    }
+
+    let matched_ids = error_context_matches(&store, &options.query)
+        .into_iter()
+        .collect::<HashSet<_>>();
+    if matched_ids.is_empty() {
+        println!("没有找到符合条件的 ERROR、FATAL 或 CRITICAL 日志。");
+        return Ok(());
+    }
+
+    let mut displayed_ids = HashSet::new();
+    for id in &matched_ids {
+        displayed_ids.extend(
+            store
+                .context(*id, options.before, options.after)
+                .into_iter()
+                .map(|entry| entry.id),
+        );
+    }
+
+    println!("错误上下文（{} 条命中）：", matched_ids.len());
+    for entry in &store.entries {
+        if displayed_ids.contains(&entry.id) {
+            let marker = if matched_ids.contains(&entry.id) {
+                ">"
+            } else {
+                " "
+            };
+            println!(
+                "{}:{}: {marker} {}",
+                entry.source, entry.line_number, entry.raw
+            );
+        }
+    }
+    Ok(())
+}
+
+fn error_context_matches(store: &LogStore, query: &str) -> Vec<usize> {
+    store
+        .search(&SearchFilter {
+            query: query.to_string(),
+            ..SearchFilter::default()
+        })
+        .into_iter()
+        .filter(|id| {
+            store
+                .entries
+                .get(*id)
+                .and_then(|entry| entry.level.as_deref())
+                .is_some_and(|level| {
+                    ["ERROR", "FATAL", "CRITICAL"]
+                        .iter()
+                        .any(|error_level| level.eq_ignore_ascii_case(error_level))
+                })
+        })
+        .collect()
+}
+
+fn parse_error_context_options(args: &[String]) -> Result<ErrorContextOptions, String> {
+    let mut options = ErrorContextOptions {
+        before: 3,
+        after: 3,
+        ..ErrorContextOptions::default()
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--before" | "--前" => {
+                options.before =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            "--after" | "--后" => {
+                options.after =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            "--query" | "-q" | "--关键词" => {
+                options.query = next_value(args, &mut index, argument)?;
+                if options.query.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空关键词"));
+                }
+            }
+            value if value.starts_with('-') && value != "-" => {
+                return Err(format!(
+                    "未知错误上下文选项：{value}\n运行 `logloom error-context --help` 查看用法"
+                ));
+            }
+            value => options.files.push(value.to_string()),
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+fn print_error_context_help() {
+    println!(
+        "logloom error-context — 查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文\n\n用法：\n  logloom error-context <日志文件...> [选项]\n  logloom 错误上下文 <日志文件...> [选项]\n\n选项：\n  --before <数量>    每条错误前显示的行数，默认 3（兼容 --前）\n  --after <数量>     每条错误后显示的行数，默认 3（兼容 --后）\n  --query <关键词>   仅显示包含关键词的错误（兼容 -q、--关键词）\n  -h, --help         显示此帮助\n\n支持用 - 从标准输入读取；输出保留来源和原始行号，命中行以 > 标记。\n\n示例：\n  logloom error-context ./app.log ./worker.log --before 5 --after 2 --query '连接超时'\n  cat app.log | logloom error-context - --before 1 --after 4"
+    );
+}
+
+#[derive(Debug, Default)]
 struct ErrorSummaryOptions {
     files: Vec<String>,
     format: Option<String>,
@@ -3144,11 +3294,11 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_error_timeline_timestamp, parse_diagnostic_export_options,
-        parse_error_timeline_options, parse_event_timeline_options, parse_field_stats_options,
-        parse_filtered_log_export_options, parse_options, parse_saved_search_options,
-        render_bookmark_json, render_error_timeline_markdown, render_field_stats_csv,
-        render_field_stats_json, validate_bookmark_export_path,
+        error_context_matches, format_error_timeline_timestamp, parse_diagnostic_export_options,
+        parse_error_context_options, parse_error_timeline_options, parse_event_timeline_options,
+        parse_field_stats_options, parse_filtered_log_export_options, parse_options,
+        parse_saved_search_options, render_bookmark_json, render_error_timeline_markdown,
+        render_field_stats_csv, render_field_stats_json, validate_bookmark_export_path,
         validate_error_timeline_output_path, validate_event_timeline_output_path,
         validate_field_stats_output_path, Bookmark,
     };
@@ -3156,6 +3306,70 @@ mod tests {
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
     use logloom::LogStore;
     use std::path::Path;
+
+    #[test]
+    fn parses_error_context_options_and_defaults() {
+        let defaults = parse_error_context_options(&["api.log".to_string()]).unwrap();
+        assert_eq!(defaults.files[0], "api.log");
+        assert_eq!(defaults.before, 3);
+        assert_eq!(defaults.after, 3);
+        assert!(defaults.query.is_empty());
+
+        let args = [
+            "api.log",
+            "worker.log",
+            "--前",
+            "2",
+            "--after",
+            "4",
+            "-q",
+            "database",
+        ]
+        .map(str::to_string);
+        let options = parse_error_context_options(&args).unwrap();
+        assert_eq!(options.files, ["api.log", "worker.log"]);
+        assert_eq!(options.before, 2);
+        assert_eq!(options.after, 4);
+        assert_eq!(options.query, "database");
+    }
+
+    #[test]
+    fn error_context_matches_only_error_levels_and_applies_query() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"level":"ERROR","message":"database unavailable"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"level":"fatal","message":"database crashed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"level":"CRITICAL","message":"database corrupt"}"#,
+        );
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"level":"WARN","message":"database slow"}"#,
+        );
+        store.append_line(
+            "api.log",
+            5,
+            r#"{"level":"INFO","message":"database ready"}"#,
+        );
+        store.append_line(
+            "api.log",
+            6,
+            r#"{"level":"ERROR","message":"network unavailable"}"#,
+        );
+
+        assert_eq!(error_context_matches(&store, ""), [0, 1, 2, 5]);
+        assert_eq!(error_context_matches(&store, "database"), [0, 1, 2]);
+    }
 
     #[test]
     fn parses_bookmark_level_options_in_english_and_chinese() {

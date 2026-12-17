@@ -205,6 +205,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | 命令 | 用途 |
 | --- | --- |
 | `follow`、`实时跟随` | 在终端跟随文件新增日志，可按关键词和级别筛选；按 `Ctrl-C` 停止 |
+| `error-context`、`错误上下文` | 查看错误日志及其前后原文，可按关键词筛选 |
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
@@ -218,7 +219,37 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `saved-searches` | 列出或执行已保存搜索 |
 | `bookmarks` | 查询已保存的排查线索 |
 
-所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `实时跟随`、`错误摘要`、`请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
+所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `实时跟随`、`错误上下文`、`错误摘要`、`请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
+
+### 错误上下文子命令用法
+
+`error-context`（中文别名：`错误上下文`）在一个或多个日志文件中查找错误记录，并显示每条命中记录前后的原始日志行。输出保留来源和原始行号；命中行以 `>` 标记。
+
+```text
+logloom error-context <日志文件...> [--before N] [--after N] [--query TEXT]
+```
+
+| 参数 | 作用 |
+| --- | --- |
+| `<日志文件...>` | 必填；一个或多个普通文本或 JSONL 日志文件 |
+| `--before N` | 每条命中记录前显示同一来源的 `N` 条日志 |
+| `--after N` | 每条命中记录后显示同一来源的 `N` 条日志 |
+| `--query TEXT` | 只保留包含指定文本的错误记录 |
+| `-h`、`--help` | 显示命令帮助 |
+
+例如，查看 `app.log` 中错误记录前后各一行；输出中的行号是原文件行号，不是筛选后的序号：
+
+```sh
+logloom error-context ./app.log --before 1 --after 1
+```
+
+```text
+./app.log:12:   2026-12-17T09:00:00Z INFO 请求开始
+./app.log:13: > 2026-12-17T09:00:01Z ERROR 数据库连接超时
+./app.log:14:   2026-12-17T09:00:02Z INFO 请求结束
+```
+
+没有符合条件的错误记录时，命令会输出：`没有找到符合条件的 ERROR、FATAL 或 CRITICAL 日志。`
 
 ### 实时跟随子命令用法
 

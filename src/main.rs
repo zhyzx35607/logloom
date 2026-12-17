@@ -314,6 +314,7 @@ fn print_help() {
         "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 导出带前后文的 Markdown 诊断报告\n  error-summary <日志文件...> --format json|markdown [选项] — 按规范化错误消息汇总日志"
     );
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
+    println!("\n错误上下文命令：\n  logloom error-context <日志文件...> [--before 数量] [--after 数量] [--query 关键词]\n  logloom 错误上下文 <日志文件...> [选项]\n  查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文；支持用 - 从标准输入读取。运行 `logloom error-context --help` 查看详情。");
 }
 
 impl Options {
