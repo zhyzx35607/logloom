@@ -78,10 +78,10 @@ struct UntimestampedBuilder<'a> {
     bookmarked_entries: Vec<&'a LogEntry>,
 }
 
-/// Parse an integer window expressed in seconds, minutes, or hours.
+/// Parse an integer window expressed in seconds, minutes, hours, or days.
 ///
 /// Bare numbers are interpreted as seconds. Examples include `30s`, `5m`,
-/// `2 hours`, and `1小时`.
+/// `2 hours`, `1小时`, and `3days`.
 pub fn parse_window_seconds(value: &str) -> Result<u64, String> {
     let value = value.trim();
     let digit_count = value.chars().take_while(char::is_ascii_digit).count();
@@ -99,6 +99,7 @@ pub fn parse_window_seconds(value: &str) -> Result<u64, String> {
         "" | "s" | "sec" | "secs" | "second" | "seconds" | "秒" => 1,
         "m" | "min" | "mins" | "minute" | "minutes" | "分" | "分钟" => 60,
         "h" | "hr" | "hrs" | "hour" | "hours" | "时" | "小时" => 3_600,
+        "d" | "day" | "days" | "天" => 86_400,
         _ => return Err(format!("不支持的时间窗口单位：{unit}")),
     };
     amount
@@ -520,8 +521,12 @@ mod tests {
         assert_eq!(parse_window_seconds("5m").unwrap(), 300);
         assert_eq!(parse_window_seconds("2 hours").unwrap(), 7_200);
         assert_eq!(parse_window_seconds("1小时").unwrap(), 3_600);
+        assert_eq!(parse_window_seconds("1d").unwrap(), 86_400);
+        assert_eq!(parse_window_seconds("2 day").unwrap(), 172_800);
+        assert_eq!(parse_window_seconds("3days").unwrap(), 259_200);
+        assert_eq!(parse_window_seconds("4天").unwrap(), 345_600);
         assert!(parse_window_seconds("0s").is_err());
-        assert!(parse_window_seconds("3days").is_err());
+        assert!(parse_window_seconds("3weeks").is_err());
     }
 
     #[test]

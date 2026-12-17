@@ -211,6 +211,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
 | `error-timeline` | 按时间窗口汇总错误日志，并保留原始记录位置 |
+| `error-trend`、`错误趋势` | 按时间窗口统计错误数量变化，并排行常见错误消息 |
 | `event-timeline` | 按时间窗口整理和筛选事件，导出 Markdown 或 JSON 时间线 |
 | `context` | 按来源文件和行号查看前后文 |
 | `diagnostic-export` | 生成带上下文的 Markdown 诊断报告 |
@@ -219,7 +220,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `saved-searches` | 列出或执行已保存搜索 |
 | `bookmarks` | 查询已保存的排查线索 |
 
-所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `实时跟随`、`错误上下文`、`错误摘要`、`请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
+所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `实时跟随`、`错误上下文`、`错误趋势`、`错误摘要`、`请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
 
 ### 错误上下文子命令用法
 
@@ -353,6 +354,41 @@ logloom context --file ./api.jsonl --line 42 --before 2 --after 2
 ```
 
 上下文示例中的 `42` 应替换为错误时间线结果中 `./api.jsonl` 对应记录的行号。
+
+## 错误趋势
+
+`error-trend`（中文别名：`错误趋势`）按固定时间窗口统计 `ERROR`、`FATAL` 和 `CRITICAL` 日志的数量变化，并按出现次数列出常见错误消息。可读取一个或多个普通文本或 JSONL 日志文件，也可使用 `-` 从标准输入读取。时间戳按上文的日志识别规则解析，包括 `timestamp`、`@timestamp`、`time`、`ts` 字段和普通文本中的常见时间写法。
+
+`--window` 设置窗口长度，默认为 `5m`，支持秒、分钟、小时和天，例如 `30s`、`5m`、`2h`、`1d`。时间桶按 Unix 时间对齐，区间为 `[开始时间, 结束时间)`；JSON 中窗口边界及首末时间使用 Unix 秒。`--from` 和 `--to` 的边界均包含在内，支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳。建议使用带时区的 ISO 时间明确时区。
+
+`--source`、`--service` 和 `--level` 可分别按来源、服务和错误级别筛选，`--top` 控制错误消息排行数量。未设置时间范围时，没有可解析时间戳的匹配错误会计入匹配数量，并在 `untimestamped_records` 中列出来源、原始行号、原始时间字段、原文和级别；设置 `--from` 或 `--to` 后，这些无法判断是否位于范围内的记录会被排除。`--format table` 是默认输出，`--format json` 或 `--json` 输出 JSON，`--output <路径>` 将结果写入文件；省略 `--output` 时输出到标准输出。无匹配时会显示零计数和空结果，空输入日志也会单独提示。
+
+JSON 汇总中的 `input_count` 是载入的总行数，可区分空日志与有输入但筛选后无匹配的情况。
+
+JSON 汇总包含 `window_seconds`、`matched_count`、`timestamped_count`、`untimestamped_count`、`peak_window`、`buckets`、`top_errors` 和 `untimestamped_records`。`buckets` 中每项包含 `bucket_start`、`bucket_end`、`first_timestamp`、`last_timestamp` 和 `count`；`peak_window` 包含 `bucket_start`、`bucket_end` 和 `count`。`top_errors` 按频次排列，每项包含 `rank`、`error_type`、`levels`、`message`、`normalized_message`、`count`、`first_source` 和 `first_line_number`。同一规范化错误跨多个级别出现时合并计数，`levels` 按字母顺序列出该错误出现过的级别；使用 `--level` 可在汇总前筛选。`untimestamped_records` 中每项包含 `source`、`line_number`、`raw`、`original_timestamp` 和 `level`。峰值窗口取计数最高的窗口，若并列则取最早窗口。
+
+下面使用仓库自带的 API 和 worker 日志，统计 5 分钟窗口中的错误，并将 JSON 汇总写入文件：
+
+```sh
+logloom error-trend examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
+  --window 5m --from '2026-12-10T10:00:00Z' --to '2026-12-10T11:05:00Z' --top 10
+
+logloom 错误趋势 examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
+  --window 1d --format json --output ./error-trend.json
+```
+
+| 参数 | 作用 |
+| --- | --- |
+| `<日志文件...>` | 一个或多个普通文本或 JSONL 日志文件，使用 `-` 可读取标准输入 |
+| `--window <时长>` | 时间窗口，默认 `5m`，支持秒、分钟、小时和天 |
+| `--source <来源>` | 只统计指定来源 |
+| `--service <服务>` | 只统计指定服务 |
+| `--level <级别>` | 只统计指定错误级别 |
+| `--from <时间>`、`--to <时间>` | 限定包含起止边界的时间范围 |
+| `--top <数量>` | 限制错误消息排行条目数 |
+| `--format table\|json`、`--json` | 选择表格或 JSON 输出 |
+| `--output <路径>` | 可选；将结果写入文件，省略时输出到标准输出 |
+| `-h`、`--help` | 显示命令帮助 |
 
 ## 事件时间线
 
