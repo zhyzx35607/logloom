@@ -28,6 +28,7 @@ use logloom::{
     Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearch, SavedSearchStore,
     SearchFilter,
 };
+use serde::Serialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as FmtWrite;
@@ -55,6 +56,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "stacktraces" | "堆栈") {
         run_stacktraces(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "error-events" | "错误事件") {
+        run_error_events(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "compare" | "diff" | "日志对比" | "比较") {
@@ -426,6 +431,299 @@ fn print_stacktraces(events: &[&MultilineEvent], counts: &HashMap<String, usize>
 fn print_stacktraces_help() {
     println!(
         "logloom stacktraces — 按异常摘要查看完整堆栈事件\n\n用法：\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom 堆栈 <日志文件...> [--摘要 <摘要>] [--json]\n\n识别 Python Traceback 与常见 Java 异常，保留原始行号和完整文本。结果按异常摘要统计次数，并列出每次发生的位置；--summary 可精确筛选摘要，--json 输出机器可读结果。\n\n示例：\n  logloom stacktraces ./app.log ./worker.log\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom stacktraces ./app.log --json"
+    );
+}
+
+#[derive(Debug, Default)]
+struct ErrorEventsOptions {
+    files: Vec<String>,
+    query: Option<String>,
+    level: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    json: bool,
+    help: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct ErrorEvent {
+    kind: &'static str,
+    source: String,
+    start_line: usize,
+    end_line: usize,
+    timestamp: Option<String>,
+    level: String,
+    summary: String,
+    raw: String,
+}
+
+fn run_error_events(args: &[String]) -> Result<(), String> {
+    let options = parse_error_events_options(args)?;
+    if options.help {
+        print_error_events_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "错误事件命令至少需要一个日志文件；运行 `logloom error-events --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let mut store = LogStore::new();
+    for path in &options.files {
+        if path == "-" {
+            store
+                .load_reader(BufReader::new(std::io::stdin()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+        } else {
+            store
+                .load_path(Path::new(path))
+                .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+        }
+    }
+
+    let events = error_events_from_store(&store, &options);
+    if options.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({"total": events.len(), "events": events}))
+                .map_err(|error| format!("序列化错误事件失败：{error}"))?
+        );
+    } else if events.is_empty() {
+        println!("没有找到符合条件的错误事件。");
+    } else {
+        println!("错误事件（{} 条）：", events.len());
+        for event in &events {
+            let line_range = if event.start_line == event.end_line {
+                event.start_line.to_string()
+            } else {
+                format!("{}-{}", event.start_line, event.end_line)
+            };
+            println!(
+                "\n{}:{} [{}] {}",
+                event.source, line_range, event.level, event.summary
+            );
+            println!("{}", event.raw);
+        }
+    }
+    Ok(())
+}
+
+fn error_events_from_store(store: &LogStore, options: &ErrorEventsOptions) -> Vec<ErrorEvent> {
+    let mut source_order = HashMap::<&str, usize>::new();
+    for entry in &store.entries {
+        let next_order = source_order.len();
+        source_order
+            .entry(entry.source.as_str())
+            .or_insert(next_order);
+    }
+
+    let stack_events = events_from_store(store);
+    let mut covered_lines = stack_events
+        .iter()
+        .flat_map(|event| {
+            event
+                .lines
+                .iter()
+                .map(move |line| (event.source.clone(), line.line_number))
+        })
+        .collect::<HashSet<_>>();
+    let mut ordered_events = Vec::<(usize, usize, ErrorEvent)>::new();
+    for event in stack_events {
+        let adjacent_header = store.entries.iter().find(|entry| {
+            entry.source == event.source
+                && entry.line_number.checked_add(1) == Some(event.start_line)
+                && entry.level.as_deref().is_some_and(is_error_level)
+                && !covered_lines.contains(&(entry.source.clone(), entry.line_number))
+        });
+        let event_entries = store.entries.iter().filter(|entry| {
+            entry.source == event.source
+                && (event.start_line..=event.end_line).contains(&entry.line_number)
+        });
+        let timestamp = adjacent_header
+            .and_then(|entry| entry.timestamp.clone())
+            .or_else(|| {
+                event_entries
+                    .clone()
+                    .find_map(|entry| entry.timestamp.clone())
+            });
+        let level = adjacent_header
+            .and_then(|entry| entry.level.clone())
+            .or_else(|| {
+                event_entries
+                    .filter_map(|entry| entry.level.as_deref())
+                    .find(|level| is_error_level(level))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "ERROR".to_string());
+        let start_line = adjacent_header
+            .map(|entry| entry.line_number)
+            .unwrap_or(event.start_line);
+        let raw = adjacent_header
+            .map(|entry| format!("{}\n{}", entry.raw, event.raw))
+            .unwrap_or(event.raw);
+        let error_event = ErrorEvent {
+            kind: "stacktrace",
+            source: event.source.clone(),
+            start_line,
+            end_line: event.end_line,
+            timestamp,
+            level,
+            summary: event.summary,
+            raw,
+        };
+        if let Some(header) = adjacent_header {
+            covered_lines.insert((header.source.clone(), header.line_number));
+        }
+        if error_event_matches(&error_event, options) {
+            ordered_events.push((
+                source_order
+                    .get(error_event.source.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX),
+                error_event.start_line,
+                error_event,
+            ));
+        }
+    }
+
+    for entry in &store.entries {
+        if covered_lines.contains(&(entry.source.clone(), entry.line_number))
+            || !entry.level.as_deref().is_some_and(is_error_level)
+        {
+            continue;
+        }
+        let error_event = ErrorEvent {
+            kind: "log",
+            source: entry.source.clone(),
+            start_line: entry.line_number,
+            end_line: entry.line_number,
+            timestamp: entry.timestamp.clone(),
+            level: entry.level.clone().unwrap_or_default(),
+            summary: entry.message.clone(),
+            raw: entry.raw.clone(),
+        };
+        if error_event_matches(&error_event, options) {
+            ordered_events.push((
+                source_order
+                    .get(error_event.source.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX),
+                error_event.start_line,
+                error_event,
+            ));
+        }
+    }
+
+    ordered_events.sort_by_key(|(source_index, line_number, _)| (*source_index, *line_number));
+    ordered_events
+        .into_iter()
+        .map(|(_, _, event)| event)
+        .collect()
+}
+
+fn error_event_matches(event: &ErrorEvent, options: &ErrorEventsOptions) -> bool {
+    if options
+        .level
+        .as_deref()
+        .is_some_and(|level| !event.level.eq_ignore_ascii_case(level))
+    {
+        return false;
+    }
+    if let Some(query) = options.query.as_deref() {
+        let searchable = format!("{} {}", event.raw, event.summary).to_lowercase();
+        if !query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .all(|term| searchable.contains(&term))
+        {
+            return false;
+        }
+    }
+    if let Some(from) = options.from.as_deref() {
+        if event
+            .timestamp
+            .as_deref()
+            .is_none_or(|timestamp| !logloom::time_navigation::at_or_after(timestamp, from))
+        {
+            return false;
+        }
+    }
+    if let Some(to) = options.to.as_deref() {
+        if event
+            .timestamp
+            .as_deref()
+            .is_none_or(|timestamp| !logloom::time_navigation::at_or_before(timestamp, to))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_error_level(level: &str) -> bool {
+    ["ERROR", "FATAL", "CRITICAL"]
+        .iter()
+        .any(|error_level| level.eq_ignore_ascii_case(error_level))
+}
+
+fn parse_error_events_options(args: &[String]) -> Result<ErrorEventsOptions, String> {
+    let mut options = ErrorEventsOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--json" => options.json = true,
+            "--query" | "--关键词" | "-q" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空关键词"));
+                }
+                options.query = Some(value);
+            }
+            "--level" | "--级别" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(value);
+            }
+            "--from" | "--to" | "--起始时间" | "--结束时间" => {
+                let value = next_value(args, &mut index, argument)?;
+                if logloom::time_navigation::parse_timestamp(&value).is_none() {
+                    return Err(format!(
+                        "{argument} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+                    ));
+                }
+                if matches!(argument, "--from" | "--起始时间") {
+                    options.from = Some(value);
+                } else {
+                    options.to = Some(value);
+                }
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误事件选项：{value}\n运行 `logloom error-events --help` 查看用法"
+                ));
+            }
+            value => options.files.push(value.to_string()),
+        }
+        index += 1;
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    Ok(options)
+}
+
+fn print_error_events_help() {
+    println!(
+        "logloom error-events — 查看异常堆栈和单行错误事件\n\n用法：\n  logloom error-events <日志文件...> [选项]\n  logloom 错误事件 <日志文件...> [选项]\n\n选项：\n  -q, --query, --关键词 <文本>  按事件原文筛选（所有词均需匹配）\n  --level, --级别 <级别>        按 ERROR、FATAL 或 CRITICAL 级别筛选\n  --from, --起始时间 <时间>     包含此时间及之后的事件\n  --to, --结束时间 <时间>       包含此时间及之前的事件\n  --json                        输出 JSON\n  -h, --help                    显示此帮助\n\n支持用 - 从标准输入读取。Python Traceback 和 Java 异常堆栈以完整事件显示，不会重复列出其中的日志行。紧邻堆栈前的 ERROR、FATAL 或 CRITICAL 标题会并入同一事件。时间支持 YYYY-MM-DD、ISO 时间和 Unix 时间戳。\n\n示例：\n  logloom error-events ./app.log --query database --level ERROR\n  logloom 错误事件 ./app.log --关键词 数据库 --起始时间 2026-12-17\n  cat ./app.log | logloom error-events - --json"
     );
 }
 
@@ -3762,13 +4060,14 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::{
-        error_context_matches, format_error_timeline_timestamp, parse_diagnostic_export_options,
-        parse_error_context_options, parse_error_timeline_options, parse_error_trend_options,
-        parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
-        parse_options, parse_saved_search_options, render_bookmark_json,
-        render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
-        validate_bookmark_export_path, validate_error_timeline_output_path,
-        validate_event_timeline_output_path, validate_field_stats_output_path, Bookmark,
+        error_context_matches, error_events_from_store, format_error_timeline_timestamp,
+        parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
+        parse_error_timeline_options, parse_error_trend_options, parse_event_timeline_options,
+        parse_field_stats_options, parse_filtered_log_export_options, parse_options,
+        parse_saved_search_options, render_bookmark_json, render_error_timeline_markdown,
+        render_field_stats_csv, render_field_stats_json, validate_bookmark_export_path,
+        validate_error_timeline_output_path, validate_event_timeline_output_path,
+        validate_field_stats_output_path, Bookmark, ErrorEventsOptions,
     };
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
@@ -3837,6 +4136,112 @@ mod tests {
 
         assert_eq!(error_context_matches(&store, ""), [0, 1, 2, 5]);
         assert_eq!(error_context_matches(&store, "database"), [0, 1, 2]);
+    }
+
+    #[test]
+    fn parses_error_events_options_and_validates_time_bounds() {
+        let defaults = parse_error_events_options(&["api.log".to_string()]).unwrap();
+        assert_eq!(defaults.files, ["api.log"]);
+        assert!(defaults.query.is_none());
+        assert!(defaults.level.is_none());
+        assert!(defaults.from.is_none());
+        assert!(defaults.to.is_none());
+        assert!(!defaults.json);
+
+        let args = [
+            "api.log",
+            "--query",
+            "database timeout",
+            "--level",
+            "CRITICAL",
+            "--from",
+            "2026-12-17",
+            "--to",
+            "2026-12-17T10:00:00Z",
+            "--json",
+        ]
+        .map(str::to_string);
+        let options = parse_error_events_options(&args).unwrap();
+        assert_eq!(options.query.as_deref(), Some("database timeout"));
+        assert_eq!(options.level.as_deref(), Some("CRITICAL"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-17"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-17T10:00:00Z"));
+        assert!(options.json);
+
+        for invalid in [
+            vec!["--from".to_string(), "not-a-time".to_string()],
+            vec![
+                "--from".to_string(),
+                "2026-12-18".to_string(),
+                "--to".to_string(),
+                "2026-12-17".to_string(),
+            ],
+            vec!["--query".to_string(), "  ".to_string()],
+        ] {
+            assert!(parse_error_events_options(&invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn error_events_group_stacks_and_filter_standalone_errors() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 1, "2026-12-17T10:00:00Z INFO service started");
+        store.append_line(
+            "api.log",
+            2,
+            "2026-12-17T10:00:01Z ERROR standalone database unavailable",
+        );
+        store.append_line("api.log", 3, "2026-12-17T10:00:02Z INFO separating event");
+        store.append_line(
+            "api.log",
+            4,
+            "2026-12-17T10:00:03Z FATAL request failed before traceback",
+        );
+        store.append_line("api.log", 5, "Traceback (most recent call last):");
+        store.append_line("api.log", 6, "  File \"/srv/app.py\", line 2, in run");
+        store.append_line("api.log", 7, "ValueError: database value invalid");
+        store.append_line("api.log", 8, "2026-12-17T10:00:04Z INFO request completed");
+
+        let all = error_events_from_store(&store, &ErrorEventsOptions::default());
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].kind, "log");
+        assert_eq!((all[0].start_line, all[0].end_line), (2, 2));
+        assert_eq!(all[1].kind, "stacktrace");
+        assert_eq!((all[1].start_line, all[1].end_line), (4, 7));
+        assert_eq!(all[1].level, "FATAL");
+        assert_eq!(all[1].timestamp.as_deref(), Some("2026-12-17T10:00:03Z"));
+        assert!(all[1]
+            .raw
+            .starts_with("2026-12-17T10:00:03Z FATAL request failed before traceback\n"));
+        assert_eq!(
+            all[1]
+                .raw
+                .matches("request failed before traceback")
+                .count(),
+            1
+        );
+        assert!(all[1].raw.contains("ValueError: database value invalid"));
+
+        let filtered = error_events_from_store(
+            &store,
+            &ErrorEventsOptions {
+                query: Some("value invalid".to_string()),
+                ..ErrorEventsOptions::default()
+            },
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].kind, "stacktrace");
+
+        let timed = error_events_from_store(
+            &store,
+            &ErrorEventsOptions {
+                from: Some("2026-12-17T10:00:03Z".to_string()),
+                to: Some("2026-12-17T10:00:03Z".to_string()),
+                ..ErrorEventsOptions::default()
+            },
+        );
+        assert_eq!(timed.len(), 1);
+        assert_eq!(timed[0].kind, "stacktrace");
     }
 
     #[test]

@@ -29,6 +29,8 @@ jobs:
         run: cargo build --release
       - name: 错误上下文视图端到端冒烟验证
         run: bash scripts/smoke_error_context_view.sh target/release/logloom
+      - name: 错误事件冒烟验证
+        run: bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
       - name: 错误时间线冒烟验证
         run: sh scripts/smoke_error_timeline.sh target/release/logloom
       - name: 字段统计端到端冒烟验证
