@@ -9,6 +9,7 @@ pub mod context_window;
 pub mod diagnostic_exports;
 pub mod error_groups;
 pub mod error_timeline;
+pub mod error_trend;
 pub mod event_timeline;
 pub mod field_stats;
 pub mod filtered_log_export;
@@ -28,6 +29,10 @@ pub mod volume_timeline;
 pub use error_timeline::{
     build_error_timeline, ErrorTimeline, ErrorTimelineBucket, ErrorTimelineFilter,
     ErrorTimelineRecord,
+};
+pub use error_trend::{
+    build_error_trend, ErrorTrend, ErrorTrendBucket, ErrorTrendFilter, ErrorTrendPeak,
+    ErrorTrendRecord, ErrorTrendTopError,
 };
 pub use event_timeline::{
     build_event_timeline, parse_window_seconds, render_event_timeline_markdown, EventTimeline,

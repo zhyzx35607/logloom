@@ -8,6 +8,7 @@ use logloom::{
     diagnostic_exports::{build_diagnostic_export, render_markdown},
     error_groups::{error_group_report, ErrorGroupFilter, ErrorGroupReport},
     error_timeline::{build_error_timeline, ErrorTimeline, ErrorTimelineFilter},
+    error_trend::{build_error_trend, ErrorTrendFilter},
     event_timeline::{
         build_event_timeline, parse_window_seconds, render_event_timeline_markdown,
         EventTimelineFilter,
@@ -93,6 +94,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "error-timeline" | "错误时间线") {
         run_error_timeline(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "error-trend" | "错误趋势") {
+        run_error_trend(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "event-timeline" | "事件时间线") {
@@ -978,6 +983,171 @@ fn run_error_timeline(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_error_trend(args: &[String]) -> Result<(), String> {
+    let options = parse_error_trend_options(args)?;
+    if options.help {
+        print_error_trend_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "错误趋势至少需要一个日志文件；运行 `logloom error-trend --help` 查看用法".to_string(),
+        );
+    }
+    if let Some(output_path) = options.output.as_deref() {
+        validate_error_trend_output_path(output_path, &options.files)?;
+    }
+
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let filter = ErrorTrendFilter {
+        window_seconds: options.window_seconds,
+        source: options.source,
+        service: options.service,
+        level: options.level,
+        from: options.from,
+        to: options.to,
+        top: options.top,
+    };
+    let trend = build_error_trend(&store.entries, &filter)
+        .map_err(|error| format!("生成错误趋势失败：{error}"))?;
+    let mut rendered = match options.format.as_deref().unwrap_or("table") {
+        "json" => serde_json::to_string_pretty(&trend)
+            .map_err(|error| format!("序列化错误趋势失败：{error}"))?,
+        "table" => render_error_trend_table(&trend),
+        _ => unreachable!("error-trend parser validates --format"),
+    };
+    if !rendered.ends_with('\n') {
+        rendered.push('\n');
+    }
+
+    if let Some(output) = options.output {
+        std::fs::write(&output, rendered)
+            .map_err(|error| format!("写入错误趋势文件 {} 失败：{error}", output.display()))?;
+        println!("错误趋势已输出到 {}", output.display());
+    } else {
+        print!("{rendered}");
+    }
+    Ok(())
+}
+
+fn render_error_trend_table(trend: &logloom::error_trend::ErrorTrend) -> String {
+    let mut table = String::new();
+    let _ = writeln!(table, "错误趋势（时间窗口：{} 秒）", trend.window_seconds);
+    let _ = writeln!(
+        table,
+        "匹配错误：{} 条 | 已分桶：{} 条 | 无法解析时间戳：{} 条",
+        trend.matched_count, trend.timestamped_count, trend.untimestamped_count
+    );
+    if trend.input_count == 0 {
+        let _ = writeln!(table, "输入日志为空。");
+    } else if trend.matched_count == 0 {
+        let _ = writeln!(
+            table,
+            "没有符合筛选条件的错误记录。输入日志共 {} 条。",
+            trend.input_count
+        );
+    }
+
+    if let Some(peak) = &trend.peak_window {
+        let _ = writeln!(
+            table,
+            "峰值窗口：[{}, {})，{} 条",
+            format_error_timeline_timestamp(peak.bucket_start),
+            format_error_timeline_timestamp(peak.bucket_end),
+            peak.count
+        );
+    } else {
+        let _ = writeln!(table, "峰值窗口：无可分桶的错误记录");
+    }
+
+    let _ = writeln!(table, "\n时间窗口 | 数量 | 首次错误 | 最后错误");
+    let _ = writeln!(table, "--- | ---: | --- | ---");
+    if trend.buckets.is_empty() {
+        let _ = writeln!(table, "无时间窗口数据");
+    } else {
+        for bucket in &trend.buckets {
+            let _ = writeln!(
+                table,
+                "[{}, {}) | {} | {} | {}",
+                format_error_timeline_timestamp(bucket.bucket_start),
+                format_error_timeline_timestamp(bucket.bucket_end),
+                bucket.count,
+                format_error_timeline_timestamp(bucket.first_timestamp),
+                format_error_timeline_timestamp(bucket.last_timestamp)
+            );
+        }
+    }
+
+    let _ = writeln!(table, "\n错误排行");
+    let _ = writeln!(table, "排名 | 级别 | 类型 | 数量 | 首次位置 | 消息");
+    let _ = writeln!(table, "---: | --- | --- | ---: | --- | ---");
+    if trend.top_errors.is_empty() {
+        let _ = writeln!(table, "无匹配错误");
+    } else {
+        for error in &trend.top_errors {
+            let _ = writeln!(
+                table,
+                "{} | {} | {} | {} | {}:{} | {}",
+                error.rank,
+                escape_error_trend_cell(&error.levels.join("/")),
+                escape_error_trend_cell(&error.error_type),
+                error.count,
+                escape_error_trend_cell(&error.first_source),
+                error.first_line_number,
+                escape_error_trend_cell(&error.message)
+            );
+        }
+    }
+
+    if trend.untimestamped_records.is_empty() {
+        let _ = writeln!(table, "\n无法解析时间戳的记录：无");
+    } else {
+        let _ = writeln!(table, "\n无法解析时间戳的记录");
+        let _ = writeln!(table, "位置 | 原始时间戳 | 级别 | 日志内容");
+        let _ = writeln!(table, "--- | --- | --- | ---");
+        for record in &trend.untimestamped_records {
+            let timestamp = record.original_timestamp.as_deref().unwrap_or("(缺失)");
+            let _ = writeln!(
+                table,
+                "{}:{} | {} | {} | {}",
+                escape_error_trend_cell(&record.source),
+                record.line_number,
+                escape_error_trend_cell(timestamp),
+                escape_error_trend_cell(&record.level),
+                escape_error_trend_cell(&record.raw)
+            );
+        }
+    }
+
+    table
+}
+
+fn escape_error_trend_cell(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
 fn parse_error_timeline_options(args: &[String]) -> Result<ErrorTimelineOptions, String> {
     let mut options = ErrorTimelineOptions {
         files: Vec::new(),
@@ -1237,6 +1407,160 @@ fn format_error_timeline_timestamp(timestamp: f64) -> String {
 fn print_error_timeline_help() {
     println!(
         "logloom error-timeline / 错误时间线 — 按固定时间窗口汇总 ERROR、FATAL 和 CRITICAL 日志\n\n用法：\n  logloom error-timeline <日志文件...> [选项]\n  logloom 错误时间线 <日志文件...> [选项]\n\n选项：\n  --window <时间>      时间窗口，默认 5m；按 Unix 时间对齐\n  --source <文件>      仅包含指定来源（兼容 --file、--来源）\n  --service <服务>     仅包含指定服务（兼容 --服务）\n  --level <级别>       仅包含指定错误级别（兼容 --级别）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --format <格式>      输出 json 或 markdown，默认 markdown\n  --json               --format json 的简写\n  --output <路径>      写入指定文件；省略时输出到标准输出\n  -h, --help           显示此帮助\n\n时间窗口示例：30s、5m、2h；时间边界支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。无有效时间戳的匹配记录会单独列出。\n\n示例：\n  logloom error-timeline ./api.log ./worker.log --window 5m\n  logloom 错误时间线 ./app.log --服务 api --from 2026-12-10 --json --输出 ./timeline.json"
+    );
+}
+
+#[derive(Debug)]
+struct ErrorTrendOptions {
+    files: Vec<String>,
+    window_seconds: u64,
+    source: Option<String>,
+    service: Option<String>,
+    level: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    top: usize,
+    format: Option<String>,
+    output: Option<PathBuf>,
+    help: bool,
+}
+
+const DEFAULT_ERROR_TREND_TOP: usize = 5;
+
+fn parse_error_trend_options(args: &[String]) -> Result<ErrorTrendOptions, String> {
+    let mut options = ErrorTrendOptions {
+        files: Vec::new(),
+        window_seconds: parse_window_seconds("5m").expect("default error trend window is valid"),
+        source: None,
+        service: None,
+        level: None,
+        from: None,
+        to: None,
+        top: DEFAULT_ERROR_TREND_TOP,
+        format: None,
+        output: None,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--window" | "--窗口" => {
+                let value = next_value(args, &mut index, argument)?;
+                options.window_seconds = parse_window_seconds(&value)
+                    .map_err(|error| format!("选项 {argument} 无效：{error}"))?;
+            }
+            "--source" | "--file" | "--来源" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空来源"));
+                }
+                options.source = Some(value);
+            }
+            "--service" | "--服务" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空服务名"));
+                }
+                options.service = Some(value);
+            }
+            "--level" | "--级别" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(value);
+            }
+            "--top" | "--前" => {
+                let value = next_value(args, &mut index, argument)?;
+                let count = value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|count| *count > 0)
+                    .ok_or_else(|| format!("选项 {argument} 需要大于 0 的整数"))?;
+                options.top = count;
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "--format" | "--格式" => {
+                let value = next_value(args, &mut index, argument)?
+                    .trim()
+                    .to_ascii_lowercase();
+                set_error_trend_format(&mut options.format, &value)?;
+            }
+            "--json" => set_error_trend_format(&mut options.format, "json")?,
+            "--output" | "--输出" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空文件路径"));
+                }
+                options.output = Some(PathBuf::from(value));
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误趋势选项：{value}\n运行 `logloom error-trend --help` 查看用法"
+                ));
+            }
+            value => options.files.push(value.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    Ok(options)
+}
+
+fn set_error_trend_format(format: &mut Option<String>, value: &str) -> Result<(), String> {
+    if !matches!(value, "json" | "table") {
+        return Err("错误趋势格式必须是 json 或 table".to_string());
+    }
+    if format.as_deref().is_some_and(|existing| existing != value) {
+        return Err("--json 与 --format 指定的输出格式冲突".to_string());
+    }
+    *format = Some(value.to_string());
+    Ok(())
+}
+
+fn validate_error_trend_output_path(
+    output_path: &Path,
+    input_files: &[String],
+) -> Result<(), String> {
+    let overwrites_input = input_files
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .any(|path| same_path(output_path, Path::new(path)));
+    if overwrites_input {
+        return Err(format!(
+            "错误趋势输出文件不能覆盖输入日志：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn print_error_trend_help() {
+    println!(
+        "logloom error-trend / 错误趋势 — 按固定时间窗口统计错误数量变化\n\n用法：\n  logloom error-trend <日志文件...> [选项]\n  logloom 错误趋势 <日志文件...> [选项]\n\n选项：\n  --window <时间>      时间窗口，默认 5m\n  --source <文件>      仅统计指定来源（兼容 --file、--来源）\n  --service <服务>     仅统计指定服务（兼容 --服务）\n  --level <级别>       仅统计指定错误级别（兼容 --级别）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --top <数量>         最多列出指定数量的错误类型和消息，默认 {DEFAULT_ERROR_TREND_TOP}\n  --format <格式>      输出 table 或 json，默认 table\n  --json               输出 JSON\n  --output <路径>      写入指定文件；省略时输出到标准输出\n  -h, --help           显示此帮助\n\n时间窗口示例：30s、5m、2h；时间边界支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。\n\n示例：\n  logloom error-trend ./api.log ./worker.log --window 5m --top 10\n  logloom 错误趋势 ./app.log --级别 FATAL --from 2026-12-10 --json"
     );
 }
 
@@ -3295,12 +3619,12 @@ fn print_help() {
 mod tests {
     use super::{
         error_context_matches, format_error_timeline_timestamp, parse_diagnostic_export_options,
-        parse_error_context_options, parse_error_timeline_options, parse_event_timeline_options,
-        parse_field_stats_options, parse_filtered_log_export_options, parse_options,
-        parse_saved_search_options, render_bookmark_json, render_error_timeline_markdown,
-        render_field_stats_csv, render_field_stats_json, validate_bookmark_export_path,
-        validate_error_timeline_output_path, validate_event_timeline_output_path,
-        validate_field_stats_output_path, Bookmark,
+        parse_error_context_options, parse_error_timeline_options, parse_error_trend_options,
+        parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
+        parse_options, parse_saved_search_options, render_bookmark_json,
+        render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
+        validate_bookmark_export_path, validate_error_timeline_output_path,
+        validate_event_timeline_output_path, validate_field_stats_output_path, Bookmark,
     };
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
@@ -3615,6 +3939,16 @@ mod tests {
         let inputs = vec!["./logs/../api.log".to_string(), "-".to_string()];
         assert!(validate_error_timeline_output_path(Path::new("api.log"), &inputs).is_err());
         assert!(validate_error_timeline_output_path(Path::new("timeline.json"), &inputs).is_ok());
+    }
+
+    #[test]
+    fn error_trend_top_defaults_to_five_and_accepts_an_override() {
+        let defaults = parse_error_trend_options(&["api.log".to_string()]).unwrap();
+        assert_eq!(defaults.top, 5);
+
+        let options =
+            parse_error_trend_options(&["api.log", "--top", "12"].map(str::to_string)).unwrap();
+        assert_eq!(options.top, 12);
     }
 
     #[test]
