@@ -15,7 +15,7 @@ Logloom 是一个本地优先的日志排查工作台。它从命令行读取普
 
 ## 安装与快速开始
 
-需要 Rust 工具链和 Cargo。若尚未安装 Rust，可按照 [rustup 安装指南](https://rustup.rs/) 安装。
+需要 Rust 工具链和 Cargo；运行仓库内的冒烟验证还需要 Python 3。若尚未安装 Rust，可按照 [rustup 安装指南](https://rustup.rs/) 安装。
 
 从源码安装命令行程序
 

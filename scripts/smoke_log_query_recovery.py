@@ -94,6 +94,7 @@ def write_logs(directory: Path) -> tuple[Path, Path, dict[Path, list[str]]]:
             record("ERROR", "database cache failed without recovery token", "api"),
             record("ERROR", "query network timeout without database", "api"),
             record("FATAL", "query-recovery DATABASE unavailable", "api"),
+            record("ERROR", "QUERY-RECOVERY first-term-only", "api"),
         ],
         worker_log: [
             record("ERROR", "QUERY-RECOVERY database pool exhausted", "worker"),
@@ -116,6 +117,13 @@ def read_json_output(result: subprocess.CompletedProcess[str], description: str)
 
 
 def check_cli_query(binary: Path, logs: tuple[Path, Path], rows: dict[Path, list[str]]) -> None:
+    help_output = require_success(run_command(binary, "--help"), "命令行帮助")
+    if "-q, --query <关键词>" not in help_output:
+        raise AssertionError(f"命令行帮助未说明关键词查询：{help_output!r}")
+    invalid_context = run_command(binary, "--context-before", "1")
+    if invalid_context.returncode == 0 or "上下文选项需要搭配 --query、--level、--from 或 --to 筛选条件" not in invalid_context.stderr:
+        raise AssertionError(f"上下文筛选错误提示未列出关键词查询选项：{invalid_context.stderr!r}")
+
     result = run_command(binary, "--query", QUERY, *(str(path) for path in logs))
     output = require_success(result, "普通命令行关键词查询")
     expected = [
