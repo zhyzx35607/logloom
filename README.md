@@ -137,6 +137,38 @@ logloom --check ./app.log
 
 手动查询请求时间线时，默认按编号精确匹配 JSON 中的 `request_id`、`trace_id` 字段，以及普通文本中明确标注的 `request_id=`、`trace_id=` 等键值；可以指定标识类型或使用正则提取。相似值例如 `demo-order-101` 和 `demo-order-1010` 会分别处理，JSON 消息正文中偶然出现的编号不会自动关联。请求上下文视图则只查找 JSON 对象中类型和值都相同的 `request_id` 或 `trace_id` 字段，不会把纯文本键值行或另一种标识类型混入。
 
+### 通过时间轴定位异常高峰
+
+普通启动网页工作台即可使用“日志时间轴”，不需要额外的子命令或启动选项。
+
+- 粒度可选“自动”“分钟”“小时”；自动模式在可识别时间跨度不超过 6 小时（含）时使用分钟，否则使用小时。柱高表示日志量，红色部分表示异常日志量。
+- 时间轴按当前关键词、级别、来源和字段条件统计，不随开始、结束时间筛选缩短，因此选中时段后仍可切换到其他高峰。时间桶按 UTC 分钟或小时边界对齐，采用左闭右开区间，并保留首末时间桶之间的空桶。
+- 点击有日志的时间柱，会保留关键词、级别、来源及字段筛选，切换到对应时段的结果，并定位、展开该桶首条异常的原始上下文；没有异常时定位首条日志。可以直接点击另一根时间柱切换时段。
+- 点击“清除时间范围”会恢复选中时间柱前的起止时间，不会清空其他筛选；若此前未设起止时间，则回到原来的全部时间范围。
+- 缺失或无法解析时间戳的记录不会被塞入任何时间桶，而会单独计数。点击“查看未识别时间戳”可查看这些原始记录，再次点击可退出；该入口保留其他筛选，但不应用起止时间。
+
+也可以点击“级别统计与异常峰值”中的“时间段峰值”卡片，跳转到对应时段和主要级别的原始日志。
+
+在仓库根目录可复制运行以下样例。它包含两个异常高峰、一条正常日志，以及两条没有可解析时间戳的记录：
+
+```sh
+demo_file="$(mktemp "${TMPDIR:-/tmp}/logloom-time-spike.XXXXXX")"
+cat > "$demo_file" <<'EOF'
+{"timestamp":"2026-12-14T10:00:01Z","level":"ERROR","message":"demo-spike database failure one"}
+{"timestamp":"2026-12-14T10:00:05Z","level":"ERROR","message":"demo-spike database failure two"}
+{"timestamp":"2026-12-14T10:00:59.999999999Z","level":"ERROR","message":"demo-spike database failure three"}
+{"timestamp":"2026-12-14T10:01:00Z","level":"INFO","message":"demo-spike recovery started"}
+{"timestamp":"2026-12-14T10:03:01Z","level":"ERROR","message":"demo-spike upstream timeout one"}
+{"timestamp":"2026-12-14T10:03:05Z","level":"ERROR","message":"demo-spike upstream timeout two"}
+{"timestamp":"not-a-timestamp","level":"INFO","message":"invalid timestamp row"}
+{"level":"INFO","message":"missing timestamp row"}
+EOF
+cargo run --release -- "$demo_file" --no-open
+rm -f "$demo_file"
+```
+
+打开终端打印的本机地址，将时间轴粒度设为“分钟”，搜索 `demo-spike`，应有 6 条结果。依次点击包含 3 条和 2 条异常的时间柱，结果应分别收窄到 3 条和 2 条，关键词保持不变；点击“清除时间范围”后恢复为 6 条。第一个高峰应包含 `10:00:59.999999999Z` 的异常，但不包含恰在下一桶起点 `10:01:00Z` 的正常日志。清空关键词，再点击“查看未识别时间戳”，可看到两条未参与分桶的记录。时间桶按 UTC 对齐，界面时间标签按浏览器本地时区显示。完成后按 `Ctrl-C` 停止服务，最后一行会删除临时样例文件。
+
 ## 实时查看与实时筛选
 
 实时查看由“输入端持续接收”和“网页端轮询展示”两部分组成。启动工作台后，文件会先载入当前内容；后台随后约每 400 毫秒检查文件是否有追加内容，只把已经写完整换行的记录加入索引。网页开始实时追踪后，约每 1.2 秒通过 `/api/tail` 查询新增记录。文件被截断后会从头读取，来源和原始行号仍会保留在结果中。

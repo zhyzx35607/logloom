@@ -158,7 +158,8 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .timeline-tools .quiet-button.active { border-color: #9bb5ed; color: #2f5fc5; background: #edf3ff; }
 .timeline-tools .quiet-button:disabled { cursor: default; opacity: .55; }
 #timeline-untimestamped-count { color: inherit; font-family: var(--mono); }
-.timeline-chart { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); grid-template-rows: 1fr; grid-auto-flow: column; grid-auto-columns: 28px; align-items: end; gap: 5px; height: 108px; padding: 10px 3px 0; overflow-x: auto; scrollbar-width: thin; }
+.timeline-summary { margin: 9px 0 0; color: #8791a0; font-size: 9px; line-height: 1.6; }
+.timeline-chart { display: grid; grid-template-columns: repeat(24, minmax(26px, 1fr)); grid-template-rows: 1fr; grid-auto-flow: column; grid-auto-columns: 28px; align-items: end; gap: 5px; height: 125px; padding: 10px 3px 0; overflow-x: auto; scrollbar-width: thin; }
 .timeline-bucket { display: flex; min-width: 0; height: 100%; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; padding: 0; border: 0; color: #a5adba; background: transparent; }
 .timeline-bucket:disabled { cursor: default; }
 .timeline-bucket:not(:disabled):hover .timeline-bar { background: #5e86dd; }
@@ -167,6 +168,7 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .timeline-bar { position: relative; display: block; width: min(100%, 24px); min-height: 0; border-radius: 3px 3px 1px 1px; background: #88a7e9; transition: height .2s, background .15s; }
 .timeline-errors { position: absolute; right: 0; bottom: 0; left: 0; border-radius: inherit; background: #d77e78; }
 .timeline-bucket-label { font-family: var(--mono); font-size: 8px; line-height: 1; }
+.timeline-bucket-errors { color: #b95f58; font-size: 8px; line-height: 1; white-space: nowrap; }
 .timeline-legend { display: flex; align-items: center; gap: 12px; padding: 1px 3px 7px; color: #8c96a4; font-size: 8px; }
 .timeline-legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .timeline-legend-swatch { width: 8px; height: 8px; border-radius: 2px; background: #88a7e9; }
@@ -572,7 +574,7 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
   .field-stats-heading { align-items: flex-start; flex-direction: column; }
   .field-stats-export { align-self: flex-end; }
   .timeline-tools { justify-content: flex-start; }
-  .timeline-chart { grid-template-columns: repeat(12, minmax(14px, 1fr)); grid-auto-columns: 22px; gap: 3px; height: 93px; padding-right: 0; padding-left: 0; }
+  .timeline-chart { grid-template-columns: repeat(12, minmax(26px, 1fr)); grid-auto-columns: 28px; gap: 3px; height: 110px; padding-right: 0; padding-left: 0; }
   .timeline-bar-track { height: 64px; }
   .timeline-bucket-label { font-size: 7px; }
   .level-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
