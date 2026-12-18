@@ -600,7 +600,7 @@ id,source,line_number,timestamp,level,message,raw,fields
 
 - 先用关键词、级别、来源、时间和 JSON 字段筛选，再点击一条实际匹配结果的“查看上下文”，展开同一来源文件中该行前后的原始日志。标记的当前行是筛选命中；前后行只是邻近上下文，不一定符合筛选条件。收起上下文不会清除筛选条件或结果。结果卡和上下文保留来源及原文件行号，行号表示原始位置，不是筛选后的序号。若原日志已轮转或替换，或来源文件无法读取，前后文可能不完整；请确认载入的是正确且可读取的日志文件。
 - “导出 JSONL”“导出 CSV”和“导出诊断片段”都使用当前筛选条件；导出的是全部匹配记录，不受“加载更多结果”分页影响。诊断片段的“前文”和“后文”行数可以在导出窗口中单独设置。
-- 请求标识可以点击“请求上下文”，请求轨迹面板查询成功后可以点击“导出文本”，下载包含时间、来源、原始行号和原始内容的纯文本轨迹。
+- 请求标识可以点击“请求上下文”，请求轨迹面板查询成功后可以点击“导出文本”，下载包含时间、服务名、级别、来源、原始行号和原始内容的纯文本轨迹。
 - 错误分组中的“原始日志上下文”和结果卡中的来源、行号可以用来回到输入文件；这些入口查看的是原始日志位置，不是按时间排序后的序号。
 
 需要复制到终端继续排查时，可以使用与网页结果对应的命令
@@ -723,14 +723,26 @@ HTML 会包含匹配的日志内容和来源信息，因此应按原始日志的
 
 串联多个文件中的请求轨迹
 
+工作台结果页的“按请求编号查看跨文件轨迹”会查询当前已载入的日志。输入 `request_id` 或 `trace_id` 后可选择自动匹配或指定编号类型，也可填写文本提取正则；日志结果中的 JSON 请求标识也可以直接打开关联轨迹。每条轨迹记录会显示服务名（从 `service` 或 `service.name` 字段读取）、级别、时间戳、来源和原始行号，可展开原始日志并跳回原文件查看上下文。查询成功后可导出文本，导出内容同样保留服务名、级别、时间、来源行号及原始日志。
+
+命令行 `request-trail` 可查询指定的一个或多个文件，并输出文本或 JSON。它与上文的 `trace` 命令不同：`trace` 可生成独立 HTML 报告，`request-trail` 用于终端查询和结构化 JSON 输出。以下示例使用仓库中的样例日志：
+
 ```sh
-logloom request-trail req-42 ./api.log ./worker.log
+logloom request-trail demo-order-205 examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
 logloom request-trail trace-17 ./api.log ./jobs.log --kind trace_id --json
 logloom request-trail trace-17 ./api.log ./jobs.log \
   --pattern 'trace[=: ]+([A-Za-z0-9-]+)'
 ```
 
-默认识别 JSON 中的 `request_id`、`trace_id` 字段，以及文本中的 `request_id=`、`trace_id=`、`request=` 和 `trace=` 等键值写法。带时间事件按时间排列，无时间事件单独列出，不推断先后关系。
+默认按编号精确匹配 JSON 的 `request_id`、`trace_id` 字段，以及文本中明确标注的 `request_id=`、`trace_id=`、`request=` 和 `trace=` 等键值。用 `--kind request_id` 或 `--kind trace_id` 可限定标识类型，避免两个类型的同值编号混在一起；`--pattern` 用于从非标准文本中提取编号，有捕获组时取第一个捕获组，否则取完整匹配，且不能与 `--kind` 同用。`--json` 会以 JSON 输出事件及来源行号。
+
+有可识别时间的匹配事件按时间升序排列，每条记录显示距上一条有时间事件的间隔；缺少可识别时间的记录单独列出，不参与排序。观测时间跨度是最早与最晚可识别时间戳之差，并不代表请求的准确耗时；无时间记录也无法据此推断先后关系。网页“导出文本”会导出当前编号的时间线，保留事件时间、服务名、来源行号、级别、原始日志及无时间记录。
+
+用真实 CLI 和本机 Chromium 验证跨文件查询、排序及网页下载导出（需安装 Python Playwright，并使用已有 Chromium）：
+
+```sh
+bash scripts/smoke_log_correlation.sh
+```
 
 查看指定来源和行号的上下文
 

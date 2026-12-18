@@ -38,17 +38,17 @@ def target_directory():
 def make_logs(directory):
     logs = {
         "api.jsonl": [
-            {"timestamp": "2026-12-15T10:00:03Z", "level": "INFO", "request_id": REQUEST_ID, "message": "API_EVENT_MARKER received"},
-            {"timestamp": "2026-12-15T10:00:04Z", "level": "INFO", "request_id": f"{REQUEST_ID}0", "message": "NEAR_MATCH_MARKER must stay separate"},
-            {"timestamp": "2026-12-15T10:00:02Z", "level": "INFO", "request_id": REQUEST_ID, "message": "TIED_API_MARKER stable first"},
-            {"level": "WARN", "request_id": REQUEST_ID, "message": "UNDATED_MARKER no timestamp"},
+            {"timestamp": "2026-12-15T10:00:03Z", "level": "INFO", "request_id": REQUEST_ID, "service": "gateway", "message": "API_EVENT_MARKER received"},
+            {"timestamp": "2026-12-15T10:00:04Z", "level": "INFO", "request_id": f"{REQUEST_ID}0", "service": "gateway", "message": "NEAR_MATCH_MARKER must stay separate"},
+            {"timestamp": "2026-12-15T10:00:02Z", "level": "INFO", "request_id": REQUEST_ID, "service": "gateway", "message": "TIED_API_MARKER stable first"},
+            {"level": "WARN", "request_id": REQUEST_ID, "service": "gateway", "message": "UNDATED_MARKER no timestamp"},
         ],
         "worker.jsonl": [
-            {"timestamp": "2026-12-15T10:00:01Z", "level": "INFO", "request_id": REQUEST_ID, "message": "WORKER_EVENT_MARKER accepted"},
-            {"timestamp": "2026-12-15T10:00:02Z", "level": "WARN", "request_id": REQUEST_ID, "message": "TIED_WORKER_MARKER stable second"},
+            {"timestamp": "2026-12-15T10:00:01Z", "level": "INFO", "request_id": REQUEST_ID, "service": "orders", "message": "WORKER_EVENT_MARKER accepted"},
+            {"timestamp": "2026-12-15T10:00:02Z", "level": "WARN", "request_id": REQUEST_ID, "service": "orders", "message": "TIED_WORKER_MARKER stable second"},
         ],
         "trace.jsonl": [
-            {"timestamp": "2026-12-15T10:00:05Z", "level": "INFO", "trace_id": REQUEST_ID, "message": "TRACE_ONLY_MARKER different field"},
+            {"timestamp": "2026-12-15T10:00:05Z", "level": "INFO", "trace_id": REQUEST_ID, "service": "payments", "message": "TRACE_ONLY_MARKER different field"},
         ],
     }
     paths = []
@@ -77,12 +77,36 @@ def run_cli(binary, paths, raw_lines):
         (paths[1], 2, "TIED_WORKER_MARKER"),
         (paths[0], 1, "API_EVENT_MARKER"),
     ]
+    expected_metadata = [("orders", "INFO"), ("gateway", "INFO"), ("orders", "WARN"), ("gateway", "INFO")]
     events = timeline["events"]
     observed = [(Path(event["source"]), event["line_number"]) for event in events]
     assert observed == [(path, line) for path, line, _ in expected], f"CLI 来源、行号或稳定排序错误：{observed}"
     assert all(marker in event["raw"] for event, (_, _, marker) in zip(events, expected)), "CLI 原始日志内容错误"
+    assert [(event["service"], event["level"]) for event in events] == expected_metadata, "CLI JSON 服务或级别错误"
     assert [event["raw"] for event in timeline["undated_events"]] == [raw_lines[paths[0]][3]], "CLI 无时间记录错误"
+    assert (timeline["undated_events"][0]["service"], timeline["undated_events"][0]["level"]) == ("gateway", "WARN"), "CLI JSON 无时间事件服务或级别错误"
     assert all(REQUEST_ID + "0" not in event["raw"] for event in events + timeline["undated_events"]), "CLI 混入相似编号"
+
+    human = subprocess.run(
+        [str(binary), "request-timeline", REQUEST_ID, *map(str, paths), "--kind", "request_id"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    human_positions = []
+    for (path, line, marker), (service, level) in zip(expected, expected_metadata):
+        raw = raw_lines[path][line - 1]
+        raw_position = human.index(f"  {raw}")
+        metadata = human[raw_position - 1]
+        assert f"{path}:{line} 服务={service} [{level}]" in metadata, f"CLI 文本事件服务或级别错误：{metadata}"
+        assert marker in human[raw_position], f"CLI 文本事件原始日志错误：{human[raw_position]}"
+        human_positions.append(raw_position)
+    assert human_positions == sorted(human_positions), "CLI 文本事件未按时间稳定排序"
+    undated_raw = f"  {raw_lines[paths[0]][3]}"
+    undated_position = human.index(undated_raw)
+    assert f"{paths[0]}:4 服务=gateway [WARN]" in human[undated_position - 1], "CLI 文本无时间事件服务或级别错误"
+    assert "NEAR_MATCH_MARKER" not in "\n".join(human), "CLI 文本混入相似编号"
 
     trace = subprocess.run(
         [str(binary), "request-timeline", REQUEST_ID, *map(str, paths), "--kind", "trace_id", "--json"],
@@ -94,7 +118,8 @@ def run_cli(binary, paths, raw_lines):
     trace_timeline = json.loads(trace.stdout)
     assert len(trace_timeline["events"]) == 1, "CLI 未按所选 trace_id 字段筛选"
     assert trace_timeline["events"][0]["raw"] == raw_lines[paths[2]][0]
-    print("CLI 通过：字段精确匹配、相似编号隔离、稳定时间顺序、来源行号和无时间记录。")
+    assert (trace_timeline["events"][0]["service"], trace_timeline["events"][0]["level"]) == ("payments", "INFO"), "CLI trace_id 服务或级别错误"
+    print("CLI 通过：字段精确匹配、相似编号隔离、稳定时间顺序、服务/级别、来源行号和原始日志。")
 
 
 def start_server(binary, paths, timeout):
@@ -170,6 +195,7 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
             dated = page.locator(".request-trail-event:not(.undated)")
             undated = page.locator(".request-trail-event.undated")
             expected = [(paths[1], 1), (paths[0], 3), (paths[1], 2), (paths[0], 1)]
+            expected_metadata = [("orders", "INFO"), ("gateway", "INFO"), ("orders", "WARN"), ("gateway", "INFO")]
             locations = [f"{path} · 第 {line} 行" for path, line in expected] + [f"{paths[0]} · 第 4 行"]
             if events.locator(".request-trail-location").all_text_contents() != locations:
                 raise AssertionError("网页来源、原始行号或稳定顺序错误")
@@ -177,13 +203,48 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
                 raw_lines[path][line - 1] for path, line in expected
             ]:
                 raise AssertionError("网页时间线原始行不匹配")
+            for card, (service, level) in zip(dated.all(), expected_metadata):
+                if card.locator(".request-trail-service").inner_text() != f"服务：{service}":
+                    raise AssertionError("网页事件卡片服务错误")
+                if card.locator(".level-badge").inner_text() != level:
+                    raise AssertionError("网页事件卡片级别错误")
             if undated.count() != 1 or undated.locator(".request-trail-raw").text_content() != raw_lines[paths[0]][3]:
                 raise AssertionError("网页无时间事件未单独保留")
+            if undated.locator(".request-trail-service").inner_text() != "服务：gateway" or undated.locator(".level-badge").inner_text() != "WARN":
+                raise AssertionError("网页无时间事件卡片服务或级别错误")
             if any("NEAR_MATCH_MARKER" in card.locator(".request-trail-raw").text_content() for card in events.all()):
                 raise AssertionError("网页时间线混入相似编号")
             if "不参与时间排序" not in undated.locator(".request-trail-interval").inner_text():
                 raise AssertionError("网页未标明无时间事件不参与排序")
             page.screenshot(path=str(screenshots_dir / "request-timeline.png"), full_page=True)
+
+            with page.expect_download() as download_info:
+                page.locator("#request-trail-export").click()
+            download = download_info.value
+            expected_filename = f"请求轨迹-{REQUEST_ID}.txt"
+            if download.suggested_filename != expected_filename:
+                raise AssertionError(f"网页导出文件名错误：{download.suggested_filename}")
+            export_path = screenshots_dir / expected_filename
+            download.save_as(str(export_path))
+            exported = export_path.read_text(encoding="utf-8")
+            exported_raw = [raw_lines[path][line - 1] for path, line in expected]
+            raw_positions = [exported.index(f"  {raw}") for raw in exported_raw]
+            if raw_positions != sorted(raw_positions):
+                raise AssertionError("导出文本未按时间顺序排列原始日志")
+            export_metadata = [
+                (paths[1], 1, "INFO", "orders"),
+                (paths[0], 3, "INFO", "gateway"),
+                (paths[1], 2, "WARN", "orders"),
+                (paths[0], 1, "INFO", "gateway"),
+            ]
+            if not exported.startswith(f"请求编号：{REQUEST_ID}\n"):
+                raise AssertionError("导出文本缺少当前请求编号")
+            if any(f"{source}:{line} · {level} · 服务：{service}" not in exported for source, line, level, service in export_metadata):
+                raise AssertionError("导出文本缺少事件来源、行号、级别或服务")
+            if f"[无时间] {paths[0]}:4 · WARN · 服务：gateway\n  {raw_lines[paths[0]][3]}" not in exported:
+                raise AssertionError("导出文本未保留无时间事件")
+            if "NEAR_MATCH_MARKER" in exported:
+                raise AssertionError("导出文本混入相似请求编号")
 
             raw_details = events.first.locator("details.request-trail-raw-details")
             raw_text = raw_details.locator(".request-trail-raw")
@@ -210,8 +271,9 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
             page.get_by_text("已定位到原始日志行，并载入前后上下文。", exact=True).wait_for()
             context = page.locator("#results-list .log-card .context-content").first
             context.get_by_text("API_EVENT_MARKER", exact=False).wait_for()
-            if context.locator(".context-raw").all_text_contents() != raw_lines[paths[0]]:
-                raise AssertionError("网页展开的来源上下文原文错误")
+            context_raw = context.locator(".result-context-raw").all_text_contents()
+            if context_raw != raw_lines[paths[0]]:
+                raise AssertionError(f"网页展开的来源上下文原文错误：实际={context_raw!r}，期望={raw_lines[paths[0]]!r}")
             if page.locator("#results-list .log-card .log-line").inner_text() != "#1":
                 raise AssertionError("网页原文展开定位的文件行号错误")
             page.screenshot(path=str(screenshots_dir / "request-timeline-context.png"), full_page=True)
@@ -226,7 +288,8 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
             raise
         finally:
             browser.close()
-    print("浏览器通过：时间顺序、来源行号、字段选择、相似编号隔离及原文展开。")
+    print("浏览器通过：时间顺序、来源行号、字段选择、相似编号隔离、原文展开及时间线下载导出。")
+    print(f"导出通过：{expected_filename}，包含排序后的级别/来源/行号/原文和无时间事件。")
 
 
 def main():

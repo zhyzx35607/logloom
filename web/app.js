@@ -1723,6 +1723,7 @@
 
   function renderRequestTrailEvent(event, undated = false) {
     const level = event.level || '未知';
+    const service = event.service || '未知服务';
     const location = `${event.source || '日志'} · 第 ${event.line_number ?? '—'} 行`;
     const time = undated ? '缺少可识别时间' : formatTimestamp(event.timestamp);
     const interval = undated
@@ -1731,7 +1732,7 @@
         ? '首条可识别时间'
         : `距上一事件 ${formatRequestInterval(event.interval_seconds)}`;
     return `<article class="request-trail-event${undated ? ' undated' : ''}">
-      <div class="request-trail-event-meta"><span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span><span class="request-trail-time">${escapeHtml(time)}</span><span class="request-trail-interval">${escapeHtml(interval)}</span></div>
+      <div class="request-trail-event-meta"><span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span><span class="request-trail-time">${escapeHtml(time)}</span><span class="request-trail-interval">${escapeHtml(interval)}</span><span class="request-trail-service">服务：${escapeHtml(service)}</span></div>
       <div class="request-trail-location">${escapeHtml(location)}</div>
       <details class="request-trail-raw-details">
         <summary>展开原始日志</summary>
@@ -1797,14 +1798,14 @@
       const interval = event.interval_seconds === null || event.interval_seconds === undefined
         ? '首条可识别时间'
         : `距上一事件 ${formatRequestInterval(event.interval_seconds)}`;
-      lines.push(`[${formatTimestamp(event.timestamp)}] ${interval} · ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'}`);
+      lines.push(`[${formatTimestamp(event.timestamp)}] ${interval} · ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'} · 服务：${event.service || '未知服务'}`);
       lines.push(`  ${event.raw || event.message || ''}`);
     }
     lines.push('', '缺少可识别时间的事件（未参与排序）：');
     const undated = asArray(trail.undated_events);
     if (!undated.length) lines.push('（无）');
     for (const event of undated) {
-      lines.push(`[无时间] ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'}`);
+      lines.push(`[无时间] ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'} · 服务：${event.service || '未知服务'}`);
       lines.push(`  ${event.raw || event.message || ''}`);
     }
     const filenameId = String(trail.request_id || '请求').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 80);

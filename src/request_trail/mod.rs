@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RequestEvent {
     /// 用于跳回现有日志上下文视图的条目编号。
     pub id: usize,
@@ -21,6 +21,54 @@ pub struct RequestEvent {
     pub fields: BTreeMap<String, String>,
     /// 与上一条有时间事件的间隔秒数。
     pub interval_seconds: Option<f64>,
+}
+
+impl RequestEvent {
+    /// 从展平后的服务字段中提取服务名称。
+    pub fn service(&self) -> Option<&str> {
+        self.fields
+            .iter()
+            .filter(|(key, _)| {
+                key.eq_ignore_ascii_case("service") || key.eq_ignore_ascii_case("service.name")
+            })
+            .map(|(_, value)| value.trim())
+            .find(|value| !value.is_empty())
+    }
+}
+
+impl Serialize for RequestEvent {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        #[derive(Serialize)]
+        struct SerializedRequestEvent<'a> {
+            id: usize,
+            source: &'a str,
+            line_number: usize,
+            timestamp: &'a Option<String>,
+            level: &'a Option<String>,
+            message: &'a str,
+            raw: &'a str,
+            fields: &'a BTreeMap<String, String>,
+            service: Option<&'a str>,
+            interval_seconds: Option<f64>,
+        }
+
+        SerializedRequestEvent {
+            id: self.id,
+            source: &self.source,
+            line_number: self.line_number,
+            timestamp: &self.timestamp,
+            level: &self.level,
+            message: &self.message,
+            raw: &self.raw,
+            fields: &self.fields,
+            service: self.service(),
+            interval_seconds: self.interval_seconds,
+        }
+        .serialize(serializer)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -207,6 +255,31 @@ mod tests {
         assert_eq!(trail.events.len(), 0);
         assert_eq!(trail.undated_events.len(), 1);
         assert_eq!(trail.undated_events[0].line_number, 1);
+    }
+
+    #[test]
+    fn serializes_service_names_for_events_from_multiple_sources() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-10T10:00:01Z","request_id":"r-7","service":{"name":"api"},"message":"accepted"}"#,
+        );
+        store.append_line(
+            "worker.log",
+            1,
+            r#"{"timestamp":"2026-12-10T10:00:02Z","request_id":"r-7","service":"worker","message":"finished"}"#,
+        );
+
+        let trail = build_request_trail(&store, "r-7", None).unwrap();
+        let serialized = serde_json::to_value(&trail).unwrap();
+
+        assert_eq!(trail.events[0].service(), Some("api"));
+        assert_eq!(trail.events[1].service(), Some("worker"));
+        assert_eq!(serialized["events"][0]["service"], "api");
+        assert_eq!(serialized["events"][1]["service"], "worker");
+        assert_eq!(trail.events[0].source, "api.log");
+        assert_eq!(trail.events[1].source, "worker.log");
     }
 
     #[test]
