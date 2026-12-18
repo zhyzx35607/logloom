@@ -74,6 +74,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_error_window_compare(&args[1..])?;
         return Ok(true);
     }
+    if matches!(command, "error-log-compare" | "错误日志对比") {
+        run_error_log_compare(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "request" | "请求") {
         run_request(&args[1..])?;
         return Ok(true);
@@ -971,6 +975,162 @@ fn error_window_change_label(kind: logloom::log_comparison::ErrorWindowChangeKin
 fn print_error_window_compare_help() {
     println!(
         "logloom error-window-compare — 比较两个时间窗口内的错误组\n\n用法：\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n\n参数：\n  --before-from <时间>  之前窗口的起始时间（包含）\n  --before-to <时间>    之前窗口的结束时间（包含）\n  --after-from <时间>   之后窗口的起始时间（包含）\n  --after-to <时间>     之后窗口的结束时间（包含）\n  --json                以 JSON 输出，保留两侧错误组及原始日志行\n  -h, --help            显示此帮助\n\n示例：\n  logloom error-window-compare ./app.log --before-from 2026-12-10 --before-to 2026-12-10 --after-from 2026-12-11 --after-to 2026-12-11 --json"
+    );
+}
+
+fn run_error_log_compare(args: &[String]) -> Result<(), String> {
+    let mut files = Vec::new();
+    let mut json_output = false;
+    let mut output = None;
+    let mut help = false;
+    let mut index = 0;
+
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => help = true,
+            "--json" => json_output = true,
+            "--output" | "-o" => {
+                if output.is_some() {
+                    return Err("选项 --output 只能指定一次".to_string());
+                }
+                output = Some(PathBuf::from(next_value(args, &mut index, "--output")?));
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误日志对比选项：{value}\n运行 `logloom error-log-compare --help` 查看用法"
+                ));
+            }
+            value => files.push(value.to_string()),
+        }
+        index += 1;
+    }
+
+    if help {
+        print_error_log_compare_help();
+        return Ok(());
+    }
+    if files.len() != 2 {
+        return Err(
+            "错误日志对比需要恰好两份日志：发布前文件和发布后文件；运行 `logloom error-log-compare --help` 查看用法"
+                .to_string(),
+        );
+    }
+    if json_output && output.is_some() {
+        return Err("--json 与 --output 不能同时使用".to_string());
+    }
+
+    let mut before = LogStore::new();
+    before
+        .load_path(Path::new(&files[0]))
+        .map_err(|error| format!("读取发布前日志文件 {} 失败：{error}", files[0]))?;
+    let mut after = LogStore::new();
+    after
+        .load_path(Path::new(&files[1]))
+        .map_err(|error| format!("读取发布后日志文件 {} 失败：{error}", files[1]))?;
+    let comparison = logloom::log_comparison::compare_error_logs(
+        &files[0],
+        &before.entries,
+        &files[1],
+        &after.entries,
+    );
+
+    let report = serde_json::to_string_pretty(&comparison)
+        .map_err(|error| format!("序列化错误日志对比结果失败：{error}"))?;
+    if let Some(path) = output {
+        fs::write(&path, &report)
+            .map_err(|error| format!("写入错误日志对比报告 {} 失败：{error}", path.display()))?;
+        println!("错误日志对比报告已导出：{}", path.display());
+        print_error_log_comparison_summary(&comparison);
+    } else if json_output {
+        println!("{report}");
+    } else {
+        print_error_log_comparison(&comparison);
+    }
+    Ok(())
+}
+
+fn print_error_log_comparison_summary(comparison: &logloom::log_comparison::ErrorLogComparison) {
+    println!(
+        "错误组变化：新增 {}，消失 {}，次数增加 {}，次数减少 {}，未变化 {}",
+        comparison.counts.added,
+        comparison.counts.removed,
+        comparison.counts.increased,
+        comparison.counts.decreased,
+        comparison.counts.unchanged
+    );
+}
+
+fn print_error_log_comparison(comparison: &logloom::log_comparison::ErrorLogComparison) {
+    for (label, side) in [
+        ("发布前", &comparison.before),
+        ("发布后", &comparison.after),
+    ] {
+        let time_range = match (
+            side.timestamp_range.earliest.as_deref(),
+            side.timestamp_range.latest.as_deref(),
+        ) {
+            (Some(earliest), Some(latest)) => format!("{earliest} 至 {latest}"),
+            _ => "无可识别时间戳".to_string(),
+        };
+        let recognized_non_errors = side
+            .record_count
+            .saturating_sub(side.error_record_count + side.unrecognized_records);
+        println!(
+            "{label}：{}；时间范围：{}；共 {} 条记录，其中错误 {} 条、其他已识别级别 {} 条、未识别级别 {} 条",
+            side.source,
+            time_range,
+            side.record_count,
+            side.error_record_count,
+            recognized_non_errors,
+            side.unrecognized_records
+        );
+    }
+    print_error_log_comparison_summary(comparison);
+    println!("次数变化仅反映原始记录数，不代表错误率变化，也不推断发布导致故障。未识别级别的记录已计入总记录数，但未纳入错误分组。");
+
+    for row in &comparison.rows {
+        println!(
+            "\n[{}] [{}] {}（发布前 {} 次 → 发布后 {} 次，差值 {:+}）",
+            error_log_change_label(row.kind),
+            row.level,
+            row.normalized_key,
+            row.before_count,
+            row.after_count,
+            row.delta
+        );
+        for (label, group) in [
+            ("发布前", row.before.as_ref()),
+            ("发布后", row.after.as_ref()),
+        ] {
+            if let Some(group) = group {
+                for entry in group.entries.iter().take(3) {
+                    println!(
+                        "  {label} {}:{} | {}",
+                        entry.source, entry.line_number, entry.raw
+                    );
+                }
+                if group.entries.len() > 3 {
+                    println!("  {label} 另有 {} 条相同分组记录", group.entries.len() - 3);
+                }
+            }
+        }
+    }
+}
+
+fn error_log_change_label(kind: logloom::log_comparison::ErrorLogChangeKind) -> &'static str {
+    use logloom::log_comparison::ErrorLogChangeKind;
+    match kind {
+        ErrorLogChangeKind::Added => "新增",
+        ErrorLogChangeKind::Removed => "消失",
+        ErrorLogChangeKind::Increased => "次数增加",
+        ErrorLogChangeKind::Decreased => "次数减少",
+        ErrorLogChangeKind::Unchanged => "未变化",
+    }
+}
+
+fn print_error_log_compare_help() {
+    println!(
+        "logloom error-log-compare — 对比发布前后的错误分组\n\n用法：\n  logloom error-log-compare <发布前日志> <发布后日志> [--json | --output <报告路径>]\n  logloom 错误日志对比 <发布前日志> <发布后日志> [--json | --output <报告路径>]\n\n结果复用现有日志解析和错误分组规则，列出新增、消失、次数变化最大的错误及两侧样例、来源和行号。未识别级别的记录计入记录总数并单独说明。次数变化是原始记录数变化，不代表错误率变化，也不自动推断发布导致故障。\n\n选项：\n  --json              将完整对比报告输出为 JSON\n  --output <路径>     将完整 JSON 报告写入文件，并在终端显示变化摘要（兼容 -o）\n  -h, --help          显示此帮助\n\n示例：\n  logloom error-log-compare ./发布前.log ./发布后.log\n  logloom error-log-compare ./发布前.log ./发布后.log --output ./对比报告.json"
     );
 }
 

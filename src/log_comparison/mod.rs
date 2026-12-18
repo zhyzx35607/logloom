@@ -92,6 +92,66 @@ pub struct ComparisonWindow {
     pub to: String,
 }
 
+/// 有效时间戳范围，值保留日志中的原始表示。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ErrorLogTimestampRange {
+    pub earliest: Option<String>,
+    pub latest: Option<String>,
+}
+
+/// 单侧日志的记录计数和时间范围。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ErrorLogComparisonSide {
+    pub source: String,
+    pub record_count: usize,
+    pub error_record_count: usize,
+    pub unrecognized_records: usize,
+    pub timestamp_range: ErrorLogTimestampRange,
+}
+
+/// 两份错误日志对比中的变化类型。
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ErrorLogChangeKind {
+    Added,
+    Removed,
+    Increased,
+    Decreased,
+    Unchanged,
+}
+
+/// 按变化类型汇总的错误指纹数量。
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct ErrorLogChangeCounts {
+    pub added: usize,
+    pub removed: usize,
+    pub increased: usize,
+    pub decreased: usize,
+    pub unchanged: usize,
+}
+
+/// 一个错误指纹在对比两侧的计数和分组详情。
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorLogComparisonRow {
+    pub kind: ErrorLogChangeKind,
+    pub level: String,
+    pub normalized_key: String,
+    pub before_count: usize,
+    pub after_count: usize,
+    pub delta: isize,
+    pub before: Option<ErrorGroup>,
+    pub after: Option<ErrorGroup>,
+}
+
+/// 两份错误日志的指纹变化和各自汇总信息。
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorLogComparison {
+    pub before: ErrorLogComparisonSide,
+    pub after: ErrorLogComparisonSide,
+    pub counts: ErrorLogChangeCounts,
+    pub rows: Vec<ErrorLogComparisonRow>,
+}
+
 /// 错误指纹在两个时间窗口之间的出现次数变化。
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -159,6 +219,161 @@ pub struct ErrorWindowComparison {
     pub counts: ErrorWindowChangeCounts,
     /// 按级别和规范化键排序的指纹比较行。
     pub rows: Vec<ErrorWindowComparisonRow>,
+}
+
+/// Compare error fingerprints across two independently parsed log sources.
+///
+/// Error groups use the default [`ErrorGroupFilter`] and preserve their source
+/// entries, including source names and line numbers. Timestamp ranges include
+/// valid timestamps from every record, not only error records.
+pub fn compare_error_logs(
+    before_source: &str,
+    before_entries: &[LogEntry],
+    after_source: &str,
+    after_entries: &[LogEntry],
+) -> ErrorLogComparison {
+    let before_report = error_group_report(before_entries, &ErrorGroupFilter::default());
+    let after_report = error_group_report(after_entries, &ErrorGroupFilter::default());
+    let before =
+        error_log_comparison_side(before_source, before_entries, before_report.total_entries);
+    let after = error_log_comparison_side(after_source, after_entries, after_report.total_entries);
+
+    let mut before_groups = before_report
+        .groups
+        .into_iter()
+        .map(|group| {
+            (
+                (
+                    group.level.clone(),
+                    group.normalized_type.clone(),
+                    group.normalized_body.clone(),
+                ),
+                group,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut after_groups = after_report
+        .groups
+        .into_iter()
+        .map(|group| {
+            (
+                (
+                    group.level.clone(),
+                    group.normalized_type.clone(),
+                    group.normalized_body.clone(),
+                ),
+                group,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let fingerprints = before_groups
+        .keys()
+        .chain(after_groups.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>();
+
+    let mut counts = ErrorLogChangeCounts::default();
+    let mut rows = Vec::with_capacity(fingerprints.len());
+    for fingerprint in fingerprints {
+        let before_group = before_groups.remove(&fingerprint);
+        let after_group = after_groups.remove(&fingerprint);
+        let before_count = before_group.as_ref().map_or(0, |group| group.count);
+        let after_count = after_group.as_ref().map_or(0, |group| group.count);
+        let kind = match before_count.cmp(&after_count) {
+            std::cmp::Ordering::Equal => ErrorLogChangeKind::Unchanged,
+            std::cmp::Ordering::Less if before_count == 0 => ErrorLogChangeKind::Added,
+            std::cmp::Ordering::Greater if after_count == 0 => ErrorLogChangeKind::Removed,
+            std::cmp::Ordering::Less => ErrorLogChangeKind::Increased,
+            std::cmp::Ordering::Greater => ErrorLogChangeKind::Decreased,
+        };
+        match kind {
+            ErrorLogChangeKind::Added => counts.added += 1,
+            ErrorLogChangeKind::Removed => counts.removed += 1,
+            ErrorLogChangeKind::Increased => counts.increased += 1,
+            ErrorLogChangeKind::Decreased => counts.decreased += 1,
+            ErrorLogChangeKind::Unchanged => counts.unchanged += 1,
+        }
+        let normalized_key = before_group
+            .as_ref()
+            .or(after_group.as_ref())
+            .map(|group| group.normalized_message.clone())
+            .expect("comparison fingerprints originate from a group");
+
+        rows.push((
+            fingerprint,
+            ErrorLogComparisonRow {
+                kind,
+                level: before_group
+                    .as_ref()
+                    .or(after_group.as_ref())
+                    .expect("comparison fingerprints originate from a group")
+                    .level
+                    .clone(),
+                normalized_key,
+                before_count,
+                after_count,
+                delta: signed_count_delta(before_count, after_count),
+                before: before_group,
+                after: after_group,
+            },
+        ));
+    }
+    rows.sort_by(|(left_fingerprint, left), (right_fingerprint, right)| {
+        right
+            .delta
+            .unsigned_abs()
+            .cmp(&left.delta.unsigned_abs())
+            .then_with(|| left_fingerprint.cmp(right_fingerprint))
+    });
+
+    ErrorLogComparison {
+        before,
+        after,
+        counts,
+        rows: rows.into_iter().map(|(_, row)| row).collect(),
+    }
+}
+
+fn error_log_comparison_side(
+    source: &str,
+    entries: &[LogEntry],
+    error_record_count: usize,
+) -> ErrorLogComparisonSide {
+    let unrecognized_records = entries.iter().filter(|entry| entry.level.is_none()).count();
+    let timestamps = entries.iter().filter_map(|entry| {
+        entry
+            .timestamp
+            .as_deref()
+            .and_then(parse_timestamp)
+            .map(|timestamp| (timestamp, entry.timestamp.as_deref().unwrap_or_default()))
+    });
+    let timestamp_range = ErrorLogTimestampRange {
+        earliest: timestamps
+            .clone()
+            .min_by(|(left, _), (right, _)| left.total_cmp(right))
+            .map(|(_, value)| value.to_string()),
+        latest: timestamps
+            .max_by(|(left, _), (right, _)| left.total_cmp(right))
+            .map(|(_, value)| value.to_string()),
+    };
+
+    ErrorLogComparisonSide {
+        source: source.to_string(),
+        record_count: entries.len(),
+        error_record_count,
+        unrecognized_records,
+        timestamp_range,
+    }
+}
+
+fn signed_count_delta(before: usize, after: usize) -> isize {
+    match after.cmp(&before) {
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => isize::try_from(after - before).unwrap_or(isize::MAX),
+        std::cmp::Ordering::Less => isize::try_from(before - after)
+            .map(|difference| -difference)
+            .unwrap_or(isize::MIN),
+    }
 }
 
 /// 比较已解析日志条目在两个闭区间时间窗口内的错误指纹。
@@ -735,8 +950,9 @@ fn digits(bytes: &[u8], start: usize, length: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        compare_error_windows, compare_files, compare_sources, compare_sources_with_normalization,
-        ComparisonKind, ComparisonWindow, ErrorWindowChangeKind,
+        compare_error_logs, compare_error_windows, compare_files, compare_sources,
+        compare_sources_with_normalization, ComparisonKind, ComparisonWindow, ErrorLogChangeKind,
+        ErrorWindowChangeKind,
     };
     use crate::LogStore;
 
@@ -769,6 +985,156 @@ mod tests {
                     .is_some_and(|group| group.message.contains(message))
             })
             .expect("comparison row should exist")
+    }
+
+    fn error_log_row_with_message<'a>(
+        result: &'a super::ErrorLogComparison,
+        message: &str,
+    ) -> &'a super::ErrorLogComparisonRow {
+        result
+            .rows
+            .iter()
+            .find(|row| {
+                row.before
+                    .as_ref()
+                    .or(row.after.as_ref())
+                    .is_some_and(|group| group.message.contains(message))
+            })
+            .expect("comparison row should exist")
+    }
+
+    #[test]
+    fn compares_error_log_fingerprints_counts_and_timestamp_ranges() {
+        let mut before = LogStore::new();
+        let mut after = LogStore::new();
+        let mut line = 1;
+        for message in [
+            "increased request 100 failed",
+            "increased request 200 failed",
+            "decreased request 10 timeout",
+            "decreased request 11 timeout",
+            "decreased request 12 timeout",
+            "decreased request 13 timeout",
+            "removed request 20 gone",
+            "removed request 21 gone",
+            "removed request 22 gone",
+            "unchanged request 30 stable",
+        ] {
+            append_error(
+                &mut before,
+                "before-input",
+                line,
+                Some(&format!("2026-12-18T00:{:02}:00Z", line)),
+                "ERROR",
+                message,
+            );
+            line += 1;
+        }
+        before.append_line(
+            "before-input",
+            line,
+            r#"{"timestamp":"2026-12-17T23:59:00Z","level":"INFO","message":"ordinary"}"#,
+        );
+        line += 1;
+        before.append_line("before-input", line, "unrecognized input");
+
+        for (line, message) in [
+            (1, "increased request 300 failed"),
+            (2, "increased request 400 failed"),
+            (3, "increased request 500 failed"),
+            (4, "increased request 600 failed"),
+            (5, "decreased request 14 timeout"),
+            (6, "decreased request 15 timeout"),
+            (7, "added request 40 created"),
+            (8, "added request 41 created"),
+            (9, "unchanged request 31 stable"),
+        ] {
+            append_error(
+                &mut after,
+                "after-input",
+                line,
+                Some(&format!("2026-12-18T01:{:02}:00Z", line)),
+                "ERROR",
+                message,
+            );
+        }
+        after.append_line(
+            "after-input",
+            10,
+            r#"{"timestamp":"not-a-timestamp","level":"INFO","message":"ordinary"}"#,
+        );
+        after.append_line("after-input", 11, "unrecognized input");
+
+        let result = compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+
+        assert_eq!(result.before.source, "before.log");
+        assert_eq!(result.before.record_count, 12);
+        assert_eq!(result.before.error_record_count, 10);
+        assert_eq!(result.before.unrecognized_records, 1);
+        assert_eq!(
+            result.before.timestamp_range.earliest.as_deref(),
+            Some("2026-12-17T23:59:00Z")
+        );
+        assert_eq!(
+            result.before.timestamp_range.latest.as_deref(),
+            Some("2026-12-18T00:10:00Z")
+        );
+        assert_eq!(result.after.record_count, 11);
+        assert_eq!(result.after.error_record_count, 9);
+        assert_eq!(result.after.unrecognized_records, 1);
+        assert_eq!(
+            result.after.timestamp_range.earliest.as_deref(),
+            Some("2026-12-18T01:01:00Z")
+        );
+        assert_eq!(
+            result.after.timestamp_range.latest.as_deref(),
+            Some("2026-12-18T01:09:00Z")
+        );
+        assert_eq!(result.rows.len(), 5);
+        assert_eq!(result.counts.added, 1);
+        assert_eq!(result.counts.removed, 1);
+        assert_eq!(result.counts.increased, 1);
+        assert_eq!(result.counts.decreased, 1);
+        assert_eq!(result.counts.unchanged, 1);
+        assert!(result
+            .rows
+            .windows(2)
+            .all(|rows| rows[0].delta.unsigned_abs() >= rows[1].delta.unsigned_abs()));
+
+        let removed = error_log_row_with_message(&result, "removed request");
+        assert_eq!(removed.kind, ErrorLogChangeKind::Removed);
+        assert_eq!(removed.before_count, 3);
+        assert_eq!(removed.after_count, 0);
+        assert_eq!(removed.delta, -3);
+        assert_eq!(removed.before.as_ref().unwrap().entries[0].line_number, 7);
+        assert!(removed.after.is_none());
+
+        let increased = error_log_row_with_message(&result, "increased request");
+        assert_eq!(increased.kind, ErrorLogChangeKind::Increased);
+        assert_eq!(increased.before_count, 2);
+        assert_eq!(increased.after_count, 4);
+        assert_eq!(increased.delta, 2);
+        assert_eq!(increased.before.as_ref().unwrap().entries.len(), 2);
+        assert_eq!(increased.after.as_ref().unwrap().entries[3].line_number, 4);
+
+        let decreased = error_log_row_with_message(&result, "decreased request");
+        assert_eq!(decreased.kind, ErrorLogChangeKind::Decreased);
+        assert_eq!(decreased.before_count, 4);
+        assert_eq!(decreased.after_count, 2);
+        assert_eq!(decreased.delta, -2);
+
+        let added = error_log_row_with_message(&result, "added request");
+        assert_eq!(added.kind, ErrorLogChangeKind::Added);
+        assert_eq!(added.delta, 2);
+        assert!(added.before.is_none());
+        assert_eq!(
+            added.after.as_ref().unwrap().entries[0].source,
+            "after-input"
+        );
+
+        let unchanged = error_log_row_with_message(&result, "unchanged request");
+        assert_eq!(unchanged.kind, ErrorLogChangeKind::Unchanged);
+        assert_eq!(unchanged.delta, 0);
     }
 
     #[test]
