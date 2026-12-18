@@ -20,6 +20,7 @@ pub mod log_diff;
 pub mod log_level_insights;
 pub mod multiline_events;
 pub mod request_threads;
+pub mod request_trace_html;
 pub mod request_timeline;
 pub mod request_trail;
 pub mod run_comparison;

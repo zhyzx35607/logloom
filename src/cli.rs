@@ -17,6 +17,7 @@ use logloom::{
     live_tail::LiveTail,
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
+    request_trace_html::render_request_trail_html,
     request_timeline::{
         build_request_timeline, build_request_timeline_for, RequestIdentifier,
         RequestIdentifierKind,
@@ -1057,6 +1058,7 @@ struct TraceOptions {
     field: String,
     paths: Vec<PathBuf>,
     json: bool,
+    html: Option<PathBuf>,
     help: bool,
 }
 
@@ -1065,6 +1067,7 @@ fn parse_trace_options(args: &[String]) -> Result<TraceOptions, String> {
     let mut field = None;
     let mut paths = Vec::new();
     let mut json = false;
+    let mut html = None;
     let mut help = false;
     let mut index = 0;
     while index < args.len() {
@@ -1072,6 +1075,12 @@ fn parse_trace_options(args: &[String]) -> Result<TraceOptions, String> {
         match argument {
             "-h" | "--help" => help = true,
             "--json" => json = true,
+            "--html" => {
+                if html.is_some() {
+                    return Err("选项 --html 只能指定一次".to_string());
+                }
+                html = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
             "--request-id" | "--request_id" | "--请求编号" | "--请求标识" => {
                 if request_id.is_some() {
                     return Err("选项 --request-id 只能指定一次".to_string());
@@ -1101,6 +1110,7 @@ fn parse_trace_options(args: &[String]) -> Result<TraceOptions, String> {
         field,
         paths,
         json,
+        html,
         help,
     })
 }
@@ -1110,6 +1120,9 @@ fn run_trace(args: &[String]) -> Result<(), String> {
     if options.help {
         print_trace_help();
         return Ok(());
+    }
+    if options.json && options.html.is_some() {
+        return Err("选项 --html 与 --json 不能同时使用".to_string());
     }
     if options.request_id.trim().is_empty() {
         return Err(
@@ -1142,7 +1155,24 @@ fn run_trace(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
     }
     let trail = build_request_thread(&store, &options.field, &options.request_id);
-    if options.json {
+    if let Some(report_path) = &options.html {
+        if let Ok(canonical_report_path) = fs::canonicalize(report_path) {
+            if files
+                .iter()
+                .filter_map(|path| fs::canonicalize(path).ok())
+                .any(|path| path == canonical_report_path)
+            {
+                return Err("HTML 报告路径不能覆盖输入日志文件".to_string());
+            }
+        }
+        let stacktraces = events_from_store(&store);
+        let report = render_request_trail_html(&trail, &stacktraces);
+        fs::write(report_path, report).map_err(|error| {
+            format!("写入 HTML 报告 {} 失败：{error}", report_path.display())
+        })?;
+        println!("已导出离线请求追踪报告：{}", report_path.display());
+        println!("注意：报告可能包含原始日志中的敏感内容，请妥善保管。");
+    } else if options.json {
         println!(
             "{}",
             serde_json::to_string_pretty(&trail)
@@ -1229,7 +1259,7 @@ fn print_request_help() {
 
 fn print_trace_help() {
     println!(
-        "logloom trace — 按请求编号汇总跨文件日志轨迹\n\n用法：\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom 追踪 --请求编号 <编号> [--请求字段 <字段>] [--json] <日志文件或目录...>\n\n选项：\n  --request-id <编号>   要查找的请求编号（必填）\n  --field <字段>        要匹配的 JSON 或文本字段，默认 request_id\n  --json                以 JSON 输出事件及来源行号\n  -h, --help            显示此帮助\n\n说明：\n  递归读取日志文件，按字段和值精确匹配 JSON 字段或文本键值。可用点号指定嵌套字段，例如 context.tenant。带时间的记录按时间升序展示并计算时间跨度；没有可识别时间的记录单独列出。结果包含来源、行号、时间、级别、消息和原始日志。\n\n示例：\n  logloom trace --request-id req-42 ./logs\n  logloom trace --request-id trace-17 --field trace_id ./api.log ./worker.log --json\n  logloom trace --request-id acme --field context.tenant ./app.log"
+        "logloom trace — 按请求编号汇总跨文件日志轨迹\n\n用法：\n  logloom trace --request-id <编号> [--field <字段>] [--json | --html <路径>] <日志文件或目录...>\n  logloom 追踪 --请求编号 <编号> [--请求字段 <字段>] [--json | --html <路径>] <日志文件或目录...>\n\n选项：\n  --request-id <编号>   要查找的请求编号（必填）\n  --field <字段>        要匹配的 JSON 或文本字段，默认 request_id\n  --json                以 JSON 输出事件及来源行号\n  --html <路径>         导出可离线查看的单文件 HTML 报告（与 --json 互斥）\n  -h, --help            显示此帮助\n\n说明：\n  递归读取日志文件，按字段和值精确匹配 JSON 字段或文本键值。可用点号指定嵌套字段，例如 context.tenant。带时间的记录按时间升序展示并计算时间跨度；没有可识别时间的记录单独列出。HTML 报告保留来源文件名、原始行号及相邻的完整错误堆栈，可在无网络环境中搜索和筛选。报告可能包含原始日志中的敏感内容，请妥善保管。\n\n示例：\n  logloom trace --request-id req-42 ./logs\n  logloom trace --request-id trace-17 --field trace_id ./api.log ./worker.log --json\n  logloom trace --request-id acme --field context.tenant ./app.log --html ./acme.html"
     );
 }
 
