@@ -1,11 +1,8 @@
-use crate::request_trail::{RequestEvent, RequestTrail};
 use crate::multiline_events::MultilineEvent;
+use crate::request_trail::{RequestEvent, RequestTrail};
 use std::collections::HashSet;
 
-pub fn render_request_trail_html(
-    trail: &RequestTrail,
-    stacktraces: &[MultilineEvent],
-) -> String {
+pub fn render_request_trail_html(trail: &RequestTrail, stacktraces: &[MultilineEvent]) -> String {
     let sources = source_names(trail);
     let mut html = String::from(
         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>请求轨迹离线报告</title><style>",
@@ -71,7 +68,7 @@ fn source_names(trail: &RequestTrail) -> Vec<String> {
 
 fn source_filename(source: &str) -> &str {
     source
-        .rsplit(|character| character == '/' || character == '\\')
+        .rsplit(['/', '\\'])
         .find(|part| !part.is_empty())
         .unwrap_or("（未知来源）")
 }
@@ -114,7 +111,10 @@ fn render_event(
         stacktrace.source == event.source
             && event.line_number.checked_add(1) == Some(stacktrace.start_line)
             && event.level.as_deref().is_some_and(|level| {
-                matches!(level.to_ascii_uppercase().as_str(), "ERROR" | "FATAL" | "CRITICAL")
+                matches!(
+                    level.to_ascii_uppercase().as_str(),
+                    "ERROR" | "FATAL" | "CRITICAL"
+                )
             })
     });
     output.push_str("<article class=\"request-event\" data-source=\"");
@@ -283,7 +283,8 @@ mod tests {
         assert!(html.contains("id=\"source-filter\""));
         assert!(html.contains("id=\"dated-events\""));
         assert!(html.contains("id=\"undated-events\""));
-        assert!(html.contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
+        assert!(html
+            .contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
         assert!(html.contains("const matchesSource = !source || card.dataset.source === source;"));
         assert!(html.contains("card.hidden = !(matchesText && matchesSource);"));
     }

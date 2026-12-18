@@ -232,7 +232,7 @@ def check_report_in_browser(
             page.locator("#source-filter").select_option(label="api.jsonl")
             if visible_count(page) != 2:
                 raise AssertionError("来源筛选未筛出 api.jsonl 的两条记录")
-            page.locator("#source-filter").select_option(label="")
+            page.locator("#source-filter").select_option(value="")
             if visible_count(page) != 4:
                 raise AssertionError("清除筛选后未恢复全部记录")
         finally:

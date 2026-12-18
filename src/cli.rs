@@ -17,11 +17,11 @@ use logloom::{
     live_tail::LiveTail,
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
-    request_trace_html::render_request_trail_html,
     request_timeline::{
         build_request_timeline, build_request_timeline_for, RequestIdentifier,
         RequestIdentifierKind,
     },
+    request_trace_html::render_request_trail_html,
     request_trail::build_request_trail,
     run_comparison::{
         compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
@@ -1167,9 +1167,8 @@ fn run_trace(args: &[String]) -> Result<(), String> {
         }
         let stacktraces = events_from_store(&store);
         let report = render_request_trail_html(&trail, &stacktraces);
-        fs::write(report_path, report).map_err(|error| {
-            format!("写入 HTML 报告 {} 失败：{error}", report_path.display())
-        })?;
+        fs::write(report_path, report)
+            .map_err(|error| format!("写入 HTML 报告 {} 失败：{error}", report_path.display()))?;
         println!("已导出离线请求追踪报告：{}", report_path.display());
         println!("注意：报告可能包含原始日志中的敏感内容，请妥善保管。");
     } else if options.json {
