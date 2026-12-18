@@ -271,6 +271,53 @@ logloom 错误事件 ./app.log --关键词 数据库 --起始时间 '2026-12-17T
 cat ./app.log | logloom error-events - --json
 ```
 
+仓库中的真实 CLI 烟测会生成临时日志并核对完整堆栈、原始起止行号、普通日志排除、筛选结果和无匹配提示：
+
+```sh
+cargo build --release
+bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+```
+
+烟测生成的 `service.log` 中，第 7–13 行是一个完整的 Python 异常：带时间的 `ERROR` 标题、Traceback 标记、两个调用帧及其源码行、最终 `ValueError`。夹具中的其他记录用于检查是否错误合并或漏掉筛选条件：
+
+| 原始行号 | 输入 | 核对内容 |
+| --- | --- | --- |
+| 1、5、17 | `ordinary-info-*`，级别为 `INFO` | 不作为错误事件输出 |
+| 2–4 | `standalone-error-smoke`、两个 `adjacent-error-*-smoke` | 三条独立错误均保留，相邻错误不误合并 |
+| 6 | `early-time-filter-control-smoke`，含目标关键词，`ERROR`，`10:00:01Z` | 仅早于开始时间，应被 `--from` 排除 |
+| 7–13 | `traceback-header-smoke` 至 `ValueError: traceback-smoke-invalid-value`，`ERROR`，`10:00:02Z` | 合并为一个事件，保留全部原文和 `7-13` 行号 |
+| 14 | `query-filter-control-smoke: unrelated failure`，`ERROR`，`10:00:02Z` | 级别、时间均符合，但缺少目标关键词，应被 `--query` 排除 |
+| 15 | `level-filter-control-smoke`，含目标关键词，`FATAL`，`10:00:02Z` | 关键词、时间均符合，应被 `--level ERROR` 排除 |
+| 16 | `time-filter-control-smoke`，含目标关键词，`ERROR`，`10:00:04Z` | 仅晚于结束时间，应被 `--to` 排除 |
+
+下面从脚本中提取同一份夹具，直接运行真实 CLI；无需浏览器。时间均为 `2026-12-17` 的 UTC 时间，开始和结束边界包含在内：
+
+```sh
+fixture=$(mktemp "${TMPDIR:-/tmp}/logloom-events.XXXXXX")
+sed -n "/^cat >.*<<'LOG'$/,/^LOG$/p" scripts/smoke_stacktrace_grouping.sh | sed '1d;$d' > "$fixture"
+target/release/logloom error-events "$fixture"
+cat "$fixture" | target/release/logloom error-events - \
+  --query traceback-smoke-invalid-value --level ERROR \
+  --from 2026-12-17T10:00:02Z --to 2026-12-17T10:00:02Z
+target/release/logloom error-events "$fixture" --query no-such-error-event-smoke-token
+rm "$fixture"
+```
+
+无筛选时为 8 个事件；上述标准输入组合筛选的输出为以下完整异常，最后一个无匹配查询输出 `没有找到符合条件的错误事件。`：
+
+```text
+错误事件（1 条）：
+
+stdin:7-13 [ERROR] ValueError: traceback-smoke-invalid-value
+2026-12-17T10:00:02Z ERROR traceback-header-smoke: request failed
+Traceback (most recent call last):
+  File "/srv/worker.py", line 17, in parse
+    return int(value)
+  File "/srv/worker.py", line 8, in load
+    return payload.strip()
+ValueError: traceback-smoke-invalid-value
+```
+
 ### 实时跟随子命令用法
 
 ```text
@@ -844,9 +891,9 @@ bash scripts/smoke_time_spike_navigation.sh
 
 Logloom 在本机读取日志，并通过回环地址提供网页工作台，不会主动将日志发送到远程服务。书签和已保存搜索是本地 JSON 文件，可以使用环境变量指定存储位置。导出的报告和数据文件由命令调用方写入指定路径。
 
-## CI 失败取证与恢复
+## 历史 CI 失败取证与恢复
 
-本次修复针对提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242` 的真实失败，而不是引用历史绿灯：
+以下记录对应提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242` 的历史失败，不代表当前提交的 CI 结果：
 
 - 失败工作流：[CI run 49348596233](https://github.com/zhyzx35607/logloom/actions/runs/49348596233)，失败 Job：[rust 151863270821](https://github.com/zhyzx35607/logloom/actions/runs/49348596233/job/151863270821)。
 - 失败步骤和命令：`测试` 步骤执行 `cargo test`；格式检查成功，后续 Clippy、发布构建和冒烟检查因前置失败而跳过。
@@ -862,7 +909,18 @@ Logloom 在本机读取日志，并通过回环地址提供网页工作台，不
   ##[error]Process completed with exit code 101.
   ```
 
-根因是 `src/error_groups.rs` 仍在提交中，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。修复恢复了 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；没有删除测试、断言或 CI 门禁。
+当时的根因是 `src/error_groups.rs` 已提交，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。当前 `main` 已包含 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；本次修改不再改动这些接线，也不删除测试、断言或 CI 门禁。
+
+要在不切换当前工作区的情况下复现历史编译失败，可把该提交导出到临时目录（本地需已取得此提交对象，并具备 Rust 工具链及依赖）：
+
+```sh
+repro_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-ci-failure.XXXXXX")
+git archive 52e4cbb9c89225fb107337fa0d488e59a87cf242 | tar -x -C "$repro_dir"
+(cd "$repro_dir" && cargo test) > "$repro_dir/cargo-test.log" 2>&1 || printf 'cargo test 退出码：%s\n' "$?"
+cat "$repro_dir/cargo-test.log"
+```
+
+历史失败的预期退出码为 `101`，应核对上述 `E0425`，而不是将依赖下载失败等其他错误视为复现成功。
 
 ### 一键恢复验证
 
@@ -870,34 +928,62 @@ Logloom 在本机读取日志，并通过回环地址提供网页工作台，不
 
 ```sh
 cargo build --release
-bash scripts/smoke_ci_recovery.sh
+LOGLOOM_BIN="${CARGO_TARGET_DIR:-target}/release/logloom" bash scripts/smoke_ci_recovery.sh
 ```
 
 也可以显式指定二进制和临时目录：
 
 ```sh
 LOGLOOM_BIN="${CARGO_TARGET_DIR:-target}/release/logloom" \
-TMPDIR="${TMPDIR:-/tmp}" \
-bash scripts/smoke_ci_recovery.sh
+TMPDIR="${TMPDIR:-/tmp}" bash scripts/smoke_ci_recovery.sh
 ```
 
 成功时脚本输出结果文件路径，例如 `logloom-ci-recovery.<随机后缀>.log`；使用 `cat` 查看完整 CLI 输出。预期命中 1 条 `ERROR` 记录，即样例第 6 行“数据库连接池耗尽，等待连接超时 30 秒”。
 
+### 当前提交的官方 CI 核验
+
+本地命令通过不等于官方 CI 成功。提交并推送本次修改后，使用已登录且 API 额度可用的 GitHub CLI，按本次完整 `head_sha` 查询 `ci.yml`，再查看同一次运行的全部步骤与完整日志：
+
+```sh
+head_sha=$(git rev-parse HEAD)
+gh auth status
+gh run list --repo zhyzx35607/logloom --workflow ci.yml --commit "$head_sha" \
+  --json databaseId,headSha,status,conclusion,url
+run_id=$(gh run list --repo zhyzx35607/logloom --workflow ci.yml --commit "$head_sha" \
+  --json databaseId --jq '.[0].databaseId // empty')
+test -n "$run_id" && gh run view "$run_id" --repo zhyzx35607/logloom \
+  --json headSha,status,conclusion,url,jobs
+test -n "$run_id" && gh run view "$run_id" --repo zhyzx35607/logloom --log > "ci-$head_sha.log"
+```
+
+核对返回的 `headSha` 与 `$head_sha` 完全一致、运行状态为 `completed`、结论为 `success`，并确认 `rust` 作业中的检查和冒烟步骤均成功。若未查到运行、尚未完成，或因登录与额度限制无法查询，应明确记录“当前提交官方 CI 未核验”，不能引用历史绿灯替代。
+
 ## 开发与验证
+
+以下命令与 `.github/workflows/ci.yml` 中的 Rust 检查和冒烟步骤保持一致；`cargo test --all-targets` 额外覆盖所有 Cargo 目标：
 
 ```sh
 cargo fmt --check
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
+bash scripts/smoke_error_context_view.sh target/release/logloom
+bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+sh scripts/smoke_error_timeline.sh target/release/logloom
+bash scripts/smoke_field_stats.sh target/release/logloom
+bash scripts/smoke_live_log_follow.sh target/release/logloom
+bash scripts/smoke_log_bookmarks.sh
+bash scripts/smoke_request_timeline.sh
+bash scripts/smoke_event_timeline.sh
 python3 scripts/smoke_log_context.py target/release/logloom
-python3 scripts/smoke_error_summary.py --binary target/release/logloom
+bash scripts/smoke_result_context.sh
 bash scripts/smoke_filtered_log_export.sh
 bash scripts/smoke_log_range_export.sh
 python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
-bash scripts/smoke_log_context.sh
+python3 scripts/smoke_error_summary.py target/release/logloom
+bash scripts/smoke_error_trend_report.sh target/release/logloom
 bash tests/e2e.sh target/release/logloom
-python3 scripts/smoke_request_trace.py
+cargo test --all-targets
 ```
 
-`smoke_log_context.py` 使用临时日志实跑 CLI，验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出内容，并确认输入日志未被修改。`smoke_filtered_log_export.sh` 会验证 CLI 的 JSONL 和 CSV 筛选导出、字段转义、原始顺序及无命中结果；`smoke_log_range_export.sh` 会用临时日志实跑 CLI，核对包含起止边界的筛选、来源与原始行号、导出内容及无命中提示。`smoke_filtered_log_csv_export.py` 会启动真实本地工作台，通过 HTTP 对照筛选查询和 CSV 下载，核对当前筛选范围、文件名、来源、行号、时间、级别及原始内容。`smoke_log_context.sh` 保留既有上下文检查；`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_stacktrace_grouping.sh` 使用临时日志实跑 CLI，验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
