@@ -142,6 +142,25 @@ logloom --check ./app.log
 - 时间范围筛选支持日期、ISO 8601 时间和 Unix 时间戳，开始和结束边界均包含。设置范围后，没有可识别时间的记录不会命中。
 - 网页和 CLI 均可按起止时间筛选并导出命中结果；JSONL、CSV 是便于分享和后续处理的文本格式，保留来源和原始行号。
 
+### 按字段筛选并导出
+
+启动工作台后，在结果区的“字段”和“字段值”框中输入条件即可查看匹配记录。字段名可使用 JSON 对象中的字段（嵌套字段用点号路径，例如 `request.id`），也可使用普通文本日志中识别出的 `key=value` 字段。只填写字段名时会筛选包含该字段的记录；再填写字段值时，会按不区分大小写的包含匹配筛选字段值。例如，字段填 `service`、字段值填 `payments`，可匹配 `service` 值中包含 `payments` 的日志。
+
+如需直接打开网页查看日志，可运行以下命令；默认会尝试打开浏览器，使用 `--no-open` 时可复制终端打印的本机访问地址：
+
+```sh
+logloom ./app.jsonl --no-open
+```
+
+CLI 也可以按字段和值筛选，并将全部匹配记录导出为 JSONL 或 CSV：
+
+```sh
+logloom export ./app.jsonl --format jsonl --output ./payments.jsonl --field service --value payments
+logloom export ./app.jsonl --format csv --output ./request.csv --field request.id --value req-42
+```
+
+网页中的 JSONL、CSV 下载按钮以及 CLI 导出都会应用当前指定的筛选条件；网页导出包含全部命中记录，不限于当前分页。JSONL 每行是一条完整记录，包含 `id`、`source`、`line_number`、时间、级别、消息、原始日志和解析字段；CSV 使用对应列标题，`fields` 列以 JSON 保存解析字段，并按 CSV 规则转义逗号、引号和换行。无匹配记录时，JSONL 为空文件，CSV 仍保留标题行。
+
 点击结果可以查看同一来源的原始行及前后文。实时跟随时可以暂停页面更新，工作台仍会接收并缓存新日志，恢复后可以继续查看新增记录。
 
 工作台还提供以下排查页面和入口
