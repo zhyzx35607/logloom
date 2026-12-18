@@ -85,12 +85,7 @@ pub(crate) fn build_request_trail_from_entries<'a>(
         }
     }
 
-    dated_events.sort_by(|left, right| {
-        left.0
-            .total_cmp(&right.0)
-            .then_with(|| compare_event_source_line(&left.1, &right.1))
-    });
-    undated_events.sort_by(compare_event_source_line);
+    dated_events.sort_by(|left, right| left.0.total_cmp(&right.0));
     let observed_time_span = dated_events.first().zip(dated_events.last()).map(
         |((start_time, start_event), (end_time, end_event))| ObservedTimeSpan {
             start: start_event.timestamp.clone().unwrap_or_default(),
@@ -116,13 +111,6 @@ pub(crate) fn build_request_trail_from_entries<'a>(
         undated_events,
         observed_time_span,
     }
-}
-
-fn compare_event_source_line(left: &RequestEvent, right: &RequestEvent) -> std::cmp::Ordering {
-    left.source
-        .cmp(&right.source)
-        .then_with(|| left.line_number.cmp(&right.line_number))
-        .then_with(|| left.id.cmp(&right.id))
 }
 
 fn round_seconds(seconds: f64) -> f64 {
@@ -219,5 +207,41 @@ mod tests {
         assert_eq!(trail.events.len(), 0);
         assert_eq!(trail.undated_events.len(), 1);
         assert_eq!(trail.undated_events[0].line_number, 1);
+    }
+
+    #[test]
+    fn preserves_input_order_for_equal_and_unparseable_timestamps() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "worker.log",
+            2,
+            r#"{"timestamp":"2026-12-10T10:00:01Z","request_id":"r-7","message":"first"}"#,
+        );
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-10T10:00:01Z","request_id":"r-7","message":"second"}"#,
+        );
+        store.append_line("worker.log", 3, r#"{"request_id":"r-7","message":"third"}"#);
+        store.append_line("api.log", 4, r#"{"request_id":"r-7","message":"fourth"}"#);
+
+        let trail = build_request_trail(&store, "r-7", None).unwrap();
+
+        assert_eq!(
+            trail
+                .events
+                .iter()
+                .map(|event| event.message.as_str())
+                .collect::<Vec<_>>(),
+            vec!["first", "second"]
+        );
+        assert_eq!(
+            trail
+                .undated_events
+                .iter()
+                .map(|event| event.message.as_str())
+                .collect::<Vec<_>>(),
+            vec!["third", "fourth"]
+        );
     }
 }
