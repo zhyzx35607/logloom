@@ -963,6 +963,12 @@ TMPDIR="${TMPDIR:-/tmp}" bash scripts/smoke_ci_recovery.sh
 
 成功时脚本输出结果文件路径，例如 `logloom-ci-recovery.<随机后缀>.log`；使用 `cat` 查看完整 CLI 输出。预期命中 1 条 `ERROR` 记录，即样例第 6 行“数据库连接池耗尽，等待连接超时 30 秒”。
 
+### 2026-12-18 格式检查失败取证
+
+官方 CI run [#126](https://github.com/zhyzx35607/logloom/actions/runs/50234431826) 对提交 `b5d7d2a07d17026451cf67aee40467bfd99d4178` 执行 `cargo fmt --check` 时失败；`rust` Job 的测试、Clippy、发布构建和后续冒烟步骤均因此跳过。GitHub 公开 API 可确认失败步骤，但下载该运行完整日志返回 `403 Must have admin rights to Repository`，因此这里不把本地复现日志冒称为官方原始日志。
+
+在失败提交源码上本地复现 `cargo fmt --all -- --check`，退出码为 `1`。本地 rustfmt 差异涉及：`src/lib.rs` 中 `request_timeline` 与 `request_trace_html` 模块声明次序；`src/request_trace_html.rs` 中导入顺序、函数签名、`matches!` 和断言换行；`src/cli.rs` 中导入顺序及 `map_err` 换行。根因是这些新增/修改代码未按 rustfmt 排版。该本地复现解释格式失败原因，但官方 run 在首个检查失败后未运行测试、Clippy、构建和冒烟步骤，不能据此声称这些检查通过或失败。上述 Rust 文件的格式修正已在后续提交中进入当前 `main`，无需在本次重复改写。
+
 ### 当前提交的官方 CI 核验
 
 本地命令通过不等于官方 CI 成功。提交并推送本次修改后，使用已登录且 API 额度可用的 GitHub CLI，按本次完整 `head_sha` 查询 `ci.yml`，再查看同一次运行的全部步骤与完整日志：
@@ -983,10 +989,11 @@ test -n "$run_id" && gh run view "$run_id" --repo zhyzx35607/logloom --log > "ci
 
 ## 开发与验证
 
-以下命令与 `.github/workflows/ci.yml` 中的 Rust 检查和冒烟步骤保持一致；`cargo test --all-targets` 额外覆盖所有 Cargo 目标：
+以下命令与 `.github/workflows/ci.yml` 中的 Rust 检查和冒烟步骤保持一致；格式检查同时列出工作流原命令与本次显式检查命令，`cargo test --all-targets` 额外覆盖所有 Cargo 目标：
 
 ```sh
 cargo fmt --check
+cargo fmt --all -- --check
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
@@ -1010,3 +1017,9 @@ cargo test --all-targets
 ```
 
 `smoke_stacktrace_grouping.sh` 使用临时日志实跑 CLI，验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+
+本次堆栈复验使用 debug 构建产物；脚本会优先选择 `target/debug/logloom`，因此先构建再直接运行：
+
+```sh
+cargo build && bash scripts/smoke_stacktrace_grouping.sh
+```
