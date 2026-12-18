@@ -278,6 +278,46 @@ cargo build --release
 bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
 ```
 
+烟测生成的 `service.log` 中，第 7–13 行是一个完整的 Python 异常：带时间的 `ERROR` 标题、Traceback 标记、两个调用帧及其源码行、最终 `ValueError`。夹具中的其他记录用于检查是否错误合并或漏掉筛选条件：
+
+| 原始行号 | 输入 | 核对内容 |
+| --- | --- | --- |
+| 1、5、17 | `ordinary-info-*`，级别为 `INFO` | 不作为错误事件输出 |
+| 2–4 | `standalone-error-smoke`、两个 `adjacent-error-*-smoke` | 三条独立错误均保留，相邻错误不误合并 |
+| 6 | `early-time-filter-control-smoke`，含目标关键词，`ERROR`，`10:00:01Z` | 仅早于开始时间，应被 `--from` 排除 |
+| 7–13 | `traceback-header-smoke` 至 `ValueError: traceback-smoke-invalid-value`，`ERROR`，`10:00:02Z` | 合并为一个事件，保留全部原文和 `7-13` 行号 |
+| 14 | `query-filter-control-smoke: unrelated failure`，`ERROR`，`10:00:02Z` | 级别、时间均符合，但缺少目标关键词，应被 `--query` 排除 |
+| 15 | `level-filter-control-smoke`，含目标关键词，`FATAL`，`10:00:02Z` | 关键词、时间均符合，应被 `--level ERROR` 排除 |
+| 16 | `time-filter-control-smoke`，含目标关键词，`ERROR`，`10:00:04Z` | 仅晚于结束时间，应被 `--to` 排除 |
+
+下面从脚本中提取同一份夹具，直接运行真实 CLI；无需浏览器。时间均为 `2026-12-17` 的 UTC 时间，开始和结束边界包含在内：
+
+```sh
+fixture=$(mktemp "${TMPDIR:-/tmp}/logloom-events.XXXXXX")
+sed -n "/^cat >.*<<'LOG'$/,/^LOG$/p" scripts/smoke_stacktrace_grouping.sh | sed '1d;$d' > "$fixture"
+target/release/logloom error-events "$fixture"
+cat "$fixture" | target/release/logloom error-events - \
+  --query traceback-smoke-invalid-value --level ERROR \
+  --from 2026-12-17T10:00:02Z --to 2026-12-17T10:00:02Z
+target/release/logloom error-events "$fixture" --query no-such-error-event-smoke-token
+rm "$fixture"
+```
+
+无筛选时为 8 个事件；上述标准输入组合筛选的输出为以下完整异常，最后一个无匹配查询输出 `没有找到符合条件的错误事件。`：
+
+```text
+错误事件（1 条）：
+
+stdin:7-13 [ERROR] ValueError: traceback-smoke-invalid-value
+2026-12-17T10:00:02Z ERROR traceback-header-smoke: request failed
+Traceback (most recent call last):
+  File "/srv/worker.py", line 17, in parse
+    return int(value)
+  File "/srv/worker.py", line 8, in load
+    return payload.strip()
+ValueError: traceback-smoke-invalid-value
+```
+
 ### 实时跟随子命令用法
 
 ```text
@@ -869,7 +909,18 @@ Logloom 在本机读取日志，并通过回环地址提供网页工作台，不
   ##[error]Process completed with exit code 101.
   ```
 
-当时的根因是 `src/error_groups.rs` 已提交，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。该次修复恢复了 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；没有删除测试、断言或 CI 门禁。
+当时的根因是 `src/error_groups.rs` 已提交，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。当前 `main` 已包含 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；本次修改不再改动这些接线，也不删除测试、断言或 CI 门禁。
+
+要在不切换当前工作区的情况下复现历史编译失败，可把该提交导出到临时目录（本地需已取得此提交对象，并具备 Rust 工具链及依赖）：
+
+```sh
+repro_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-ci-failure.XXXXXX")
+git archive 52e4cbb9c89225fb107337fa0d488e59a87cf242 | tar -x -C "$repro_dir"
+(cd "$repro_dir" && cargo test) > "$repro_dir/cargo-test.log" 2>&1 || printf 'cargo test 退出码：%s\n' "$?"
+cat "$repro_dir/cargo-test.log"
+```
+
+历史失败的预期退出码为 `101`，应核对上述 `E0425`，而不是将依赖下载失败等其他错误视为复现成功。
 
 ### 一键恢复验证
 
@@ -888,6 +939,24 @@ TMPDIR="${TMPDIR:-/tmp}" bash scripts/smoke_ci_recovery.sh
 ```
 
 成功时脚本输出结果文件路径，例如 `logloom-ci-recovery.<随机后缀>.log`；使用 `cat` 查看完整 CLI 输出。预期命中 1 条 `ERROR` 记录，即样例第 6 行“数据库连接池耗尽，等待连接超时 30 秒”。
+
+### 当前提交的官方 CI 核验
+
+本地命令通过不等于官方 CI 成功。提交并推送本次修改后，使用已登录且 API 额度可用的 GitHub CLI，按本次完整 `head_sha` 查询 `ci.yml`，再查看同一次运行的全部步骤与完整日志：
+
+```sh
+head_sha=$(git rev-parse HEAD)
+gh auth status
+gh run list --repo zhyzx35607/logloom --workflow ci.yml --commit "$head_sha" \
+  --json databaseId,headSha,status,conclusion,url
+run_id=$(gh run list --repo zhyzx35607/logloom --workflow ci.yml --commit "$head_sha" \
+  --json databaseId --jq '.[0].databaseId // empty')
+test -n "$run_id" && gh run view "$run_id" --repo zhyzx35607/logloom \
+  --json headSha,status,conclusion,url,jobs
+test -n "$run_id" && gh run view "$run_id" --repo zhyzx35607/logloom --log > "ci-$head_sha.log"
+```
+
+核对返回的 `headSha` 与 `$head_sha` 完全一致、运行状态为 `completed`、结论为 `success`，并确认 `rust` 作业中的检查和冒烟步骤均成功。若未查到运行、尚未完成，或因登录与额度限制无法查询，应明确记录“当前提交官方 CI 未核验”，不能引用历史绿灯替代。
 
 ## 开发与验证
 
