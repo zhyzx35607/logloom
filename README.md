@@ -15,7 +15,7 @@ Logloom 是一个本地优先的日志排查工作台。它从命令行读取普
 
 ## 安装与快速开始
 
-需要 Rust 工具链和 Cargo。若尚未安装 Rust，可按照 [rustup 安装指南](https://rustup.rs/) 安装。
+需要 Rust 工具链和 Cargo；运行仓库内的冒烟验证还需要 Python 3。若尚未安装 Rust，可按照 [rustup 安装指南](https://rustup.rs/) 安装。
 
 从源码安装命令行程序
 
@@ -31,10 +31,31 @@ cargo install --path .
 logloom ./app.log
 ```
 
+从源码冷启动并验证命令行查询时，可在仓库根目录复制运行以下命令。冒烟脚本会自行在系统临时目录生成示例日志，不读取或修改你的日志文件：
+
+```sh
+cargo build --locked
+python3 scripts/smoke_log_query_recovery.py target/debug/logloom
+```
+
+验证通过后，可对自己的日志执行关键词查询；结果会显示来源路径、原始行号和完整原始记录：
+
+```sh
+target/debug/logloom ./app.log --query '数据库 连接失败'
+```
+
 不带筛选参数时，命令会启动本机网页工作台并尝试打开浏览器。要直接查看命令行筛选结果，可指定级别或时间范围：
 
 ```sh
 logloom --level ERROR ./app.log
+```
+
+也可以直接按关键词查询。关键词按空格拆分，所有词都必须匹配；输出保留来源路径、原始行号和完整原始记录：
+
+```sh
+logloom ./app.log --query '数据库 连接失败'
+logloom --query timeout --level ERROR ./app.log
+cat ./app.log | logloom - --query '连接超时'
 ```
 
 克隆仓库后，也可以用仓库自带的多文件样例一键构建并启动网页工作台：
@@ -1059,6 +1080,26 @@ cat "$repro_dir/cargo-test.log"
 
 历史失败的预期退出码为 `101`，应核对上述 `E0425`，而不是将依赖下载失败等其他错误视为复现成功。
 
+### 日志查询恢复冒烟失败复现与修复对照
+
+官方失败运行的原始取证保存在 [`docs/log-query-recovery/evidence/official-failure.log`](docs/log-query-recovery/evidence/official-failure.log)。该证据对应官方 CI run [#126](https://github.com/zhyzx35607/logloom/actions/runs/50234431826)、job `154931898752` 和提交 `b5d7d2a07d17026451cf67aee40467bfd99d4178`。官方 job 页面 HTML 中可直接看到以下原始片段：
+
+```html
+<strong>格式检查</strong>
+<div>Process completed with exit code 1.</div>
+<check-step data-name="测试" data-conclusion="skipped" ...>
+<check-step data-name="Clippy" data-conclusion="skipped" ...>
+```
+
+取证时匿名 REST API 下载官方日志返回 `HTTP/2 403`（`x-ratelimit-remaining: 0`），直接日志页返回 `HTTP/2 404 Not Found`；因此不能把本地输出冒充官方正文。官方页面片段、请求状态和未包含 Cookie、会话头、真实 IP 的说明均原样记录在上述证据文件中。
+
+本次日志查询红灯的真实复现与修复后对照分别保存在 [`pre-fix-reproduction.log`](docs/log-query-recovery/evidence/pre-fix-reproduction.log) 和 [`post-fix-reproduction.log`](docs/log-query-recovery/evidence/post-fix-reproduction.log)：
+
+- 修复前基线 `ebccf72f5bb995df51276034e7e6b503f980720b` 使用同一命令 `python3 scripts/smoke_log_query_recovery.py target/release/logloom`，退出码为 `1`，在 `check_cli_query` 报 `AssertionError: 命令行帮助未说明关键词查询`；这是真实 CLI 的帮助输出缺少 `--query` 接线，而非伪造的单元测试失败。
+- 修复后提交 `0872908c77d1e83e6abdd344238ba1c9654728fa` 先执行 `CARGO_BUILD_JOBS=2 cargo build --release`，再执行同一冒烟脚本，构建和冒烟均退出码为 `0`，并输出“日志查询恢复冒烟验证通过：文件与标准输入查询、错误事件和 JSONL 导出均保留预期原文及行号。”
+
+异常对应正式入口 [`.github/workflows/ci.yml:34-35`](.github/workflows/ci.yml#L34-L35) 的“日志查询恢复冒烟验证”：工作流在发布构建后直接运行 `python3 scripts/smoke_log_query_recovery.py target/release/logloom`。根因是正式 CLI 顶层入口没有把解析出的 `Options.query` 传给筛选输出，也没有调用已有的 `SearchFilter.query` 搜索路径；底层 `SearchFilter.query`、索引搜索、文件/标准输入加载和导出能力原本已经存在。本次修复只补齐顶层查询参数接线、帮助文本和上下文错误提示，保留现有测试、断言、冒烟检查及 CI 门禁，未删除或弱化任何验证。
+
 ### 一键恢复验证
 
 先构建真实 CLI，再运行仓库提供的恢复脚本。脚本使用 `tests/fixtures/release-failure.jsonl`，把标准输出和错误输出完整保存到 `${TMPDIR}`，并断言筛选结果数量、原始行号和错误消息：
@@ -1174,20 +1215,20 @@ bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
 
 任务提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4` 的官方 [CI run #130](https://github.com/zhyzx35607/logloom/actions/runs/50254573546)（run ID `50254573546`）整体结论为成功，Rust job 为 [154997850668](https://github.com/zhyzx35607/logloom/actions/runs/50254573546/job/154997850668)。job 页列出的 25 个步骤结论全部为 `success`，没有跳过步骤；每个步骤日志 URL 都绑定到完整 SHA `0b107cc01a7bf57dcc39f5c62b276484050f94e4`，与该提交执行 `git rev-parse HEAD` 的结果一致。匿名 REST API 查询受 403 rate limit 限制，因此依据 GitHub 官方 run/job 页面及其逐步日志链接核验，而不是声称读到了 API `head_sha` 字段。该运行验证的是上述任务提交；此段文档变更需要由后续官方 CI 运行单独验证。
 
-工作流要求的 20 个 `run:` 检查全部成功：格式检查、测试、Clippy、发布构建，以及错误上下文视图、错误事件、错误时间线、字段统计、实时日志跟随、日志收藏与清单导出、请求时间线、事件时间线、日志上下文与诊断导出、筛选结果前后文、筛选日志导出、时间范围日志导出、筛选日志 CSV 网页导出、错误分组摘要、错误趋势统计和端到端冒烟验证。作业初始化、checkout、Rust toolchain、checkout 清理及 job 完成步骤也均成功。
+上述 run #130 是历史运行，仅验证其对应的提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4`；它不包含本次新增的日志查询恢复检查，也不代表当前版本已通过 CI。当前提交的 CI 结果须以 GitHub Actions 中与完整提交 SHA 对应的实际运行及全部必需作业为准。
 
 ## 开发与验证
 
 以下命令逐项对应 `.github/workflows/ci.yml` 中的 `run:` 步骤（本地复验设置与工作流相同的两个 Cargo 并行任务）：
 
 ```sh
-CARGO_BUILD_JOBS=2 cargo fmt --all -- --check
 CARGO_BUILD_JOBS=2 cargo fmt --check
 CARGO_BUILD_JOBS=2 cargo test
 CARGO_BUILD_JOBS=2 cargo clippy -- -D warnings
 CARGO_BUILD_JOBS=2 cargo build --release
 CARGO_BUILD_JOBS=2 bash scripts/smoke_error_context_view.sh target/release/logloom
 CARGO_BUILD_JOBS=2 bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+CARGO_BUILD_JOBS=2 python3 scripts/smoke_log_query_recovery.py target/release/logloom
 CARGO_BUILD_JOBS=2 sh scripts/smoke_error_timeline.sh target/release/logloom
 CARGO_BUILD_JOBS=2 bash scripts/smoke_field_stats.sh target/release/logloom
 CARGO_BUILD_JOBS=2 bash scripts/smoke_live_log_follow.sh target/release/logloom
@@ -1200,6 +1241,7 @@ CARGO_BUILD_JOBS=2 bash scripts/smoke_filtered_log_export.sh
 CARGO_BUILD_JOBS=2 bash scripts/smoke_log_range_export.sh
 CARGO_BUILD_JOBS=2 python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
 CARGO_BUILD_JOBS=2 python3 scripts/smoke_error_summary.py target/release/logloom
+CARGO_BUILD_JOBS=2 bash scripts/smoke_log_filter_report.sh target/release/logloom
 CARGO_BUILD_JOBS=2 bash scripts/smoke_error_trend_report.sh target/release/logloom
 CARGO_BUILD_JOBS=2 bash tests/e2e.sh target/release/logloom
 ```
