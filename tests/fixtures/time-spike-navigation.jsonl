@@ -1,0 +1,11 @@
+{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","message":"demo-spike database failure at bucket start"}
+{"timestamp":"2026-12-14T10:00:05Z","level":"ERROR","message":"demo-spike database failure two"}
+{"timestamp":"2026-12-14T10:00:59.999999999Z","level":"ERROR","message":"demo-spike database failure just before bucket end"}
+{"timestamp":"2026-12-14T10:01:00Z","level":"INFO","message":"demo-spike recovery exactly at next bucket start"}
+{"timestamp":"2026-12-14T10:03:01Z","level":"ERROR","message":"demo-spike upstream timeout one"}
+{"timestamp":"2026-12-14T10:03:05Z","level":"ERROR","message":"demo-spike upstream timeout two"}
+{"timestamp":"not-a-timestamp","level":"INFO","message":"demo-spike invalid timestamp row"}
+{"level":"INFO","message":"demo-spike missing timestamp row"}
+{"timestamp":"2026-12-14T10:00:20Z","level":"ERROR","message":"unrelated database error excluded by keyword"}
+{"timestamp":"2026-12-14T10:00:25Z","level":"INFO","message":"demo-spike information excluded by level"}
+{"timestamp":"2026-12-14T10:03:10Z","level":"WARN","message":"demo-spike warning excluded by level"}

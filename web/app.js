@@ -76,6 +76,8 @@
     timelineActualGranularity: null,
     timelineTimestampedCount: 0,
     timelineUntimestampedCount: 0,
+    timelineMissingTimestampCount: 0,
+    timelineInvalidTimestampCount: 0,
     untimestampedOnly: false,
     levelInsights: null,
     insightsVersion: 0,
@@ -1167,7 +1169,7 @@
     const automatic = elements.timelineGranularity.value === 'auto' ? '（自动）' : '';
     const errors = buckets.reduce((total, bucket) => total + number(bucket.errors), 0);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    elements.timelineSummary.textContent = `实际粒度：${granularity}${automatic} · 有时间戳 ${formatCount(state.timelineTimestampedCount)} 条 · 异常 ${formatCount(errors)} 条 · 未识别 ${formatCount(state.timelineUntimestampedCount)} 条 · 本地时区：${timeZone}；时间桶含起点、不含终点`;
+    elements.timelineSummary.textContent = `实际粒度：${granularity}${automatic} · 有时间戳 ${formatCount(state.timelineTimestampedCount)} 条 · 异常 ${formatCount(errors)} 条 · 未识别 ${formatCount(state.timelineUntimestampedCount)} 条（无时间戳 ${formatCount(state.timelineMissingTimestampCount)} 条，解析失败 ${formatCount(state.timelineInvalidTimestampCount)} 条） · 本地时区：${timeZone}；时间桶含起点、不含终点`;
     if (!buckets.length) {
       elements.timelineChart.innerHTML = '<div class="timeline-empty">没有可识别的时间戳</div>';
       elements.timelineStart.textContent = '';
@@ -1430,8 +1432,8 @@
     }
   }
 
-  async function locateInsightEntry(id) {
-    if (id === undefined || id === null) return false;
+  async function loadInsightEntry(id) {
+    if (id === undefined || id === null) return null;
     const version = state.requestVersion;
     let entry = state.results.find((item) => number(item.id) === number(id));
     if (!entry) {
@@ -1440,7 +1442,7 @@
         params.set('ids', String(id));
         params.set('limit', '1');
         const response = await api(`/api/search?${params}`);
-        if (version !== state.requestVersion) return false;
+        if (version !== state.requestVersion) return null;
         entry = asArray(response.results)[0];
         if (entry && !state.results.some((item) => number(item.id) === number(entry.id))) {
           state.results.push(entry);
@@ -1451,6 +1453,11 @@
         showError(`无法定位统计对应的日志：${error.message}`);
       }
     }
+    return entry || null;
+  }
+
+  async function locateInsightEntry(id) {
+    const entry = await loadInsightEntry(id);
     if (!entry) return false;
     const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
     if (cardElement && !state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
@@ -1529,6 +1536,8 @@
       state.timelineActualGranularity = response.granularity;
       state.timelineTimestampedCount = number(response.timestamped_count);
       state.timelineUntimestampedCount = number(response.untimestamped_count);
+      state.timelineMissingTimestampCount = number(response.missing_timestamp_count);
+      state.timelineInvalidTimestampCount = number(response.invalid_timestamp_count);
       renderTimeline();
     } catch (error) {
       if (version !== state.timelineVersion) return;
@@ -1559,10 +1568,16 @@
     setView('logs');
     await search();
     if (state.timelineSelection !== selection || !elements.error.hidden) return;
-    let located = await locateInsightEntry(focusId);
+    let entry = await loadInsightEntry(focusId);
     if (state.timelineSelection !== selection || !elements.error.hidden) return;
-    if (!located) located = await locateInsightEntry(state.results[0]?.id);
+    if (!entry) entry = await loadInsightEntry(state.results[0]?.id);
     if (state.timelineSelection !== selection || !elements.error.hidden) return;
+    const cardElement = entry && elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
+    const located = Boolean(cardElement);
+    if (cardElement) {
+      if (!state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
+      elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
     selection.status = `已选择 ${timelineInterval(bucket.start, bucket.end)}，共 ${formatCount(state.total)} 条匹配日志；已保留关键词、级别和其他筛选${located ? '，已展开原始日志上下文' : ''}。`;
     renderTimelineStatus();
   }
@@ -2835,9 +2850,9 @@
     const range = contextRange(state.contextRanges, id);
     const target = cardElement.querySelector('.context-content');
     if (!target) return;
-    const params = new URLSearchParams({ id: String(entry.id), before: String(range.before), after: String(range.after) });
+    const params = new URLSearchParams({ before: String(range.before), after: String(range.after) });
     try {
-      const response = await api(`/api/context?${params}`);
+      const response = await api(`/api/context?id=${encodeURIComponent(entry.id)}&${params}`);
       if (!state.expanded.has(id) || state.contextVersions.get(id) !== version) return;
       target.innerHTML = renderResultContext(response, entry);
     } catch (error) {

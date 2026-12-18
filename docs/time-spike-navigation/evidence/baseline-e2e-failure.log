@@ -1,0 +1,36 @@
+基线提交：57351b18e41b2860f8854c8b5198ec26d92a443c
+复现时间（UTC）：2026-12-18T18:16:42Z
+$ cargo build --release
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling memchr v2.8.4
+   Compiling cfg_aliases v0.2.2
+   Compiling serde_core v1.0.230
+   Compiling nix v0.32.0
+   Compiling zmij v1.0.23
+   Compiling syn v3.0.10
+   Compiling aho-corasick v1.1.5
+   Compiling serde v1.0.230
+   Compiling regex-syntax v0.8.12
+   Compiling serde_json v1.0.157
+   Compiling cfg-if v1.0.5
+   Compiling bitflags v2.13.2
+   Compiling regex-automata v0.4.19
+   Compiling serde_derive v1.0.230
+   Compiling itoa v1.0.19
+   Compiling log v0.4.35
+   Compiling httpdate v1.0.3
+   Compiling chunked_transfer v1.5.0
+   Compiling ascii v1.1.0
+   Compiling tiny_http v0.12.0
+   Compiling regex v1.13.2
+   Compiling ctrlc v3.5.4
+   Compiling logloom v0.1.0 (/tmp/logloom-spike-baseline.TDdSkh)
+    Finished `release` profile [optimized] target(s) in 3m 41s
+$ bash tests/e2e.sh target/release/logloom
+Traceback (most recent call last):
+  File "<stdin>", line 785, in <module>
+AssertionError: 时间轴点击处理缺少行为：toggleContext(entry, cardElement)
+基线端到端退出码：1（预期非零）

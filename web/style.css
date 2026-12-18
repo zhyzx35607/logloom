@@ -154,6 +154,7 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .timeline-granularity { display: inline-flex; align-items: center; gap: 5px; color: #8791a0; font-size: 9px; white-space: nowrap; }
 .timeline-granularity select { height: 26px; padding: 0 6px; border: 1px solid #e2e7ed; border-radius: 4px; color: #596476; background: #fff; font-size: 9px; }
 .timeline-tools .quiet-button { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 4px 7px; border: 1px solid #e2e7ed; border-radius: 4px; color: #657286; background: #fff; font-size: 9px; transition: border-color .15s, color .15s, background .15s; }
+.timeline-tools .quiet-button[hidden] { display: none; }
 .timeline-tools .quiet-button:hover:not(:disabled) { border-color: #bacbed; color: #3569dc; background: #f8faff; }
 .timeline-tools .quiet-button.active { border-color: #9bb5ed; color: #2f5fc5; background: #edf3ff; }
 .timeline-tools .quiet-button:disabled { cursor: default; opacity: .55; }
