@@ -6,7 +6,10 @@
 use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export, render_markdown},
-    error_groups::{error_group_report, ErrorGroupFilter, ErrorGroupReport},
+    error_groups::{
+        error_group_export, error_group_report, render_error_group_export_html, ErrorGroupFilter,
+        ErrorGroupReport,
+    },
     error_timeline::{build_error_timeline, ErrorTimeline, ErrorTimelineFilter},
     error_trend::{build_error_trend, ErrorTrendFilter},
     event_timeline::{
@@ -2997,6 +3000,7 @@ fn print_error_context_help() {
 struct ErrorSummaryOptions {
     files: Vec<String>,
     format: Option<String>,
+    share: bool,
     output: Option<PathBuf>,
     level: Option<String>,
     service: Option<String>,
@@ -3049,13 +3053,7 @@ fn run_error_summary(args: &[String]) -> Result<(), String> {
         to: options.to,
         ..ErrorGroupFilter::default()
     };
-    let report = error_group_report(&store.entries, &filter);
-    let rendered = match format {
-        "json" => serde_json::to_string_pretty(&report)
-            .map_err(|error| format!("序列化错误摘要失败：{error}"))?,
-        "markdown" => render_error_summary_markdown(&report, &filter),
-        _ => unreachable!("error-summary parser validates --format"),
-    };
+    let rendered = render_error_summary(&store.entries, &filter, format, options.share)?;
 
     if let Some(output) = options.output {
         std::fs::write(&output, rendered)
@@ -3184,6 +3182,7 @@ fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, S
         match argument {
             "-h" | "--help" => options.help = true,
             "--format" => options.format = Some(next_value(args, &mut index, argument)?),
+            "--share" => options.share = true,
             "--output" | "-o" => {
                 options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
             }
@@ -3220,14 +3219,20 @@ fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, S
 
     if let Some(format) = options.format.as_mut() {
         *format = format.trim().to_ascii_lowercase();
-        if !matches!(format.as_str(), "json" | "markdown") {
+        if !matches!(format.as_str(), "json" | "markdown" | "html") {
             return Err(format!(
-                "错误摘要格式必须是 json 或 markdown，收到：{format}"
+                "错误摘要格式必须是 json、markdown 或 html，收到：{format}"
             ));
         }
     } else if !options.help {
         return Err(
-            "错误摘要需要 --format json|markdown；运行 `logloom error-summary --help` 查看用法"
+            "错误摘要需要 --format json|markdown|html；运行 `logloom error-summary --help` 查看用法"
+                .to_string(),
+        );
+    }
+    if options.share && options.format.as_deref() == Some("markdown") {
+        return Err(
+            "--share 不支持 markdown；请使用 --format json --share 或 --format html 导出脱敏摘要"
                 .to_string(),
         );
     }
@@ -3255,6 +3260,28 @@ fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, S
         return Err("--output 需要非空文件路径".to_string());
     }
     Ok(options)
+}
+
+fn render_error_summary(
+    entries: &[LogEntry],
+    filter: &ErrorGroupFilter,
+    format: &str,
+    share: bool,
+) -> Result<String, String> {
+    match format {
+        "json" if share => serde_json::to_string_pretty(&error_group_export(entries, filter))
+            .map_err(|error| format!("序列化错误摘要失败：{error}")),
+        "json" => serde_json::to_string_pretty(&error_group_report(entries, filter))
+            .map_err(|error| format!("序列化错误摘要失败：{error}")),
+        "markdown" => Ok(render_error_summary_markdown(
+            &error_group_report(entries, filter),
+            filter,
+        )),
+        "html" => Ok(render_error_group_export_html(&error_group_export(
+            entries, filter,
+        ))),
+        _ => unreachable!("error-summary parser validates --format"),
+    }
 }
 
 fn render_error_summary_markdown(report: &ErrorGroupReport, filter: &ErrorGroupFilter) -> String {
@@ -3380,7 +3407,7 @@ fn service_for_entry(entry: &LogEntry) -> Option<&str> {
 
 fn print_error_summary_help() {
     println!(
-        "logloom error-summary — 汇总 ERROR、FATAL 和 CRITICAL 日志\n\n用法：\n  logloom error-summary <日志文件...> --format json|markdown [选项]\n  logloom 错误摘要 <日志文件...> --format json|markdown [选项]\n\n选项：\n  --format <格式>      输出 json 或 markdown\n  --output <路径>      写入指定文件，省略时输出到标准输出（兼容 -o）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --level <级别>        仅汇总指定级别（兼容 --级别）\n  --service <服务>      仅汇总指定服务（兼容 --服务）\n  -h, --help            显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳，边界包含在结果中。分组会归一化 request_id、trace_id 等动态编号，并保留每条日志的来源和行号。\n\n示例：\n  logloom error-summary ./api.log ./worker.log --format json --output ./errors.json\n  logloom error-summary ./app.log --format markdown --level ERROR --service api"
+        "logloom error-summary — 汇总 ERROR、FATAL 和 CRITICAL 日志\n\n用法：\n  logloom error-summary <日志文件...> --format json|markdown|html [选项]\n  logloom 错误摘要 <日志文件...> --format json|markdown|html [选项]\n\n选项：\n  --format <格式>      输出 json、markdown 或 html\n  --share              导出脱敏 JSON（仅 json、html 支持；HTML 始终自动脱敏）\n  --output <路径>      写入指定文件，省略时输出到标准输出（兼容 -o）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --level <级别>        仅汇总指定级别（兼容 --级别）\n  --service <服务>      仅汇总指定服务（兼容 --服务）\n  -h, --help            显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳，边界包含在结果中。分组会归一化 request_id、trace_id 等动态编号，并保留每条日志的来源和行号。\nJSON 默认包含完整原始日志、服务和来源位置；分享 JSON 必须加 --share。HTML 自动脱敏，每组最多保留 3 条安全样例，不包含原始日志和完整来源路径。Markdown 保留完整原始日志，不支持 --share，请勿直接分享。\n\n示例：\n  logloom error-summary ./api.log ./worker.log --format json --output ./errors.json\n  logloom error-summary ./app.log --format json --share --output ./errors-share.json\n  logloom error-summary ./app.log --format markdown --level ERROR --service api\n  logloom error-summary ./app.log --format html --output ./errors.html"
     );
 }
 
@@ -4204,17 +4231,159 @@ mod tests {
     use super::{
         error_context_matches, error_events_from_store, format_error_timeline_timestamp,
         parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
-        parse_error_timeline_options, parse_error_trend_options, parse_event_timeline_options,
-        parse_field_stats_options, parse_filtered_log_export_options, parse_options,
-        parse_saved_search_options, render_bookmark_json, render_error_timeline_markdown,
-        render_field_stats_csv, render_field_stats_json, validate_bookmark_export_path,
-        validate_error_timeline_output_path, validate_event_timeline_output_path,
-        validate_field_stats_output_path, Bookmark, ErrorEventsOptions,
+        parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
+        parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
+        parse_options, parse_saved_search_options, render_bookmark_json, render_error_summary,
+        render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
+        validate_bookmark_export_path, validate_error_timeline_output_path,
+        validate_event_timeline_output_path, validate_field_stats_output_path, Bookmark,
+        ErrorEventsOptions,
     };
+    use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
     use logloom::LogStore;
     use std::path::Path;
+
+    fn error_summary_test_store() -> LogStore {
+        let mut store = LogStore::new();
+        for line_number in 1..=4 {
+            let (source, raw) = if line_number <= 2 {
+                (
+                    "/private/logs/api.log",
+                    r#"{"level":"ERROR","service":"api","message":"ValueError: password=pass-123 <script>alert(1)</script>"}"#,
+                )
+            } else {
+                (
+                    "/private/logs/worker.log",
+                    r#"{"level":"ERROR","service":"worker","message":"ValueError: password=pass-123 <script>alert(1)</script>"}"#,
+                )
+            };
+            store.append_line(source, line_number, raw);
+        }
+        store
+    }
+
+    #[test]
+    fn parses_error_summary_share_as_an_explicit_option() {
+        for format in ["json", "JSON", "html", "HTML"] {
+            let args = ["api.log", "--format", format].map(str::to_string);
+            let defaults = parse_error_summary_options(&args).unwrap();
+            assert!(!defaults.share);
+            assert_eq!(defaults.format, Some(format.to_ascii_lowercase()));
+
+            let args = ["--share", "api.log", "--format", format].map(str::to_string);
+            let shared = parse_error_summary_options(&args).unwrap();
+            assert!(shared.share);
+            assert_eq!(shared.files, ["api.log"]);
+            assert_eq!(shared.format, Some(format.to_ascii_lowercase()));
+        }
+
+        let help = parse_error_summary_options(&["--help", "--share"].map(str::to_string)).unwrap();
+        assert!(help.help);
+    }
+
+    #[test]
+    fn error_summary_rejects_markdown_share() {
+        for format in ["markdown", " MARKDOWN "] {
+            let args = ["api.log", "--format", format].map(str::to_string);
+            assert!(parse_error_summary_options(&args).is_ok());
+
+            let args = ["api.log", "--format", format, "--share"].map(str::to_string);
+            let error = parse_error_summary_options(&args).unwrap_err();
+            assert!(error.contains("--share 不支持 markdown"));
+            assert!(error.contains("--format json --share"));
+            assert!(error.contains("--format html"));
+        }
+    }
+
+    #[test]
+    fn error_summary_default_json_preserves_complete_report_and_raw_entries() {
+        let store = error_summary_test_store();
+        let filter = ErrorGroupFilter::default();
+        let rendered = render_error_summary(&store.entries, &filter, "json", false).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+
+        assert_eq!(
+            value,
+            serde_json::to_value(error_group_report(&store.entries, &filter)).unwrap()
+        );
+        assert_eq!(value["total_entries"], 4);
+        assert_eq!(value["total_groups"], 1);
+        let group = &value["groups"][0];
+        assert_eq!(
+            group["entries"],
+            serde_json::to_value(&store.entries).unwrap()
+        );
+        assert_eq!(group["services"], serde_json::json!(["api", "worker"]));
+        assert_eq!(group["first_source"], "/private/logs/api.log");
+        assert_eq!(group["first_line_number"], 1);
+        assert_eq!(group["last_source"], "/private/logs/worker.log");
+        assert_eq!(group["last_line_number"], 4);
+        assert!(rendered.contains("pass-123"));
+        assert!(group.get("samples").is_none());
+    }
+
+    #[test]
+    fn error_summary_share_json_redacts_and_limits_samples() {
+        let store = error_summary_test_store();
+        let filter = ErrorGroupFilter {
+            level: Some("ERROR".to_string()),
+            ..ErrorGroupFilter::default()
+        };
+        let rendered = render_error_summary(&store.entries, &filter, "json", true).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+
+        assert_eq!(value["filter"]["level"], "ERROR");
+        assert_eq!(value["total_entries"], 4);
+        assert_eq!(value["total_groups"], 1);
+        let group = &value["groups"][0];
+        assert_eq!(group["count"], 4);
+        assert_eq!(group["samples"].as_array().unwrap().len(), 3);
+        assert_eq!(group["first_source"], "api.log");
+        assert_eq!(group["last_source"], "worker.log");
+        assert!(group.get("entries").is_none());
+        assert!(rendered.contains("[REDACTED]"));
+        for sensitive in ["pass-123", "/private/logs/", "\"raw\"", "\"fields\""] {
+            assert!(!rendered.contains(sensitive), "leaked {sensitive}");
+        }
+    }
+
+    #[test]
+    fn error_summary_html_is_always_sanitized() {
+        let store = error_summary_test_store();
+        let filter = ErrorGroupFilter::default();
+        let html = render_error_summary(&store.entries, &filter, "html", false).unwrap();
+
+        assert_eq!(
+            html,
+            render_error_summary(&store.entries, &filter, "html", true).unwrap()
+        );
+        assert!(html.contains("lang=\"zh-CN\""));
+        assert!(html.contains("[REDACTED]"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(!html.contains("pass-123"));
+        assert!(!html.contains("/private/logs/"));
+    }
+
+    #[test]
+    fn error_summary_markdown_keeps_raw_entries_without_share() {
+        let store = error_summary_test_store();
+        let markdown = render_error_summary(
+            &store.entries,
+            &ErrorGroupFilter::default(),
+            "markdown",
+            false,
+        )
+        .unwrap();
+
+        assert!(markdown.contains("- 错误条目：4"));
+        for entry in &store.entries {
+            assert!(markdown.contains(&entry.raw));
+            assert!(markdown.contains(&format!("| {} | {} |", entry.source, entry.line_number)));
+        }
+    }
 
     #[test]
     fn parses_error_context_options_and_defaults() {

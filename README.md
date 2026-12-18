@@ -218,7 +218,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `context` | 按来源文件和行号查看前后文 |
 | `diagnostic-export` | 生成带上下文的 Markdown 诊断报告 |
 | `export` | 按筛选条件生成 JSONL 或 CSV |
-| `error-summary` | 按规范化错误消息汇总多份日志，并输出 JSON 或 Markdown 报告 |
+| `error-summary` | 按规范化错误消息汇总多份日志，并输出 JSON、Markdown 或 HTML 报告 |
 | `saved-searches` | 列出或执行已保存搜索 |
 | `bookmarks` | 查询已保存的排查线索 |
 
@@ -336,22 +336,25 @@ logloom 实时跟随 <日志文件...> [--关键词 <关键词>] [--级别 <级�
 
 ## 错误分组摘要
 
-`error-summary` 合并多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按错误类型和规范化消息分组。请求编号等易变化的值会归一化，报告保留每条记录的来源、原始行号、服务字段和原文。
+`error-summary` 合并多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按错误类型和规范化消息分组。请求编号等易变化的值会归一化。未加 `--share` 的 JSON 保留原有结构、完整 `entries` 和原文，Markdown 也保留原始记录；需要分享时，使用 `--format json --share` 或始终脱敏的 `--format html`。
 
 ```sh
 logloom error-summary examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
   --from '2026-12-10T10:00:00Z' \
   --to '2026-12-10T10:10:00Z' \
-  --format json --output ./error-summary.json
+  --format json --share --output ./error-summary-share.json
 
 logloom error-summary examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
   --from '2026-12-10T11:00:00Z' \
   --to '2026-12-10T11:02:00Z' \
   --level FATAL \
   --format markdown --output ./error-summary.md
+
+logloom error-summary ./app.jsonl --service api \
+  --format html --output ./error-summary.html
 ```
 
-这组样例日志位于 `examples/error_groups/`，包含 API 和 worker 两个 JSONL 文件。样例没有 `service` 或 `service.name` 字段，因此这里不使用 `--service`。
+前两个示例使用 `examples/error_groups/` 下的 API 和 worker 两个 JSONL 文件。样例没有 `service` 或 `service.name` 字段，因此不添加 `--service`；最后一个示例中的 `app.jsonl` 需要实际包含匹配的服务字段。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -359,19 +362,37 @@ logloom error-summary examples/error_groups/api.jsonl examples/error_groups/work
 | `--from <时间>`、`--to <时间>` | 按包含边界限定时间范围 |
 | `--level <级别>` | 只保留指定级别，例如 `ERROR` |
 | `--service <服务>` | 按 JSON 中的 `service` 或 `service.name` 字段筛选 |
-| `--format json\|markdown` | 选择 JSON 或 Markdown 报告格式 |
+| `--format json\|markdown\|html` | 选择 JSON、Markdown 或 HTML 报告格式 |
+| `--share` | 将 JSON 改为脱敏共享报告；HTML 无需此项，与 Markdown 组合时报错 |
 | `--output <路径>` | 可选；指定报告文件，省略时输出到标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
 
-JSON 报告包含 `total_entries`、`total_groups` 和 `groups`。每个分组包含计数、级别、消息、按日志时间计算的 `first_timestamp` 与 `last_timestamp`、首尾位置和完整 `entries`；没有可识别时间时对应字段为 `null`。Markdown 报告也会列出首次与最近出现时间、筛选条件（未设置时注明不限）、分组计数和每条记录的来源、行号与原文。无匹配时仍会输出含筛选条件和零计数的报告。Markdown 会显示“没有匹配的 ERROR、FATAL 或 CRITICAL 日志。”；JSON 中 `total_entries` 和 `total_groups` 为 `0`，`groups` 为空数组。省略 `--output` 时，JSON 或 Markdown 内容直接写到标准输出，便于管道处理。
+`--format json --share` 和 HTML 输出便于分享的脱敏报告：会尽量遮蔽可识别的密码、令牌、密钥、邮箱和 IPv4 地址，不包含完整 `entries`、`raw` 或解析后的 `fields`，并将来源缩减为文件名；每个分组最多列出 3 条脱敏消息样例，同时保留计数、出现时间和位置等摘要。脱敏基于模式匹配，无法保证覆盖所有敏感内容，分享前仍应人工检查报告。共享 JSON 包含 `total_entries`、`total_groups`、筛选条件和 `groups`；HTML 是可独立打开的静态中文报告，无需额外添加 `--share`。
 
-从仓库根目录启动网页工作台并载入同一组样例
+不加 `--share` 的 JSON 保持旧版完整记录输出，适合需要 `entries` 的现有脚本。Markdown 报告列出筛选条件、首次与最近出现时间、分组计数，以及每条记录的来源、行号和原文。这两种原文报告可能包含敏感内容，不应视作脱敏报告直接分享；`--format markdown --share` 会明确报错，不会生成脱敏 Markdown。
+
+无匹配时仍会生成零计数报告：JSON 的 `groups` 为空，HTML 和 Markdown 显示没有匹配错误的空状态。省略 `--output` 时，所选格式内容直接写到标准输出，便于管道处理。
+
+从仓库根目录启动网页工作台并载入同一组样例：
 
 ```sh
 logloom ./examples/error_groups/api.jsonl ./examples/error_groups/worker.jsonl
 ```
 
-浏览器打开终端打印的本机地址后，在结果区的“错误日志”面板展开分组，可以查看各条原始记录的来源、行号和内容。点击“查看前后原文”可打开该记录的上下文，点击“筛选此组”可将结果限制为该错误组。分组会根据当前关键词、级别、来源、时间和字段筛选更新。当前筛选下没有错误记录时，面板显示“当前查询结果中没有可分组的 ERROR、FATAL 或 CRITICAL 日志”。
+浏览器打开终端打印的本机地址后，在结果区的“错误日志”面板操作：
+
+- 按需填写服务、错误级别、开始时间和结束时间，再点击“筛选错误分组”。服务精确匹配 `service` 或 `service.name`；错误级别可选全部、`ERROR`、`FATAL` 或 `CRITICAL`；时间输入使用浏览器本地时区，结束时间不能早于开始时间。
+- 查看“当前分组条件”和“命中 N 组、M 条错误日志”。分组专用条件还会叠加上方日志搜索的关键词、级别、来源、时间和字段筛选；点击“重置分组条件”只清空分组专用条件，不清除上方搜索条件。
+- 展开分组查看原始记录的来源、行号和内容；点击“查看前后原文”打开上下文，点击“筛选此组”将日志结果限制为该错误组。网页内的原文查看不等同于脱敏报告。
+- 点击“下载 JSON 报告”或“下载 HTML 报告”，按当前已应用的条件导出脱敏共享报告，分别保存为 `logloom-error-groups.json` 或 `logloom-error-groups.html`。下载不包含完整原始记录；加载或导出过程中按钮暂时禁用。
+- 没有匹配错误时显示零组、零条和空状态提示，可调整服务、级别或时间范围，或重置分组条件并检查上方搜索条件。零命中也能下载报告，用于记录此次筛选结果。
+
+本机工作台的错误分组 API 也支持独立的服务、级别和时间筛选。`/api/error-groups` 返回分组数 `total_groups`、错误条目数 `total_entries`、筛选条件和各组原始记录，不能当作脱敏导出使用；`/api/error-groups/report` 始终导出脱敏共享 JSON 或 HTML 报告，不需要 CLI 的 `--share` 参数。报告接口接受 `format=json|html`（默认 JSON）以及 `group_service`、`group_level`、`group_from`、`group_to` 参数，仍需遵循前述分享前人工检查的提醒。下面将匹配条件下的报告保存为 HTML；请将地址中的端口替换为工作台启动时打印的端口：
+
+```sh
+curl -o ./error-groups.html \
+  'http://127.0.0.1:8080/api/error-groups/report?format=html&group_level=ERROR&group_from=2026-12-10T10%3A00%3A00Z&group_to=2026-12-10T10%3A10%3A00Z'
+```
 
 ## 错误日志时间段比较
 

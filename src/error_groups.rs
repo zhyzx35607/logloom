@@ -8,6 +8,63 @@ use std::sync::OnceLock;
 
 use crate::time_navigation::{at_or_after, at_or_before, parse_timestamp};
 
+const ERROR_EXPORT_STYLES: &str = r#"
+:root {
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+  color: #172033;
+  background: #f3f6fb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.6; }
+.page { width: min(100% - 32px, 1024px); margin: 40px auto; }
+header, .filters, .group, .summary > div {
+  border: 1px solid #dce3ed;
+  border-radius: 12px;
+  background: #fff;
+}
+body > main > header { padding: 28px 32px; }
+.eyebrow { margin: 0 0 8px; color: #52647d; font-size: .82rem; letter-spacing: .08em; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { margin-bottom: 8px; font-size: clamp(1.6rem, 5vw, 2.2rem); }
+.notice { margin: 0; color: #52647d; }
+.summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.summary > div { display: grid; gap: 2px; padding: 16px 20px; }
+.summary strong { font-size: 1.6rem; }
+.summary span, .sample-meta, .fingerprint { color: #52647d; }
+.filters { padding: 20px 24px; }
+h2 { margin-bottom: 12px; font-size: 1.15rem; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+dt { color: #52647d; }
+dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.groups { margin-top: 28px; }
+.group { margin: 14px 0; padding: 22px 24px; }
+.group-heading { display: flex; align-items: center; gap: 10px; }
+.level { border-radius: 999px; padding: 2px 10px; color: #8d2020; background: #fff0f0; font-size: .82rem; font-weight: 700; }
+.count { color: #52647d; }
+.group h3 { margin: 12px 0 4px; font-size: 1.1rem; }
+.message { margin-bottom: 8px; overflow-wrap: anywhere; }
+.fingerprint { margin-bottom: 16px; font-size: .9rem; overflow-wrap: anywhere; }
+code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.locations { margin-bottom: 16px; }
+details { border-top: 1px solid #e8edf4; padding-top: 12px; }
+summary { cursor: pointer; font-weight: 600; }
+.samples { padding-left: 24px; }
+.samples li { padding: 8px 0; }
+.samples p { margin: 3px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.empty { border-radius: 10px; padding: 20px; color: #52647d; background: #fff; }
+@media (max-width: 600px) {
+  .page { width: min(100% - 20px, 1024px); margin: 16px auto; }
+  body > main > header, .group { padding: 20px; }
+  .summary { grid-template-columns: 1fr; }
+  .filters { padding: 18px; }
+  dl { grid-template-columns: 1fr; gap: 2px; }
+  dd { margin-bottom: 8px; }
+}
+"#;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ErrorGroup {
     pub level: String,
@@ -52,6 +109,58 @@ pub struct ErrorGroupFilter {
     pub level: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
+}
+
+/// A sanitized, shareable error summary that never includes raw log entries.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorGroupExport {
+    pub filter: ErrorGroupExportFilter,
+    pub total: usize,
+    pub total_groups: usize,
+    pub total_entries: usize,
+    pub groups: Vec<ErrorGroupExportGroup>,
+}
+
+/// Filter conditions recorded with an exported error summary.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorGroupExportFilter {
+    pub source: Option<String>,
+    pub service: Option<String>,
+    pub level: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// Group aggregates and up to three sanitized example rows.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorGroupExportGroup {
+    pub level: String,
+    pub error_type: String,
+    pub message: String,
+    pub normalized_message: String,
+    pub count: usize,
+    pub first_id: usize,
+    pub last_id: usize,
+    pub first_timestamp: Option<String>,
+    pub last_timestamp: Option<String>,
+    pub service: Option<String>,
+    pub services: Vec<String>,
+    pub first_source: String,
+    pub first_line_number: usize,
+    pub last_source: String,
+    pub last_line_number: usize,
+    pub samples: Vec<ErrorGroupExportSample>,
+}
+
+/// A safe sample row that deliberately omits raw records and parsed fields.
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorGroupExportSample {
+    pub id: usize,
+    pub source: String,
+    pub line_number: usize,
+    pub timestamp: Option<String>,
+    pub level: Option<String>,
+    pub message: String,
 }
 
 /// A filtered error summary suitable for JSON responses and CLI exports.
@@ -112,6 +221,262 @@ pub fn error_group_report(entries: &[LogEntry], filter: &ErrorGroupFilter) -> Er
         total_entries,
         groups,
     }
+}
+
+/// Build a shareable report with sensitive text masked and no raw log content.
+pub fn error_group_export(entries: &[LogEntry], filter: &ErrorGroupFilter) -> ErrorGroupExport {
+    let report = error_group_report(entries, filter);
+    ErrorGroupExport {
+        filter: ErrorGroupExportFilter {
+            source: filter.source.as_deref().map(safe_source_name),
+            service: filter.service.as_deref().map(sanitize_export_text),
+            level: filter.level.as_deref().map(sanitize_export_text),
+            from: filter.from.as_deref().map(sanitize_export_text),
+            to: filter.to.as_deref().map(sanitize_export_text),
+        },
+        total: report.total,
+        total_groups: report.total_groups,
+        total_entries: report.total_entries,
+        groups: report
+            .groups
+            .iter()
+            .map(|group| ErrorGroupExportGroup {
+                level: sanitize_export_text(&group.level),
+                error_type: sanitize_export_text(&group.error_type),
+                message: sanitize_export_text(&group.message),
+                normalized_message: sanitize_export_text(&group.normalized_message),
+                count: group.count,
+                first_id: group.first_id,
+                last_id: group.last_id,
+                first_timestamp: group.first_timestamp.as_deref().map(sanitize_export_text),
+                last_timestamp: group.last_timestamp.as_deref().map(sanitize_export_text),
+                service: group.service.as_deref().map(sanitize_export_text),
+                services: group
+                    .services
+                    .iter()
+                    .map(|service| sanitize_export_text(service))
+                    .collect(),
+                first_source: safe_source_name(&group.first_source),
+                first_line_number: group.first_line_number,
+                last_source: safe_source_name(&group.last_source),
+                last_line_number: group.last_line_number,
+                samples: group
+                    .entries
+                    .iter()
+                    .take(3)
+                    .map(|entry| ErrorGroupExportSample {
+                        id: entry.id,
+                        source: safe_source_name(&entry.source),
+                        line_number: entry.line_number,
+                        timestamp: entry.timestamp.as_deref().map(sanitize_export_text),
+                        level: entry.level.as_deref().map(sanitize_export_text),
+                        message: sanitize_export_text(&entry.message),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// Render a self-contained Chinese HTML report from sanitized export data.
+pub fn render_error_group_export_html(export: &ErrorGroupExport) -> String {
+    let mut html = String::from(
+        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>错误分组共享报告</title><style>",
+    );
+    html.push_str(ERROR_EXPORT_STYLES);
+    html.push_str("</style></head><body><main class=\"page\"><header><p class=\"eyebrow\">LOGLOOM · 安全共享报告</p><h1>错误分组报告</h1><p class=\"notice\">报告仅包含聚合信息和脱敏样例，不含原始日志行。</p></header><section class=\"summary\" aria-label=\"汇总\"><div><strong>");
+    html.push_str(&export.total_groups.to_string());
+    html.push_str("</strong><span>个错误分组</span></div><div><strong>");
+    html.push_str(&export.total_entries.to_string());
+    html.push_str("</strong><span>条错误记录</span></div></section><section class=\"filters\"><h2>筛选条件</h2><dl>");
+    render_filter(&mut html, "来源", export.filter.source.as_deref());
+    render_filter(&mut html, "服务", export.filter.service.as_deref());
+    render_filter(&mut html, "级别", export.filter.level.as_deref());
+    render_filter(&mut html, "开始时间", export.filter.from.as_deref());
+    render_filter(&mut html, "结束时间", export.filter.to.as_deref());
+    html.push_str("</dl></section><section class=\"groups\"><h2>错误分组</h2>");
+    if export.groups.is_empty() {
+        html.push_str("<p class=\"empty\">当前筛选条件下没有匹配的错误记录。</p>");
+    }
+    for group in &export.groups {
+        html.push_str(
+            "<article class=\"group\"><header><div class=\"group-heading\"><span class=\"level\">",
+        );
+        push_safe_html_text(&mut html, &group.level);
+        html.push_str("</span><strong class=\"count\">");
+        html.push_str(&group.count.to_string());
+        html.push_str(" 条</strong></div><h3>");
+        push_safe_html_text(&mut html, &group.error_type);
+        html.push_str("</h3><p class=\"message\">");
+        push_safe_html_text(&mut html, &group.message);
+        html.push_str("</p><p class=\"fingerprint\">规范化特征：<code>");
+        push_safe_html_text(&mut html, &group.normalized_message);
+        html.push_str("</code></p></header><dl class=\"locations\"><dt>首次出现</dt><dd>");
+        push_safe_html_text(&mut html, &group.first_source);
+        html.push_str("：第 ");
+        html.push_str(&group.first_line_number.to_string());
+        html.push_str(" 行");
+        if let Some(timestamp) = &group.first_timestamp {
+            html.push_str(" · ");
+            push_safe_html_text(&mut html, timestamp);
+        }
+        html.push_str("</dd><dt>最近出现</dt><dd>");
+        push_safe_html_text(&mut html, &group.last_source);
+        html.push_str("：第 ");
+        html.push_str(&group.last_line_number.to_string());
+        html.push_str(" 行");
+        if let Some(timestamp) = &group.last_timestamp {
+            html.push_str(" · ");
+            push_safe_html_text(&mut html, timestamp);
+        }
+        html.push_str("</dd>");
+        if !group.services.is_empty() {
+            html.push_str("<dt>服务</dt><dd>");
+            for (index, service) in group.services.iter().enumerate() {
+                if index > 0 {
+                    html.push('、');
+                }
+                push_safe_html_text(&mut html, service);
+            }
+            html.push_str("</dd>");
+        }
+        html.push_str("</dl><details><summary>查看安全样例（");
+        html.push_str(&group.samples.len().to_string());
+        html.push_str(" 条）</summary><ol class=\"samples\">");
+        for sample in &group.samples {
+            html.push_str("<li><div class=\"sample-meta\">");
+            push_safe_html_text(&mut html, sample.timestamp.as_deref().unwrap_or("时间未知"));
+            html.push_str(" · ");
+            push_safe_html_text(&mut html, &sample.source);
+            html.push_str("：第 ");
+            html.push_str(&sample.line_number.to_string());
+            html.push_str(" 行</div><p>");
+            push_safe_html_text(&mut html, &sample.message);
+            html.push_str("</p></li>");
+        }
+        html.push_str("</ol></details></article>");
+    }
+    html.push_str("</section></main></body></html>");
+    html
+}
+
+fn render_filter(html: &mut String, label: &str, value: Option<&str>) {
+    html.push_str("<dt>");
+    html.push_str(label);
+    html.push_str("</dt><dd>");
+    match value.filter(|value| !value.trim().is_empty()) {
+        Some(value) => push_safe_html_text(html, value),
+        None => html.push_str("未指定"),
+    }
+    html.push_str("</dd>");
+}
+
+fn push_safe_html_text(html: &mut String, text: &str) {
+    html.push_str(&escape_html(&sanitize_export_text(text)));
+}
+
+fn safe_source_name(source: &str) -> String {
+    let filename = source
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or("（未知来源）");
+    sanitize_export_text(filename)
+}
+
+fn sanitize_export_text(text: &str) -> String {
+    let mut sanitized = quoted_credential_regex()
+        .replace_all(text, "$1[REDACTED]$3")
+        .into_owned();
+    sanitized = single_quoted_credential_regex()
+        .replace_all(&sanitized, "$1[REDACTED]$3")
+        .into_owned();
+    sanitized = unquoted_credential_regex()
+        .replace_all(&sanitized, "$1[REDACTED]")
+        .into_owned();
+    sanitized = bearer_credential_regex()
+        .replace_all(&sanitized, "Bearer [REDACTED]")
+        .into_owned();
+    sanitized = email_regex()
+        .replace_all(&sanitized, "[REDACTED_EMAIL]")
+        .into_owned();
+    ipv4_regex()
+        .replace_all(&sanitized, |captures: &regex::Captures<'_>| {
+            let address = captures.get(0).expect("IPv4 match exists").as_str();
+            if address
+                .split('.')
+                .all(|octet| octet.parse::<u16>().is_ok_and(|value| value <= 255))
+            {
+                "[REDACTED_IP]".to_string()
+            } else {
+                address.to_string()
+            }
+        })
+        .into_owned()
+}
+
+fn quoted_credential_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r#"(?i)(\b(?:password|passwd|pwd|token|access[ _-]?token|refresh[ _-]?token|api[ _-]?key|apikey|secret[ _-]?key)\b["']?\s*[:=]\s*")([^"]*)(")"#)
+            .expect("valid quoted credential regex")
+    })
+}
+
+fn single_quoted_credential_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r#"(?i)(\b(?:password|passwd|pwd|token|access[ _-]?token|refresh[ _-]?token|api[ _-]?key|apikey|secret[ _-]?key)\b[\"']?\s*[:=]\s*')([^']*)(')"#)
+            .expect("valid single-quoted credential regex")
+    })
+}
+
+fn unquoted_credential_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r#"(?i)(\b(?:password|passwd|pwd|token|access[ _-]?token|refresh[ _-]?token|api[ _-]?key|apikey|secret[ _-]?key)\b[\"']?\s*[:=]\s*[\"']?)[^\s,;}&\"']+"#)
+            .expect("valid unquoted credential regex")
+    })
+}
+
+fn bearer_credential_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)\bBearer(?:\s*:\s*|\s+)[A-Za-z0-9._~+/=-]+")
+            .expect("valid bearer credential regex")
+    })
+}
+
+fn email_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b").expect("valid email regex")
+    })
+}
+
+fn ipv4_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| Regex::new(r"\b(?:\d{1,3}\.){3}\d{1,3}\b").expect("valid IPv4 regex"))
+}
+
+fn escape_html(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            '\r' => escaped.push_str("&#13;"),
+            character if character.is_control() && !matches!(character, '\n' | '\r' | '\t') => {
+                use std::fmt::Write;
+                write!(escaped, "&#{};", character as u32)
+                    .expect("writing to a String cannot fail");
+            }
+            character => escaped.push(character),
+        }
+    }
+    escaped
 }
 
 fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
