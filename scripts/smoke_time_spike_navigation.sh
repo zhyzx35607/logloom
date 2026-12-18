@@ -2,7 +2,11 @@
 set -euo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-binary="$repo_root/target/release/logloom"
+target_dir="${CARGO_TARGET_DIR:-target}"
+if [[ "$target_dir" != /* ]]; then
+  target_dir="$repo_root/$target_dir"
+fi
+binary="$target_dir/release/logloom"
 
 if [[ ! -x "$binary" ]]; then
   needs_build=1
@@ -15,7 +19,7 @@ fi
 
 if [[ "${needs_build:-0}" == 1 ]]; then
   echo "Building release binary..."
-  cargo build --release --bin logloom --manifest-path "$repo_root/Cargo.toml"
+  (cd -- "$repo_root" && cargo build --release --bin logloom)
 fi
 
 temporary_dir="$(mktemp -d "${TMPDIR:-/tmp}/logloom-time-spike.XXXXXX")"

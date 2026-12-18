@@ -23,7 +23,8 @@ pub struct TimeBucket {
 ///
 /// Supported ISO forms are `YYYY-MM-DD`, `YYYY-MM-DD HH:MM`, `YYYY-MM-DD HH:MM:SS`, and
 /// `YYYY-MM-DDTHH:MM:SS[.fraction][Z|±HH:MM]`. Numeric timestamps in seconds,
-/// milliseconds, microseconds, and nanoseconds are accepted.
+/// milliseconds, microseconds, and nanoseconds are accepted. Returned timestamps use `f64`,
+/// so sub-microsecond input precision may be rounded.
 pub fn parse_timestamp(value: &str) -> Option<f64> {
     if let Ok(mut timestamp) = value.parse::<f64>() {
         if !timestamp.is_finite() {
@@ -48,15 +49,16 @@ pub fn parse_timestamp(value: &str) -> Option<f64> {
         return None;
     }
 
-    let year = value.get(0..4)?.parse::<i64>().ok()?;
-    let month = value.get(5..7)?.parse::<i64>().ok()?;
-    let day = value.get(8..10)?.parse::<i64>().ok()?;
+    let year = parse_timestamp_component(value.get(0..4)?)?;
+    let month = parse_timestamp_component(value.get(5..7)?)?;
+    let day = parse_timestamp_component(value.get(8..10)?)?;
     if !(1..=12).contains(&month) || !(1..=days_in_month(year, month)).contains(&day) {
         return None;
     }
 
     let mut seconds_in_day = 0.0;
     let mut offset_seconds = 0.0;
+    let mut avoid_rounding_up_to_next_second = false;
     if bytes.len() > 10 {
         if !matches!(bytes.get(10), Some(b'T' | b't' | b' ')) {
             return None;
@@ -64,8 +66,8 @@ pub fn parse_timestamp(value: &str) -> Option<f64> {
         if bytes.get(13) != Some(&b':') {
             return None;
         }
-        let hour = value.get(11..13)?.parse::<i64>().ok()?;
-        let minute = value.get(14..16)?.parse::<i64>().ok()?;
+        let hour = parse_timestamp_component(value.get(11..13)?)?;
+        let minute = parse_timestamp_component(value.get(14..16)?)?;
         if hour > 23 || minute > 59 {
             return None;
         }
@@ -79,7 +81,7 @@ pub fn parse_timestamp(value: &str) -> Option<f64> {
         if bytes.len() < 19 || bytes.get(16) != Some(&b':') {
             return None;
         }
-        let second = value.get(17..19)?.parse::<i64>().ok()?;
+        let second = parse_timestamp_component(value.get(17..19)?)?;
         if second > 60 {
             return None;
         }
@@ -93,7 +95,9 @@ pub fn parse_timestamp(value: &str) -> Option<f64> {
             if suffix_start == 20 {
                 return None;
             }
-            value.get(19..suffix_start)?.parse::<f64>().ok()?
+            let fraction = value.get(19..suffix_start)?.parse::<f64>().ok()?;
+            avoid_rounding_up_to_next_second = second < 60 && fraction >= 0.5;
+            fraction
         } else {
             0.0
         };
@@ -107,8 +111,8 @@ pub fn parse_timestamp(value: &str) -> Option<f64> {
             && suffix.as_bytes().get(3) == Some(&b':')
         {
             let sign = if suffix.starts_with('+') { 1.0 } else { -1.0 };
-            let hours = suffix.get(1..3)?.parse::<i64>().ok()?;
-            let minutes = suffix.get(4..6)?.parse::<i64>().ok()?;
+            let hours = parse_timestamp_component(suffix.get(1..3)?)?;
+            let minutes = parse_timestamp_component(suffix.get(4..6)?)?;
             if hours > 23 || minutes > 59 {
                 return None;
             }
@@ -118,10 +122,13 @@ pub fn parse_timestamp(value: &str) -> Option<f64> {
         }
     }
 
-    Some(
-        days_since_epoch(year, month, day) as f64 * SECONDS_PER_DAY + seconds_in_day
-            - offset_seconds,
-    )
+    let timestamp = days_since_epoch(year, month, day) as f64 * SECONDS_PER_DAY + seconds_in_day
+        - offset_seconds;
+    if avoid_rounding_up_to_next_second && timestamp.fract() == 0.0 {
+        Some(next_down(timestamp))
+    } else {
+        Some(timestamp)
+    }
 }
 
 /// Return whether a timestamp is at or after an inclusive lower bound.
@@ -148,7 +155,7 @@ pub fn at_or_before(timestamp: &str, to: &str) -> bool {
 }
 
 /// Divide timestamped entries into chronological intervals for a UI overview.
-/// Untimestamped or unsupported timestamp entries are ignored.
+/// Untimestamped or unsupported timestamp entries are omitted from the buckets.
 pub fn timeline_buckets(entries: &[LogEntry], bucket_count: usize) -> Vec<TimeBucket> {
     let timestamped = entries
         .iter()
@@ -157,7 +164,7 @@ pub fn timeline_buckets(entries: &[LogEntry], bucket_count: usize) -> Vec<TimeBu
                 .timestamp
                 .as_deref()
                 .and_then(parse_timestamp)
-                .map(|timestamp| (entry, timestamp))
+                .map(|time| (entry, time))
         })
         .collect::<Vec<_>>();
     let Some(minimum) = timestamped
@@ -214,6 +221,25 @@ pub fn timeline_buckets(entries: &[LogEntry], bucket_count: usize) -> Vec<TimeBu
         }
     }
     buckets
+}
+
+fn parse_timestamp_component(value: &str) -> Option<i64> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn next_down(value: f64) -> f64 {
+    if value.is_nan() || value == f64::NEG_INFINITY {
+        value
+    } else if value == 0.0 {
+        -f64::from_bits(1)
+    } else if value > 0.0 {
+        f64::from_bits(value.to_bits() - 1)
+    } else {
+        f64::from_bits(value.to_bits() + 1)
+    }
 }
 
 fn is_date_only(value: &str) -> bool {
@@ -275,7 +301,7 @@ fn days_since_epoch(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{at_or_after, at_or_before, parse_timestamp, timeline_buckets};
-    use crate::{LogStore, SearchFilter};
+    use crate::{build_volume_timeline, LogStore, SearchFilter, VolumeTimelineGranularity};
 
     #[test]
     fn parses_iso_offsets_and_epoch_units() {
@@ -284,7 +310,44 @@ mod tests {
             parse_timestamp("2024-01-01T00:00:00Z")
         );
         assert_eq!(parse_timestamp("1704067200000"), Some(1_704_067_200.0));
+        assert_eq!(parse_timestamp("1704067200000000"), Some(1_704_067_200.0));
+        assert_eq!(
+            parse_timestamp("1704067200000000000"),
+            Some(1_704_067_200.0)
+        );
+        assert_eq!(parse_timestamp("1704067200"), Some(1_704_067_200.0));
+        assert_eq!(
+            parse_timestamp("2023-12-31T19:00:00-05:00"),
+            Some(1_704_067_200.0)
+        );
         assert_eq!(parse_timestamp("2024-02-30T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn rejects_non_finite_timestamps_and_signed_iso_components() {
+        for timestamp in [
+            "NaN",
+            "inf",
+            "-inf",
+            "Infinity",
+            "1e309",
+            "-1e309",
+            "+024-01-01T00:00:00Z",
+            "2024-+1-01T00:00:00Z",
+            "2024-01-+1T00:00:00Z",
+            "2024-01-01T-1:00:00Z",
+            "2024-01-01T00:-1:00Z",
+            "2024-01-01T00:00:-1Z",
+            "2024-01-01T+1:00:00Z",
+            "2024-01-01T00:+1:00Z",
+            "2024-01-01T00:00:+1Z",
+            "2024-01-01T00:00:00+-1:00",
+            "2024-01-01T00:00:00+00:-1",
+            "2024-01-01T00:00:00++1:00",
+            "2024-01-01T00:00:00+00:+1",
+        ] {
+            assert_eq!(parse_timestamp(timestamp), None, "{timestamp}");
+        }
     }
 
     #[test]
@@ -323,6 +386,118 @@ mod tests {
         assert_eq!(buckets.len(), 1);
         assert_eq!(buckets[0].count, 2);
         assert_eq!(buckets[0].errors, 1);
+    }
+
+    #[test]
+    fn volume_timeline_reports_invalid_timestamps_separately_from_bucket_totals() {
+        let mut store = LogStore::new();
+        store.append_line("app.log", 1, r#"{"timestamp":"10","message":"ok"}"#);
+        store.append_line(
+            "app.log",
+            2,
+            r#"{"timestamp":"not-a-time","level":"ERROR","message":"failed"}"#,
+        );
+        store.append_line("app.log", 3, "INFO no timestamp");
+        store.append_line("app.log", 4, r#"{"timestamp":"NaN","message":"invalid"}"#);
+        store.append_line("app.log", 5, r#"{"timestamp":"inf","message":"invalid"}"#);
+        store.append_line(
+            "app.log",
+            6,
+            r#"{"timestamp":"2024-01-01T-1:00:00Z","message":"invalid"}"#,
+        );
+
+        let summary = build_volume_timeline(&store.entries, VolumeTimelineGranularity::Minute);
+
+        assert_eq!(summary.timestamped_count, 1);
+        assert_eq!(summary.untimestamped_count, 5);
+        assert_eq!(
+            summary.timestamped_count + summary.untimestamped_count,
+            store.entries.len()
+        );
+        assert_eq!(summary.untimestamped_ids, vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            summary
+                .buckets
+                .iter()
+                .map(|bucket| bucket.count)
+                .sum::<usize>(),
+            1
+        );
+        assert_eq!(summary.buckets[0].errors, 0);
+    }
+
+    #[test]
+    fn volume_timeline_uses_half_open_utc_edges_and_counts_each_error_record() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "app.log",
+            1,
+            r#"{"timestamp":"2024-01-01T00:00:59.999999999Z","message":"before boundary"}"#,
+        );
+        store.append_line(
+            "app.log",
+            2,
+            r#"{"timestamp":"1704067260000","level":"ERROR","request_id":"same","message":"first"}"#,
+        );
+        store.append_line(
+            "app.log",
+            3,
+            r#"{"timestamp":"2024-01-01T01:01:00+01:00","level":"ERROR","request_id":"same","message":"second"}"#,
+        );
+        store.append_line(
+            "app.log",
+            4,
+            r#"{"timestamp":"1704067320000000000","message":"maximum at next boundary"}"#,
+        );
+
+        let summary = build_volume_timeline(&store.entries, VolumeTimelineGranularity::Minute);
+        let buckets = &summary.buckets;
+
+        assert_eq!(summary.timestamped_count, 4);
+        assert_eq!(buckets.len(), 3);
+        assert_eq!(
+            (buckets[0].start, buckets[0].end),
+            (1_704_067_200.0, 1_704_067_260.0)
+        );
+        assert_eq!(
+            (buckets[1].start, buckets[1].end),
+            (1_704_067_260.0, 1_704_067_320.0)
+        );
+        assert_eq!(
+            (buckets[2].start, buckets[2].end),
+            (1_704_067_320.0, 1_704_067_380.0)
+        );
+        assert_eq!(buckets[0].count, 1);
+        assert_eq!(
+            (buckets[0].first_id, buckets[0].last_id),
+            (Some(0), Some(0))
+        );
+        assert_eq!(buckets[1].count, 2);
+        assert_eq!(
+            (buckets[1].first_id, buckets[1].last_id),
+            (Some(1), Some(2))
+        );
+        assert_eq!(buckets[1].errors, 2);
+        assert_eq!(
+            (buckets[1].first_error_id, buckets[1].last_error_id),
+            (Some(1), Some(2))
+        );
+        assert_eq!(buckets[2].count, 1);
+        assert_eq!(buckets[2].first_id, Some(3));
+
+        let before_boundary = store.search(&SearchFilter {
+            from: Some(buckets[0].start.to_string()),
+            to: Some(f64::from_bits(buckets[0].end.to_bits() - 1).to_string()),
+            ..SearchFilter::default()
+        });
+        let inclusive_boundary = store.search(&SearchFilter {
+            from: Some(buckets[0].start.to_string()),
+            to: Some(buckets[0].end.to_string()),
+            ..SearchFilter::default()
+        });
+
+        assert_eq!(before_boundary, vec![0]);
+        assert_eq!(inclusive_boundary, vec![0, 1, 2]);
     }
 
     #[test]

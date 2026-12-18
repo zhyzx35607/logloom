@@ -73,7 +73,11 @@
     timelineSelection: null,
     timelineRangeSnapshot: null,
     timelineVersion: 0,
+    timelineActualGranularity: null,
+    timelineTimestampedCount: 0,
     timelineUntimestampedCount: 0,
+    timelineMissingTimestampCount: 0,
+    timelineInvalidTimestampCount: 0,
     untimestampedOnly: false,
     levelInsights: null,
     insightsVersion: 0,
@@ -163,6 +167,7 @@
     timelineChart: document.querySelector('#timeline-chart'),
     timelineUntimestamped: document.querySelector('#timeline-untimestamped'),
     timelineUntimestampedCount: document.querySelector('#timeline-untimestamped-count'),
+    timelineSummary: document.querySelector('#timeline-summary'),
     timelineStatus: document.querySelector('#timeline-status'),
     timelineStart: document.querySelector('#timeline-start'),
     timelineEnd: document.querySelector('#timeline-end'),
@@ -283,8 +288,12 @@
     if (!Number.isFinite(Number(value))) return '';
     return new Date(Number(value) * 1000).toLocaleString('zh-CN', {
       year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
     });
+  }
+
+  function timelineInterval(start, end, endInclusive = false) {
+    return `${displayTimelineTime(start)} 至 ${displayTimelineTime(end)}（含起点、${endInclusive ? '含' : '不含'}终点）`;
   }
 
   function previousFloat(value) {
@@ -1128,6 +1137,7 @@
     if (restoreRange && state.timelineRangeSnapshot) {
       elements.from.value = state.timelineRangeSnapshot.from;
       elements.to.value = state.timelineRangeSnapshot.to;
+      if (state.timelineRangeSnapshot.level !== undefined) elements.level.value = state.timelineRangeSnapshot.level;
     } else if (clearRange) {
       elements.from.value = '';
       elements.to.value = '';
@@ -1136,10 +1146,30 @@
     renderTimeline();
   }
 
+  function renderTimelineStatus() {
+    if (state.timelineSelection) {
+      elements.timelineStatus.textContent = state.timelineSelection.status;
+      return;
+    }
+    elements.timelineStatus.textContent = state.timelineBuckets.length
+      ? state.untimestampedOnly
+        ? '当前正在查看未识别时间戳日志；点击柱状区间可切换到对应的有时间戳日志。'
+        : '点击任一有日志的柱状区间，可在保留其他筛选的同时查看该时段日志并跳转到异常上下文。'
+      : state.timelineUntimestampedCount
+        ? `当前筛选下没有可绘制的时间戳，另有 ${formatCount(state.timelineUntimestampedCount)} 条未识别时间戳日志。`
+        : '当前筛选下没有可用于时间轴的时间戳。';
+  }
+
   function renderTimeline() {
     const buckets = state.timelineBuckets;
     renderTimelineControls();
+    renderTimelineStatus();
     elements.timelineReset.hidden = !state.timelineSelection;
+    const granularity = state.timelineActualGranularity === 'hour' ? '小时' : state.timelineActualGranularity === 'minute' ? '分钟' : '待统计';
+    const automatic = elements.timelineGranularity.value === 'auto' ? '（自动）' : '';
+    const errors = buckets.reduce((total, bucket) => total + number(bucket.errors), 0);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    elements.timelineSummary.textContent = `实际粒度：${granularity}${automatic} · 有时间戳 ${formatCount(state.timelineTimestampedCount)} 条 · 异常 ${formatCount(errors)} 条 · 未识别 ${formatCount(state.timelineUntimestampedCount)} 条（无时间戳 ${formatCount(state.timelineMissingTimestampCount)} 条，解析失败 ${formatCount(state.timelineInvalidTimestampCount)} 条） · 本地时区：${timeZone}；时间桶含起点、不含终点`;
     if (!buckets.length) {
       elements.timelineChart.innerHTML = '<div class="timeline-empty">没有可识别的时间戳</div>';
       elements.timelineStart.textContent = '';
@@ -1154,14 +1184,14 @@
       const errors = number(bucket.errors);
       const height = count ? Math.max(3, count / maxCount * 100) : 0;
       const errorHeight = count ? errors / count * 100 : 0;
-      const selectionStart = number(state.timelineSelection?.from);
       const selected = Boolean(state.timelineSelection)
-        && selectionStart >= number(bucket.start)
-        && selectionStart < number(bucket.end);
-      const label = `${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)}：${formatCount(count)} 条日志，异常 ${formatCount(errors)} 条`;
+        && number(state.timelineSelection.to) >= number(bucket.start)
+        && number(state.timelineSelection.from) < number(bucket.end);
+      const label = `${timelineInterval(bucket.start, bucket.end)}：${formatCount(count)} 条日志，异常 ${formatCount(errors)} 条`;
       return `<button class="timeline-bucket${selected ? ' selected' : ''}${errors ? ' has-errors' : ''}" type="button" data-index="${number(bucket.index)}" aria-pressed="${selected}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}"${count ? '' : ' disabled'}>
         <span class="timeline-bar-track"><span class="timeline-bar" style="height:${height}%"><span class="timeline-errors" style="height:${errorHeight}%"></span></span></span>
-        <span class="timeline-bucket-label">${number(bucket.index) + 1}</span>
+        <span class="timeline-bucket-label">总 ${formatCount(count)}</span>
+        <span class="timeline-bucket-errors">异常 ${formatCount(errors)}</span>
       </button>`;
     }).join('');
   }
@@ -1205,7 +1235,7 @@
     const peaks = asArray(insights.peaks);
     state.levelInsights = insights;
     updateLevelOptions(levels);
-    elements.insightsSummary.textContent = `${formatCount(insights.total)} 条日志 · ${elements.source.value || '全部来源'} · 统计不受级别筛选影响`;
+    elements.insightsSummary.textContent = `${formatCount(insights.total)} 条日志 · ${elements.source.value || '全部来源'} · 统计不受关键词、级别和字段筛选影响`;
     elements.levelCounts.innerHTML = levels.length
       ? levels.map((item) => {
         const level = String(item.level || 'UNKNOWN').toUpperCase();
@@ -1220,8 +1250,8 @@
         const dominant = String(peak.peak_level || 'UNKNOWN').toUpperCase();
         const distribution = Object.entries(peak.levels || {}).sort((left, right) => number(right[1]) - number(left[1]))
           .slice(0, 4).map(([level, count]) => `${escapeHtml(level)} ${formatCount(count)}`).join(' · ');
-        const label = `${displayTimelineTime(peak.start)} 至 ${displayTimelineTime(peak.end)}`;
-        return `<button class="level-peak-card" type="button" data-insight-peak="${index}" aria-label="筛选 ${escapeHtml(label)} 的日志并展开 ${escapeHtml(dominant)} 峰值上下文">
+        const label = timelineInterval(peak.start, peak.end, peak.end_inclusive !== false);
+        return `<button class="level-peak-card" type="button" data-insight-peak="${index}" aria-label="保留现有筛选，查看 ${escapeHtml(label)} 的峰值日志并展开上下文" title="${escapeHtml(label)}">
           <span class="peak-rank">峰值 ${index + 1}</span><span class="peak-interval">${escapeHtml(label)}</span>
           <span class="peak-volume"><strong>${formatCount(peak.count)}</strong> 条</span><span class="peak-level ${levelClass(dominant)}">${escapeHtml(dominant)}</span>
           <span class="peak-breakdown">${distribution || '没有已识别的级别'}</span><span class="peak-open">查看峰值上下文 ↗</span>
@@ -1402,14 +1432,19 @@
     }
   }
 
-  async function locateInsightEntry(id) {
-    if (id === undefined || id === null) return false;
+  async function loadInsightEntry(id) {
+    if (id === undefined || id === null) return null;
+    const version = state.requestVersion;
     let entry = state.results.find((item) => number(item.id) === number(id));
     if (!entry) {
       try {
-        const response = await api(`/api/context?id=${encodeURIComponent(id)}&before=0&after=0`);
-        entry = asArray(response.results).find((item) => number(item.id) === number(id));
-        if (entry) {
+        const params = queryParams();
+        params.set('ids', String(id));
+        params.set('limit', '1');
+        const response = await api(`/api/search?${params}`);
+        if (version !== state.requestVersion) return null;
+        entry = asArray(response.results)[0];
+        if (entry && !state.results.some((item) => number(item.id) === number(entry.id))) {
           state.results.push(entry);
           state.results.sort((left, right) => number(left.id) - number(right.id));
           renderResults();
@@ -1418,6 +1453,11 @@
         showError(`无法定位统计对应的日志：${error.message}`);
       }
     }
+    return entry || null;
+  }
+
+  async function locateInsightEntry(id) {
+    const entry = await loadInsightEntry(id);
     if (!entry) return false;
     const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
     if (cardElement && !state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
@@ -1446,10 +1486,13 @@
     const to = peak.end_inclusive === false && number(peak.end) > number(peak.start)
       ? previousFloat(number(peak.end))
       : number(peak.end);
-    elements.query.value = '';
-    elements.field.value = '';
-    elements.value.value = '';
-    elements.level.value = level === 'UNKNOWN' ? '' : level;
+    if (!state.timelineSelection) {
+      state.timelineRangeSnapshot = { from: elements.from.value, to: elements.to.value, level: elements.level.value };
+    } else if (state.timelineRangeSnapshot && state.timelineRangeSnapshot.level === undefined) {
+      state.timelineRangeSnapshot.level = elements.level.value;
+    }
+    if (!elements.level.value && level !== 'UNKNOWN') elements.level.value = level;
+    const filteredLevel = elements.level.value || '全部级别';
     elements.from.value = localDateTime(peak.start);
     elements.to.value = localDateTime(peak.end);
     state.untimestampedOnly = false;
@@ -1457,28 +1500,31 @@
     state.timelineSelection = {
       from: number(peak.start),
       to,
-      focusId: peak.level_first_ids?.[level] ?? peak.first_id,
+      focusId: peak.level_first_ids?.[elements.level.value] ?? peak.first_id,
+      status: `正在筛选 ${timelineInterval(peak.start, peak.end, peak.end_inclusive !== false)} 的峰值日志…`,
     };
     const selection = state.timelineSelection;
     renderTimeline();
-    elements.timelineStatus.textContent = `正在筛选 ${displayTimelineTime(peak.start)} 至 ${displayTimelineTime(peak.end)} 的峰值日志…`;
     state.expanded.clear();
     setView('logs');
     await search();
     if (state.timelineSelection !== selection) return;
     if (!elements.error.hidden) return;
     if (!state.total) {
-      elements.timelineStatus.textContent = `此时间段内没有符合 ${level === 'UNKNOWN' ? '全部级别' : level} 条件的日志。`;
+      selection.status = `已选择 ${timelineInterval(peak.start, peak.end, peak.end_inclusive !== false)}；此时间段内没有符合当前关键词、${filteredLevel} 和其他筛选条件的日志。`;
+      renderTimelineStatus();
       return;
     }
-    const located = await locateInsightEntry(selection.focusId);
+    let located = await locateInsightEntry(selection.focusId);
+    if (state.timelineSelection !== selection || !elements.error.hidden) return;
+    if (!located) located = await locateInsightEntry(state.results[0]?.id);
     if (state.timelineSelection !== selection || !elements.error.hidden) return;
     if (!located) {
       showError('无法定位峰值对应的原始日志行。');
       return;
     }
-    const filteredLevel = level === 'UNKNOWN' ? '全部级别' : level;
-    elements.timelineStatus.textContent = `已完成筛选：${displayTimelineTime(peak.start)} 至 ${displayTimelineTime(peak.end)}，共 ${formatCount(state.total)} 条 ${filteredLevel} 日志，已定位到原始日志行。`;
+    selection.status = `已完成筛选：${timelineInterval(peak.start, peak.end, peak.end_inclusive !== false)}，共 ${formatCount(state.total)} 条 ${filteredLevel} 日志，已保留关键词和其他筛选，已定位到原始日志行。`;
+    renderTimelineStatus();
   }
 
   async function loadTimeline() {
@@ -1487,15 +1533,12 @@
       const response = await api(`/api/timeline?${timelineParams()}`);
       if (version !== state.timelineVersion) return;
       state.timelineBuckets = asArray(response.buckets);
+      state.timelineActualGranularity = response.granularity;
+      state.timelineTimestampedCount = number(response.timestamped_count);
       state.timelineUntimestampedCount = number(response.untimestamped_count);
+      state.timelineMissingTimestampCount = number(response.missing_timestamp_count);
+      state.timelineInvalidTimestampCount = number(response.invalid_timestamp_count);
       renderTimeline();
-      elements.timelineStatus.textContent = state.timelineBuckets.length
-        ? state.untimestampedOnly
-          ? '当前正在查看未识别时间戳日志；点击柱状区间可切换到对应的有时间戳日志。'
-          : '点击任一有日志的柱状区间，可查看该时段日志并跳转到异常上下文。'
-        : state.timelineUntimestampedCount
-          ? `当前筛选下没有可绘制的时间戳，另有 ${formatCount(state.timelineUntimestampedCount)} 条未识别时间戳日志。`
-          : '当前筛选下没有可用于时间轴的时间戳。';
     } catch (error) {
       if (version !== state.timelineVersion) return;
       elements.timelineChart.innerHTML = '<div class="timeline-empty">时间轴暂不可用</div>';
@@ -1506,40 +1549,37 @@
   async function selectTimelineBucket(bucket) {
     if (!bucket || !number(bucket.count)) return;
     invalidateErrorGroupContextReturn();
-    const isLastBucket = bucket.index === state.timelineBuckets.at(-1)?.index;
-    const end = bucket.end > bucket.start && !isLastBucket ? previousFloat(bucket.end) : bucket.end;
+    const end = bucket.end > bucket.start ? previousFloat(bucket.end) : bucket.end;
     const focusId = bucket.first_error_id ?? bucket.first_id;
     if (!state.timelineSelection) {
       state.timelineRangeSnapshot = { from: elements.from.value, to: elements.to.value };
     }
     state.untimestampedOnly = false;
     renderTimelineControls();
-    state.timelineSelection = { index: bucket.index, from: bucket.start, to: end, focusId };
+    state.timelineSelection = {
+      index: bucket.index, from: bucket.start, to: end, focusId,
+      status: `正在筛选 ${timelineInterval(bucket.start, bucket.end)} 的日志…`,
+    };
+    const selection = state.timelineSelection;
     state.expanded.clear();
     elements.from.value = localDateTime(bucket.start);
     elements.to.value = localDateTime(bucket.end);
-    elements.timelineStatus.textContent = `正在筛选 ${displayTimelineTime(bucket.start)} 至 ${displayTimelineTime(bucket.end)} 的日志…`;
     renderTimeline();
     setView('logs');
     await search();
-    if (focusId == null) return;
-    let entry = state.results.find((item) => number(item.id) === number(focusId));
-    if (!entry) {
-      try {
-        const response = await api(`/api/context?id=${encodeURIComponent(focusId)}&before=0&after=0`);
-        entry = asArray(response.results).find((item) => number(item.id) === number(focusId));
-        if (entry) {
-          state.results.unshift(entry);
-          renderResults();
-        }
-      } catch (error) {
-        showError(`无法定位异常日志：${error.message}`);
-      }
+    if (state.timelineSelection !== selection || !elements.error.hidden) return;
+    let entry = await loadInsightEntry(focusId);
+    if (state.timelineSelection !== selection || !elements.error.hidden) return;
+    if (!entry) entry = await loadInsightEntry(state.results[0]?.id);
+    if (state.timelineSelection !== selection || !elements.error.hidden) return;
+    const cardElement = entry && elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
+    const located = Boolean(cardElement);
+    if (cardElement) {
+      if (!state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
+      elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
-    if (!entry) return;
-    const cardElement = elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`);
-    if (cardElement && !state.expanded.has(number(entry.id))) toggleContext(entry, cardElement);
-    elements.list.querySelector(`.log-card[data-id="${number(entry.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    selection.status = `已选择 ${timelineInterval(bucket.start, bucket.end)}，共 ${formatCount(state.total)} 条匹配日志；已保留关键词、级别和其他筛选${located ? '，已展开原始日志上下文' : ''}。`;
+    renderTimelineStatus();
   }
 
   function levelClass(level) {
@@ -2810,9 +2850,9 @@
     const range = contextRange(state.contextRanges, id);
     const target = cardElement.querySelector('.context-content');
     if (!target) return;
-    const params = new URLSearchParams({ id: String(entry.id), before: String(range.before), after: String(range.after) });
+    const params = new URLSearchParams({ before: String(range.before), after: String(range.after) });
     try {
-      const response = await api(`/api/context?${params}`);
+      const response = await api(`/api/context?id=${encodeURIComponent(entry.id)}&${params}`);
       if (!state.expanded.has(id) || state.contextVersions.get(id) !== version) return;
       target.innerHTML = renderResultContext(response, entry);
     } catch (error) {

@@ -63,6 +63,10 @@ pub struct VolumeTimeline {
     pub timestamped_count: usize,
     /// 没有可解析时间戳的记录数。
     pub untimestamped_count: usize,
+    /// 没有时间戳字段或可识别时间文本的记录数。
+    pub missing_timestamp_count: usize,
+    /// 提供了时间戳字段但无法解析的记录数。
+    pub invalid_timestamp_count: usize,
     /// 未识别时间戳记录的原始日志 ID，可直接交给现有搜索结果或上下文入口。
     #[serde(skip_serializing)]
     pub untimestamped_ids: Vec<usize>,
@@ -107,10 +111,22 @@ pub fn build_volume_timeline<'a>(
     let entries = entries.into_iter();
     let mut timestamped = Vec::with_capacity(entries.size_hint().0);
     let mut untimestamped_ids = Vec::new();
+    let mut missing_timestamp_count = 0;
+    let mut invalid_timestamp_count = 0;
     for entry in entries {
         match entry.timestamp.as_deref().and_then(parse_timestamp) {
             Some(timestamp) if timestamp.is_finite() => timestamped.push((entry, timestamp)),
-            _ => untimestamped_ids.push(entry.id),
+            _ => {
+                untimestamped_ids.push(entry.id);
+                if entry.timestamp.is_some()
+                    || crate::find_field(&entry.fields, &["timestamp", "@timestamp", "time", "ts"])
+                        .is_some()
+                {
+                    invalid_timestamp_count += 1;
+                } else {
+                    missing_timestamp_count += 1;
+                }
+            }
         }
     }
 
@@ -131,6 +147,8 @@ pub fn build_volume_timeline<'a>(
             buckets: Vec::new(),
             timestamped_count: 0,
             untimestamped_count: untimestamped_ids.len(),
+            missing_timestamp_count,
+            invalid_timestamp_count,
             untimestamped_ids,
             level_counts,
             start: None,
@@ -190,6 +208,8 @@ pub fn build_volume_timeline<'a>(
         buckets,
         timestamped_count,
         untimestamped_count: untimestamped_ids.len(),
+        missing_timestamp_count,
+        invalid_timestamp_count,
         untimestamped_ids,
         level_counts,
         start: Some(start),
@@ -318,5 +338,33 @@ mod tests {
         assert_eq!(timeline.timestamped_count, 1);
         assert_eq!(timeline.untimestamped_count, 1);
         assert_eq!(timeline.untimestamped_ids, vec![1]);
+    }
+
+    #[test]
+    fn distinguishes_missing_and_invalid_timestamps_with_and_without_buckets() {
+        let mut store = LogStore::new();
+        for (index, raw) in [
+            r#"{"level":"INFO","message":"missing JSON timestamp"}"#,
+            "INFO missing text timestamp",
+            r#"{"timestamp":"not-a-time","level":"INFO"}"#,
+            "time=not-a-time level=INFO",
+            r#"{"timestamp":"","level":"INFO"}"#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            store.append_line("app.log", index + 1, raw);
+        }
+
+        for timestamped_count in 0..=1 {
+            let timeline = build_volume_timeline(&store.entries, VolumeTimelineGranularity::Minute);
+            assert_eq!(timeline.timestamped_count, timestamped_count);
+            assert_eq!(timeline.missing_timestamp_count, 2);
+            assert_eq!(timeline.invalid_timestamp_count, 3);
+            assert_eq!(timeline.untimestamped_count, 5);
+            assert_eq!(timeline.untimestamped_ids, vec![0, 1, 2, 3, 4]);
+            assert_eq!(timeline.buckets.len(), timestamped_count);
+            store.append_line("app.log", 6, "2026-12-14T10:00:00Z INFO valid timestamp");
+        }
     }
 }
