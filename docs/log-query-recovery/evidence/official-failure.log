@@ -1,0 +1,67 @@
+官方失败运行原始证据（GitHub Actions Run #126）
+
+Run: #126
+Run ID: 50234431826
+Job ID: 154931898752
+提交: b5d7d2a07d17026451cf67aee40467bfd99d4178
+失败步骤时间: 2026-12-18T05:44:12Z 至 2026-12-18T05:44:15Z
+Run 页面: https://github.com/zhyzx35607/logloom/actions/runs/50234431826
+Job 页面: https://github.com/zhyzx35607/logloom/actions/runs/50234431826/job/154931898752
+失败步骤页面: https://github.com/zhyzx35607/logloom/commit/b5d7d2a07d17026451cf67aee40467bfd99d4178/checks/154931898752/logs/4
+
+以下片段直接取自官方 job 页面 HTML（保留原始字段和值）：
+
+<a class="d-block no-underline Link--secondary color-fg-default" href="#annotation:4:82">
+  <strong>格式检查</strong>
+</a>
+<div>Process completed with exit code 1.</div>
+
+<check-step
+  data-name="格式检查"
+  data-number="4"
+  data-conclusion="failure"
+  data-started-at="2026-12-18T05:44:12Z"
+  data-completed-at="2026-12-18T05:44:15Z"
+  data-log-url="/zhyzx35607/logloom/commit/b5d7d2a07d17026451cf67aee40467bfd99d4178/checks/154931898752/logs/4"
+>
+</check-step>
+<check-step
+  data-name="测试"
+  data-number="5"
+  data-conclusion="skipped"
+  data-started-at="2026-12-18T05:44:15Z"
+  data-completed-at="2026-12-18T05:44:15Z"
+  data-log-url=""
+>
+</check-step>
+<check-step
+  data-name="Clippy"
+  data-number="6"
+  data-conclusion="skipped"
+  data-started-at="2026-12-18T05:44:15Z"
+  data-completed-at="2026-12-18T05:44:15Z"
+  data-log-url=""
+>
+</check-step>
+<check-step
+  data-name="发布构建"
+  data-number="7"
+  data-conclusion="skipped"
+  data-started-at="2026-12-18T05:44:15Z"
+  data-completed-at="2026-12-18T05:44:15Z"
+  data-log-url=""
+>
+</check-step>
+
+官方日志正文获取结果（取证时记录）：
+
+$ GET https://api.github.com/repos/zhyzx35607/logloom/actions/runs/50234431826/logs
+HTTP/2 403
+x-ratelimit-limit: 60
+x-ratelimit-remaining: 0
+x-ratelimit-resource: core
+
+$ GET https://github.com/zhyzx35607/logloom/commit/b5d7d2a07d17026451cf67aee40467bfd99d4178/checks/154931898752/logs/4
+HTTP/2 404 Not Found
+
+结论：匿名 API 因 GitHub rate limit 返回 403，直接日志页返回 404；官方日志正文因此不可匿名取得。本文件只提交官方 job 页面 HTML 的原始失败/跳过片段，不把本地复现输出冒充为官方日志，也不提交 Cookie、会话头或客户端 IP。

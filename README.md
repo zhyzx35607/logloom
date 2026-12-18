@@ -1080,6 +1080,26 @@ cat "$repro_dir/cargo-test.log"
 
 历史失败的预期退出码为 `101`，应核对上述 `E0425`，而不是将依赖下载失败等其他错误视为复现成功。
 
+### 日志查询恢复冒烟失败复现与修复对照
+
+官方失败运行的原始取证保存在 [`docs/log-query-recovery/evidence/official-failure.log`](docs/log-query-recovery/evidence/official-failure.log)。该证据对应官方 CI run [#126](https://github.com/zhyzx35607/logloom/actions/runs/50234431826)、job `154931898752` 和提交 `b5d7d2a07d17026451cf67aee40467bfd99d4178`。官方 job 页面 HTML 中可直接看到以下原始片段：
+
+```html
+<strong>格式检查</strong>
+<div>Process completed with exit code 1.</div>
+<check-step data-name="测试" data-conclusion="skipped" ...>
+<check-step data-name="Clippy" data-conclusion="skipped" ...>
+```
+
+取证时匿名 REST API 下载官方日志返回 `HTTP/2 403`（`x-ratelimit-remaining: 0`），直接日志页返回 `HTTP/2 404 Not Found`；因此不能把本地输出冒充官方正文。官方页面片段、请求状态和未包含 Cookie、会话头、真实 IP 的说明均原样记录在上述证据文件中。
+
+本次日志查询红灯的真实复现与修复后对照分别保存在 [`pre-fix-reproduction.log`](docs/log-query-recovery/evidence/pre-fix-reproduction.log) 和 [`post-fix-reproduction.log`](docs/log-query-recovery/evidence/post-fix-reproduction.log)：
+
+- 修复前基线 `ebccf72f5bb995df51276034e7e6b503f980720b` 使用同一命令 `python3 scripts/smoke_log_query_recovery.py target/release/logloom`，退出码为 `1`，在 `check_cli_query` 报 `AssertionError: 命令行帮助未说明关键词查询`；这是真实 CLI 的帮助输出缺少 `--query` 接线，而非伪造的单元测试失败。
+- 修复后提交 `0872908c77d1e83e6abdd344238ba1c9654728fa` 先执行 `CARGO_BUILD_JOBS=2 cargo build --release`，再执行同一冒烟脚本，构建和冒烟均退出码为 `0`，并输出“日志查询恢复冒烟验证通过：文件与标准输入查询、错误事件和 JSONL 导出均保留预期原文及行号。”
+
+异常对应正式入口 [`.github/workflows/ci.yml:34-35`](.github/workflows/ci.yml#L34-L35) 的“日志查询恢复冒烟验证”：工作流在发布构建后直接运行 `python3 scripts/smoke_log_query_recovery.py target/release/logloom`。根因是正式 CLI 顶层入口没有把解析出的 `Options.query` 传给筛选输出，也没有调用已有的 `SearchFilter.query` 搜索路径；底层 `SearchFilter.query`、索引搜索、文件/标准输入加载和导出能力原本已经存在。本次修复只补齐顶层查询参数接线、帮助文本和上下文错误提示，保留现有测试、断言、冒烟检查及 CI 门禁，未删除或弱化任何验证。
+
 ### 一键恢复验证
 
 先构建真实 CLI，再运行仓库提供的恢复脚本。脚本使用 `tests/fixtures/release-failure.jsonl`，把标准输出和错误输出完整保存到 `${TMPDIR}`，并断言筛选结果数量、原始行号和错误消息：
