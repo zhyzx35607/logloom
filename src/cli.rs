@@ -2363,6 +2363,10 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
         println!("  没有找到可识别时间的匹配记录");
     }
     for event in &trail.events {
+        let service = event
+            .service()
+            .map(|value| format!(" 服务={value}"))
+            .unwrap_or_default();
         let level = event
             .level
             .as_deref()
@@ -2373,7 +2377,7 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
             .map(|seconds| format!("（距上一事件 {:.3} 秒）", seconds))
             .unwrap_or_default();
         println!(
-            "- {} {}:{}{level}{interval}",
+            "- {} {}:{}{service}{level}{interval}",
             event.timestamp.as_deref().unwrap_or("时间未知"),
             event.source,
             event.line_number
@@ -2386,12 +2390,16 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
             trail.undated_events.len()
         );
         for event in &trail.undated_events {
+            let service = event
+                .service()
+                .map(|value| format!(" 服务={value}"))
+                .unwrap_or_default();
             let level = event
                 .level
                 .as_deref()
                 .map(|value| format!(" [{value}]"))
                 .unwrap_or_default();
-            println!("- {}:{}{level}", event.source, event.line_number);
+            println!("- {}:{}{service}{level}", event.source, event.line_number);
             println!("  {}", event.raw);
         }
     }
@@ -2399,7 +2407,7 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
 
 fn print_request_trail_help() {
     println!(
-        "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n别名：trail、timeline、请求轨迹、请求时间线\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n  logloom request-timeline <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-timeline trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求时间线 req-42 ./app.jsonl ./worker.jsonl --json"
+        "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n别名：trail、timeline、请求轨迹、请求时间线\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n  logloom request-timeline <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；记录会显示服务、级别、来源行号和原始日志；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-timeline trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求时间线 req-42 ./app.jsonl ./worker.jsonl --json"
     );
 }
 
