@@ -51,7 +51,7 @@ cat >"$before_file" <<'LOG'
 {"timestamp":"2026-12-18T09:06:00Z","level":"ERROR","message":"LegacyError: old endpoint unavailable"}
 {"timestamp":"2026-12-18T09:07:00Z","level":"ERROR","message":"ValueError: stable failure request_id=before-stable"}
 {"timestamp":"2026-12-18T09:09:00Z","level":"INFO","message":"service ready"}
-{"timestamp":"2026-12-18T09:10:00Z","level":"NOTICE","message":"probe status unknown to parser"}
+2026-12-18T09:10:00Z NOTICE probe status unknown to parser
 {"timestamp":"2026-12-18T09:08:00Z","level":"ERROR","message":"ValueError: Python handler failed request_id=before-python-1"}
 Traceback (most recent call last):
   File "/srv/app/worker.py", line 42, in handle
@@ -74,7 +74,7 @@ cat >"$after_file" <<'LOG'
 {"timestamp":"2026-12-18T10:07:00Z","level":"ERROR","message":"ConfigError: new endpoint unavailable"}
 {"timestamp":"2026-12-18T10:08:00Z","level":"ERROR","message":"ValueError: stable failure request_id=after-stable"}
 {"timestamp":"2026-12-18T10:09:00Z","level":"INFO","message":"service ready"}
-{"timestamp":"2026-12-18T10:10:00Z","level":"NOTICE","message":"probe status unknown to parser"}
+2026-12-18T10:10:00Z NOTICE probe status unknown to parser
 {"timestamp":"2026-12-18T10:08:00Z","level":"ERROR","message":"ValueError: Python handler failed request_id=after-python-1"}
 Traceback (most recent call last):
   File "/srv/app/worker.py", line 42, in handle
