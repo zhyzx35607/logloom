@@ -540,6 +540,59 @@ mod tests {
     }
 
     #[test]
+    fn search_filters_by_field_and_combines_search_conditions() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-10T10:00:00Z","level":"ERROR","user":"Alice.Admin","message":"login failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2026-12-11T10:00:00Z","level":"INFO","user":"Alice.Admin","message":"login succeeded"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"timestamp":"2026-12-12T10:00:00Z","level":"ERROR","user":"Bob","message":"login failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"timestamp":"2026-12-12T10:00:00Z","level":"ERROR","username":"Alice.Admin","message":"login failed"}"#,
+        );
+
+        assert_eq!(
+            store.search(&SearchFilter {
+                field: Some("USER".to_string()),
+                ..SearchFilter::default()
+            }),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            store.search(&SearchFilter {
+                field: Some("USER".to_string()),
+                value: Some("ALICE".to_string()),
+                ..SearchFilter::default()
+            }),
+            vec![0, 1]
+        );
+        assert_eq!(
+            store.search(&SearchFilter {
+                query: "login failed".to_string(),
+                level: Some("ERROR".to_string()),
+                from: Some("2026-12-10".to_string()),
+                to: Some("2026-12-12".to_string()),
+                field: Some("USER".to_string()),
+                value: Some("ALICE".to_string()),
+                ..SearchFilter::default()
+            }),
+            vec![0]
+        );
+    }
+
+    #[test]
     fn ordinary_text_does_not_block_key_value_parsing() {
         let fields = parse_key_value_fields("request failed before retry; host=api-1");
 
