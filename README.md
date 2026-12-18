@@ -677,6 +677,29 @@ LOG
 
 没有命中时，文本输出会显示“没有找到字段和值都精确匹配的记录”；`--json` 仍会返回空的 `events` 和 `undated_events` 数组。
 
+### 导出离线请求追踪 HTML
+
+`trace --html <路径>` 可将匹配到的请求轨迹导出为独立 HTML 文件，不需要启动 Logloom 网页工作台或连接网络即可查看。下面创建两份包含相同 `request_id` 的合成日志：
+
+```sh
+cat > api.jsonl <<'LOG'
+{"timestamp":"2026-12-18T10:00:02Z","level":"INFO","request_id":"html-demo-42","message":"API 收到请求"}
+LOG
+cat > worker.jsonl <<'LOG'
+{"timestamp":"2026-12-18T10:00:03Z","level":"INFO","request_id":"html-demo-42","message":"worker 完成处理"}
+LOG
+```
+
+使用下面的命令正式导出：
+
+```sh
+logloom trace --request-id html-demo-42 --html ./html-demo-42.html ./api.jsonl ./worker.jsonl
+```
+
+导出完成后，在文件管理器中双击 `html-demo-42.html`，或在浏览器中选择“打开文件”并选中该文件，即可离线查看请求时间线和日志详情。可以将 HTML 文件复制到不联网的电脑上查看；无需启动本地服务，也不会向远程服务发送日志。
+
+HTML 会包含匹配的日志内容和来源信息，因此应按原始日志的敏感级别妥善保管。导出前请确认输入日志已脱敏，只分享确有需要的报告，并避免将包含凭据、个人信息或内部路径的 HTML 提交到代码仓库或发送给未授权人员。
+
 串联多个文件中的请求轨迹
 
 ```sh
