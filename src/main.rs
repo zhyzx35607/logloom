@@ -71,6 +71,7 @@ struct Options {
     follow: bool,
     from: Option<String>,
     to: Option<String>,
+    query: Option<String>,
     level: Option<String>,
     level_stats: bool,
     context_before: usize,
@@ -112,6 +113,7 @@ fn run() -> Result<(), String> {
             source_generations.insert("stdin".to_string(), 0);
             if options.check
                 || options.has_time_range()
+                || options.query.is_some()
                 || options.level.is_some()
                 || options.level_stats
             {
@@ -158,10 +160,15 @@ fn run() -> Result<(), String> {
     if options.level_stats {
         print_level_insights(&store, options.from.as_deref(), options.to.as_deref());
     }
-    if options.has_time_range() || options.level.is_some() || options.level_stats {
-        if options.has_time_range() || options.level.is_some() {
+    if options.has_time_range()
+        || options.query.is_some()
+        || options.level.is_some()
+        || options.level_stats
+    {
+        if options.has_time_range() || options.query.is_some() || options.level.is_some() {
             print_filtered_results(
                 &store,
+                options.query.as_deref(),
                 options.level.as_deref(),
                 options.from.as_deref(),
                 options.to.as_deref(),
@@ -225,6 +232,7 @@ fn parse_options() -> Result<Options, String> {
         follow: false,
         from: None,
         to: None,
+        query: None,
         level: None,
         level_stats: false,
         context_before: 0,
@@ -243,6 +251,13 @@ fn parse_options() -> Result<Options, String> {
             "--check" => options.check = true,
             "--follow" => options.follow = true,
             "--level-stats" | "--级别统计" => options.level_stats = true,
+            "-q" | "--query" | "--关键词" => {
+                let query = next_option_value(&arguments, &mut index, argument)?;
+                if query.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空关键词"));
+                }
+                options.query = Some(query);
+            }
             "--level" | "--级别" => {
                 let level = next_option_value(&arguments, &mut index, argument)?;
                 if level.trim().is_empty() {
@@ -285,6 +300,7 @@ fn parse_options() -> Result<Options, String> {
     if (options.context_before > 0 || options.context_after > 0)
         && options.level.is_none()
         && !options.has_time_range()
+        && options.query.is_none()
     {
         return Err("上下文选项需要搭配 --level、--from 或 --to 筛选条件".to_string());
     }
@@ -307,7 +323,7 @@ fn next_context_count(args: &[String], index: &mut usize, option: &str) -> Resul
 fn print_help() {
     println!("离线 HTML 导出：logloom trace --request-id <编号> --html <路径> <日志文件或目录...>");
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  trace            按请求编号汇总跨文件日志轨迹（兼容“追踪”）\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  --级别 <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计         输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>  筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>  筛选此时间及之前的日志（兼容 --to）\n                    可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --context-before <数量>  每条命中日志前显示同一来源的上下文行\n  --context-after <数量>   每条命中日志后显示同一来源的上下文行\n                    上下文仅与筛选选项搭配使用；命中行以 > 标记\n  --follow           启动后自动进入实时跟随模式\n  --no-open          启动本地工作台但不自动打开浏览器\n  --check            加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help         显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --级别 ERROR\n  logloom app.log --level ERROR --context-before 2 --context-after 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom trace --request-id req-42 ./logs\n  logloom 追踪 --请求编号 trace-42 --请求字段 trace_id ./api.log ./worker.log --json\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  trace            按请求编号汇总跨文件日志轨迹（兼容“追踪”）\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  -q, --query <关键词>  按日志内容全文查询（兼容 --关键词；多个词均需匹配）\n  --级别 <级别>         按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计            输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>     筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>     筛选此时间及之前的日志（兼容 --to）\n                       可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --context-before <数量>  每条命中日志前显示同一来源的上下文行\n  --context-after <数量>   每条命中日志后显示同一来源的上下文行\n                       上下文仅与查询、级别或时间筛选搭配使用；命中行以 > 标记\n  --follow              启动后自动进入实时跟随模式\n  --no-open             启动本地工作台但不自动打开浏览器\n  --check               加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help            显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --query '数据库 连接失败'\n  logloom --query timeout --level ERROR ./app.log\n  cat app.log | logloom - --query '连接超时'\n  logloom app.log --level ERROR --context-before 2 --context-after 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom trace --request-id req-42 ./logs\n  logloom 追踪 --请求编号 trace-42 --请求字段 trace_id ./api.log ./worker.log --json\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
     println!("\nJSON 字段筛选命令：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 ./logs --字段 context.service --值 payments\n  逐行筛选 JSON，并显示匹配记录的来源、原始行号和内容；运行 `logloom json-filter --help` 查看详情。");
     println!("\n事件时间线命令：\n  logloom event-timeline <日志文件...> [选项]\n  logloom 事件时间线 <日志文件...> [选项]\n  使用 `logloom event-timeline --help` 查看详情。");
@@ -331,6 +347,7 @@ impl Options {
 
 fn print_filtered_results(
     store: &LogStore,
+    query: Option<&str>,
     level: Option<&str>,
     from: Option<&str>,
     to: Option<&str>,
@@ -338,12 +355,15 @@ fn print_filtered_results(
     context_after: usize,
 ) {
     let ids = store.search(&SearchFilter {
+        query: query.unwrap_or_default().to_string(),
         level: level.map(str::to_string),
         from: from.map(str::to_string),
         to: to.map(str::to_string),
         ..SearchFilter::default()
     });
-    if level.is_none() && (from.is_some() || to.is_some()) {
+    if query.is_some() && level.is_none() && from.is_none() && to.is_none() {
+        println!("关键词查询结果（{} 条）：", ids.len());
+    } else if level.is_none() && (from.is_some() || to.is_some()) {
         println!("时间范围筛选结果（{} 条）：", ids.len());
     } else {
         println!("日志筛选结果（{} 条）：", ids.len());
