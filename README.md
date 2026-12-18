@@ -963,50 +963,131 @@ TMPDIR="${TMPDIR:-/tmp}" bash scripts/smoke_ci_recovery.sh
 
 成功时脚本输出结果文件路径，例如 `logloom-ci-recovery.<随机后缀>.log`；使用 `cat` 查看完整 CLI 输出。预期命中 1 条 `ERROR` 记录，即样例第 6 行“数据库连接池耗尽，等待连接超时 30 秒”。
 
-### 当前提交的官方 CI 核验
+### 2026-12-18 格式检查失败取证
 
-本地命令通过不等于官方 CI 成功。提交并推送本次修改后，使用已登录且 API 额度可用的 GitHub CLI，按本次完整 `head_sha` 查询 `ci.yml`，再查看同一次运行的全部步骤与完整日志：
+官方 CI run [#126](https://github.com/zhyzx35607/logloom/actions/runs/50234431826) 对提交 `b5d7d2a07d17026451cf67aee40467bfd99d4178` 执行工作流命令 `cargo fmt --check` 时失败；后续测试、Clippy、发布构建和冒烟步骤因前置格式检查失败而未执行。匿名 REST API 无法下载该次官方日志（返回 403），所以以下是导出失败提交后本地原样运行该命令的完整输出，不是官方日志：
 
-```sh
-head_sha=$(git rev-parse HEAD)
-gh auth status
-gh run list --repo zhyzx35607/logloom --workflow ci.yml --commit "$head_sha" \
-  --json databaseId,headSha,status,conclusion,url
-run_id=$(gh run list --repo zhyzx35607/logloom --workflow ci.yml --commit "$head_sha" \
-  --json databaseId --jq '.[0].databaseId // empty')
-test -n "$run_id" && gh run view "$run_id" --repo zhyzx35607/logloom \
-  --json headSha,status,conclusion,url,jobs
-test -n "$run_id" && gh run view "$run_id" --repo zhyzx35607/logloom --log > "ci-$head_sha.log"
+```text
+Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/lib.rs:20:
+ pub mod log_level_insights;
+ pub mod multiline_events;
+ pub mod request_threads;
+-pub mod request_trace_html;
+ pub mod request_timeline;
++pub mod request_trace_html;
+ pub mod request_trail;
+ pub mod run_comparison;
+ pub mod saved_searches;
+Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/request_trace_html.rs:1:
+-use crate::request_trail::{RequestEvent, RequestTrail};
+ use crate::multiline_events::MultilineEvent;
++use crate::request_trail::{RequestEvent, RequestTrail};
+ use std::collections::HashSet;
+
+-pub fn render_request_trail_html(
+-    trail: &RequestTrail,
+-    stacktraces: &[MultilineEvent],
+-) -> String {
++pub fn render_request_trail_html(trail: &RequestTrail, stacktraces: &[MultilineEvent]) -> String {
+     let sources = source_names(trail);
+     let mut html = String::from(
+         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>请求轨迹离线报告</title><style>",
+Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/request_trace_html.rs:114:
+         stacktrace.source == event.source
+             && event.line_number.checked_add(1) == Some(stacktrace.start_line)
+             && event.level.as_deref().is_some_and(|level| {
+-                matches!(level.to_ascii_uppercase().as_str(), "ERROR" | "FATAL" | "CRITICAL")
++                matches!(
++                    level.to_ascii_uppercase().as_str(),
++                    "ERROR" | "FATAL" | "CRITICAL"
++                )
+             })
+     });
+     output.push_str("<article class=\"request-event\" data-source=\"");
+Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/request_trace_html.rs:283:
+         assert!(html.contains("id=\"source-filter\""));
+         assert!(html.contains("id=\"dated-events\""));
+         assert!(html.contains("id=\"undated-events\""));
+-        assert!(html.contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
++        assert!(html
++            .contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
+         assert!(html.contains("const matchesSource = !source || card.dataset.source === source;"));
+         assert!(html.contains("card.hidden = !(matchesText && matchesSource);"));
+     }
+Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/cli.rs:17:
+     live_tail::LiveTail,
+     multiline_events::{detect_numbered_events, MultilineEvent},
+     request_threads::build_request_thread,
+-    request_trace_html::render_request_trail_html,
+     request_timeline::{
+         build_request_timeline, build_request_timeline_for, RequestIdentifier,
+         RequestIdentifierKind,
+Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/cli.rs:24:
+     },
++    request_trace_html::render_request_trail_html,
+     request_trail::build_request_trail,
+     run_comparison::{
+         compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
+Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/cli.rs:1167:
+         }
+         let stacktraces = events_from_store(&store);
+         let report = render_request_trail_html(&trail, &stacktraces);
+-        fs::write(report_path, report).map_err(|error| {
+-            format!("写入 HTML 报告 {} 失败：{error}", report_path.display())
+-        })?;
++        fs::write(report_path, report)
++            .map_err(|error| format!("写入 HTML 报告 {} 失败：{error}", report_path.display()))?;
+         println!("已导出离线请求追踪报告：{}", report_path.display());
+         println!("注意：报告可能包含原始日志中的敏感内容，请妥善保管。");
+     } else if options.json {
 ```
 
-核对返回的 `headSha` 与 `$head_sha` 完全一致、运行状态为 `completed`、结论为 `success`，并确认 `rust` 作业中的检查和冒烟步骤均成功。若未查到运行、尚未完成，或因登录与额度限制无法查询，应明确记录“当前提交官方 CI 未核验”，不能引用历史绿灯替代。
+根因及修复对照：`src/lib.rs` 模块顺序、`src/request_trace_html.rs` 的导入/签名/宏断言换行、`src/cli.rs` 的导入位置和 `map_err` 换行均未符合 rustfmt。修复提交 `875879c`（PR 分支）改正这些差异；它合并到主线的提交 `aee58f9` 在这三个 Rust 文件上的内容与其完全一致（`git diff 875879c aee58f9 -- src/lib.rs src/request_trace_html.rs src/cli.rs` 无差异）。`cargo fmt --check` 在 `875879c`、`aee58f9`、`90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c` 和任务提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4` 均以退出码 `0` 通过。因此格式红灯已由 `aee58f9` 引入主线时修复，本次无需再改 Rust。失败提交中的本地复现退出码为 `1`，完整输出共 72 行；它只能解释格式失败原因，不能替代官方失败运行日志。
+
+### 堆栈冒烟复验
+
+CI 工作流先执行 `cargo build --release`，再用真实发布产物运行现有脚本：
+
+```sh
+bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+```
+
+本轮该命令退出码为 `0`。脚本对文件与标准输入两条路径均验证堆栈多行原文完整呈现，源行号保留为 `7-13`，相邻独立错误不合并、普通 `INFO` 不纳入错误、关键词/级别/时间筛选仍生效，且无匹配时给出可读提示。成功输出为“错误事件冒烟测试通过：堆栈分组、相邻独立错误、普通 INFO 排除、命令行筛选、标准输入、完整原文及顺序缩进定位、可读空结果。”
+
+### 官方 CI run 核验
+
+较早的官方 [CI run #127](https://github.com/zhyzx35607/logloom/actions/runs/50245826101) 整体结论为成功，Rust job 为 [154969119390](https://github.com/zhyzx35607/logloom/actions/runs/50245826101/job/154969119390)，对应完整 SHA `90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c`；它是历史记录，不代表后续提交的 CI 结果。
+
+任务提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4` 的官方 [CI run #130](https://github.com/zhyzx35607/logloom/actions/runs/50254573546)（run ID `50254573546`）整体结论为成功，Rust job 为 [154997850668](https://github.com/zhyzx35607/logloom/actions/runs/50254573546/job/154997850668)。job 页列出的 25 个步骤结论全部为 `success`，没有跳过步骤；每个步骤日志 URL 都绑定到完整 SHA `0b107cc01a7bf57dcc39f5c62b276484050f94e4`，与该提交执行 `git rev-parse HEAD` 的结果一致。匿名 REST API 查询受 403 rate limit 限制，因此依据 GitHub 官方 run/job 页面及其逐步日志链接核验，而不是声称读到了 API `head_sha` 字段。该运行验证的是上述任务提交；此段文档变更需要由后续官方 CI 运行单独验证。
+
+工作流要求的 20 个 `run:` 检查全部成功：格式检查、测试、Clippy、发布构建，以及错误上下文视图、错误事件、错误时间线、字段统计、实时日志跟随、日志收藏与清单导出、请求时间线、事件时间线、日志上下文与诊断导出、筛选结果前后文、筛选日志导出、时间范围日志导出、筛选日志 CSV 网页导出、错误分组摘要、错误趋势统计和端到端冒烟验证。作业初始化、checkout、Rust toolchain、checkout 清理及 job 完成步骤也均成功。
 
 ## 开发与验证
 
-以下命令与 `.github/workflows/ci.yml` 中的 Rust 检查和冒烟步骤保持一致；`cargo test --all-targets` 额外覆盖所有 Cargo 目标：
+以下命令逐项对应 `.github/workflows/ci.yml` 中的 `run:` 步骤（本地复验设置与工作流相同的两个 Cargo 并行任务）：
 
 ```sh
-cargo fmt --check
-cargo test
-cargo clippy -- -D warnings
-cargo build --release
-bash scripts/smoke_error_context_view.sh target/release/logloom
-bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
-sh scripts/smoke_error_timeline.sh target/release/logloom
-bash scripts/smoke_field_stats.sh target/release/logloom
-bash scripts/smoke_live_log_follow.sh target/release/logloom
-bash scripts/smoke_log_bookmarks.sh
-bash scripts/smoke_request_timeline.sh
-bash scripts/smoke_event_timeline.sh
-python3 scripts/smoke_log_context.py target/release/logloom
-bash scripts/smoke_result_context.sh
-bash scripts/smoke_filtered_log_export.sh
-bash scripts/smoke_log_range_export.sh
-python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
-python3 scripts/smoke_error_summary.py target/release/logloom
-bash scripts/smoke_error_trend_report.sh target/release/logloom
-bash tests/e2e.sh target/release/logloom
-cargo test --all-targets
+CARGO_BUILD_JOBS=2 cargo fmt --all -- --check
+CARGO_BUILD_JOBS=2 cargo fmt --check
+CARGO_BUILD_JOBS=2 cargo test
+CARGO_BUILD_JOBS=2 cargo clippy -- -D warnings
+CARGO_BUILD_JOBS=2 cargo build --release
+CARGO_BUILD_JOBS=2 bash scripts/smoke_error_context_view.sh target/release/logloom
+CARGO_BUILD_JOBS=2 bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+CARGO_BUILD_JOBS=2 sh scripts/smoke_error_timeline.sh target/release/logloom
+CARGO_BUILD_JOBS=2 bash scripts/smoke_field_stats.sh target/release/logloom
+CARGO_BUILD_JOBS=2 bash scripts/smoke_live_log_follow.sh target/release/logloom
+CARGO_BUILD_JOBS=2 bash scripts/smoke_log_bookmarks.sh
+CARGO_BUILD_JOBS=2 bash scripts/smoke_request_timeline.sh
+CARGO_BUILD_JOBS=2 bash scripts/smoke_event_timeline.sh
+CARGO_BUILD_JOBS=2 python3 scripts/smoke_log_context.py target/release/logloom
+CARGO_BUILD_JOBS=2 bash scripts/smoke_result_context.sh
+CARGO_BUILD_JOBS=2 bash scripts/smoke_filtered_log_export.sh
+CARGO_BUILD_JOBS=2 bash scripts/smoke_log_range_export.sh
+CARGO_BUILD_JOBS=2 python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
+CARGO_BUILD_JOBS=2 python3 scripts/smoke_error_summary.py target/release/logloom
+CARGO_BUILD_JOBS=2 bash scripts/smoke_error_trend_report.sh target/release/logloom
+CARGO_BUILD_JOBS=2 bash tests/e2e.sh target/release/logloom
 ```
 
-`smoke_stacktrace_grouping.sh` 使用临时日志实跑 CLI，验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_stacktrace_grouping.sh` 使用临时日志对工作流构建出的 `target/release/logloom` 实跑 CLI，验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
