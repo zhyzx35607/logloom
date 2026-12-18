@@ -74,6 +74,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_request(&args[1..])?;
         return Ok(true);
     }
+    if matches!(command, "trace" | "追踪" | "请求追踪") {
+        run_trace(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "json-filter" | "JSON筛选") {
         run_json_filter(&args[1..])?;
         return Ok(true);
@@ -1047,6 +1051,109 @@ fn run_request(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug)]
+struct TraceOptions {
+    request_id: String,
+    field: String,
+    paths: Vec<PathBuf>,
+    json: bool,
+    help: bool,
+}
+
+fn parse_trace_options(args: &[String]) -> Result<TraceOptions, String> {
+    let mut request_id = None;
+    let mut field = None;
+    let mut paths = Vec::new();
+    let mut json = false;
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => help = true,
+            "--json" => json = true,
+            "--request-id" | "--request_id" | "--请求编号" | "--请求标识" => {
+                if request_id.is_some() {
+                    return Err("选项 --request-id 只能指定一次".to_string());
+                }
+                request_id = Some(next_value(args, &mut index, argument)?);
+            }
+            "--field" | "--request-field" | "--request_field" | "--字段" | "--请求字段" => {
+                if field.is_some() {
+                    return Err("选项 --field 只能指定一次".to_string());
+                }
+                field = Some(next_value(args, &mut index, argument)?);
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知请求追踪选项：{value}\n运行 `logloom trace --help` 查看用法"
+                ));
+            }
+            path => paths.push(PathBuf::from(path)),
+        }
+        index += 1;
+    }
+
+    let request_id = request_id.unwrap_or_default();
+    let field = field.unwrap_or_else(|| "request_id".to_string());
+    Ok(TraceOptions {
+        request_id,
+        field,
+        paths,
+        json,
+        help,
+    })
+}
+
+fn run_trace(args: &[String]) -> Result<(), String> {
+    let options = parse_trace_options(args)?;
+    if options.help {
+        print_trace_help();
+        return Ok(());
+    }
+    if options.request_id.trim().is_empty() {
+        return Err(
+            "trace 命令需要 --request-id 指定编号；运行 `logloom trace --help` 查看用法"
+                .to_string(),
+        );
+    }
+    if options.field.trim().is_empty() {
+        return Err("--field 的字段名不能为空".to_string());
+    }
+    if options.paths.is_empty() {
+        return Err(
+            "trace 命令至少需要一个日志文件或目录；运行 `logloom trace --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let mut files = Vec::new();
+    for path in &options.paths {
+        collect_request_files(path, &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("指定目录中没有找到日志文件".to_string());
+    }
+
+    let mut store = LogStore::new();
+    for path in &files {
+        store
+            .load_path(path)
+            .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+    }
+    let trail = build_request_thread(&store, &options.field, &options.request_id);
+    if options.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&trail)
+                .map_err(|error| format!("序列化请求追踪结果失败：{error}"))?
+        );
+    } else {
+        print_request(&options.field, &trail);
+    }
+    Ok(())
+}
+
 fn collect_request_files(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let metadata = std::fs::metadata(path)
         .map_err(|error| format!("读取路径 {} 失败：{error}", path.display()))?;
@@ -1117,6 +1224,12 @@ fn print_request_event(event: &logloom::request_trail::RequestEvent) {
 fn print_request_help() {
     println!(
         "logloom request — 按字段和值精确查找请求记录\n\n用法：\n  logloom request --field <字段> --value <编号> <日志文件或目录...>\n  logloom 请求 --字段 <字段> --值 <编号> <日志文件或目录...>\n\n说明：\n  递归读取目录中的日志文件，按字段和值精确匹配 JSON 字段或文本键值。结果展示来源位置、时间、级别、消息和原始日志；时间跨度只根据可识别时间的匹配记录计算。\n\n示例：\n  logloom request --field request_id --value req-42 ./logs\n  logloom request --field trace_id --value trace-17 ./api.log ./worker-logs"
+    );
+}
+
+fn print_trace_help() {
+    println!(
+        "logloom trace — 按请求编号汇总跨文件日志轨迹\n\n用法：\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom 追踪 --请求编号 <编号> [--请求字段 <字段>] [--json] <日志文件或目录...>\n\n选项：\n  --request-id <编号>   要查找的请求编号（必填）\n  --field <字段>        要匹配的 JSON 或文本字段，默认 request_id\n  --json                以 JSON 输出事件及来源行号\n  -h, --help            显示此帮助\n\n说明：\n  递归读取日志文件，按字段和值精确匹配 JSON 字段或文本键值。可用点号指定嵌套字段，例如 context.tenant。带时间的记录按时间升序展示并计算时间跨度；没有可识别时间的记录单独列出。结果包含来源、行号、时间、级别、消息和原始日志。\n\n示例：\n  logloom trace --request-id req-42 ./logs\n  logloom trace --request-id trace-17 --field trace_id ./api.log ./worker.log --json\n  logloom trace --request-id acme --field context.tenant ./app.log"
     );
 }
 

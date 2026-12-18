@@ -581,6 +581,55 @@ logloom JSON筛选 ./logs --字段 context.service --值 payments
 
 `json-filter` 递归读取指定目录，并逐行解析 JSON；字段和值采用精确匹配。字段路径使用点号访问嵌套对象，也支持数组下标，例如 `context.service`、`items.0.id`。命中时输出 `来源:行号: 原始内容`。字符串按原文匹配，数字、布尔值和 `null` 按 JSON 写法传值。格式错误的行会显示来源行号和解析错误后跳过；字段不存在、没有匹配记录或没有有效 JSON 行时会给出中文提示。与 `request` 不同，此命令只筛选 JSON，不匹配文本 `key=value`。
 
+### 使用 `trace` 串联跨文件请求
+
+`trace` 按字段和值精确查找一次请求在多份日志中的记录，默认字段是 `request_id`。下面的命令会在当前目录创建两份可直接复制的 JSONL 样例；其中有相同时间戳的记录，也有缺少时间戳的记录：
+
+```sh
+cat > api.jsonl <<'LOG'
+{"timestamp":"2026-12-18T10:00:02Z","level":"INFO","request_id":"demo-42","trace_id":"trace-42","request":{"id":"nested-42"},"message":"API 收到请求"}
+{"timestamp":"2026-12-18T10:00:03Z","level":"INFO","request_id":"demo-42","trace_id":"trace-42","request":{"id":"nested-42"},"message":"API 返回响应"}
+{"level":"INFO","request_id":"demo-42","trace_id":"trace-42","request":{"id":"nested-42"},"message":"API 等待重试"}
+LOG
+cat > worker.jsonl <<'LOG'
+{"timestamp":"2026-12-18T10:00:01Z","level":"INFO","request_id":"demo-42","trace_id":"trace-42","request":{"id":"nested-42"},"message":"worker 开始处理"}
+{"timestamp":"2026-12-18T10:00:02Z","level":"INFO","request_id":"demo-42","trace_id":"trace-42","request":{"id":"nested-42"},"message":"worker 完成处理"}
+{"level":"WARN","request_id":"demo-42","trace_id":"trace-42","request":{"id":"nested-42"},"message":"worker 没有时间戳"}
+LOG
+```
+
+运行目标命令：
+
+```sh
+./target/debug/logloom trace --request-id demo-42 api.jsonl worker.jsonl
+```
+
+有可识别时间的命中会按时间升序稳定排列；时间相同时按照输入文件顺序和原始行号排列。没有可识别时间的命中不会混入时间线，而会按文件和原始行号单独列出。文本输出为中文摘要，每条记录都保留来源和原始行号（例如 `worker.jsonl:1`）、时间、级别、消息以及完整的“原始日志”；`--json` 会将相同信息写入 `events` 和 `undated_events` 数组。
+
+示例输出中的记录形如：
+
+```text
+请求字段：request_id = demo-42
+来源：worker.jsonl:1
+原始日志位置：worker.jsonl:1
+原始日志：{"timestamp":"2026-12-18T10:00:01Z", ...}
+```
+
+`--field` 可以显式选择字段；JSON 支持点号嵌套路径，普通文本支持 `key=value` 或 `key:value` 写法；字段值仍然是精确匹配。例如：
+
+```sh
+# 默认就是 request_id，也可以显式写出
+./target/debug/logloom trace --request-id demo-42 --field request_id api.jsonl worker.jsonl
+
+# 按 trace_id 追踪
+./target/debug/logloom trace --request-id trace-42 --field trace_id api.jsonl worker.jsonl
+
+# 按嵌套 JSON 字段 request.id 追踪
+./target/debug/logloom trace --request-id nested-42 --field request.id api.jsonl worker.jsonl
+```
+
+没有命中时，文本输出会显示“没有找到字段和值都精确匹配的记录”；`--json` 仍会返回空的 `events` 和 `undated_events` 数组。
+
 串联多个文件中的请求轨迹
 
 ```sh
