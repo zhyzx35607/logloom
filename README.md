@@ -206,6 +206,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | --- | --- |
 | `follow`、`实时跟随` | 在终端跟随文件新增日志，可按关键词和级别筛选；按 `Ctrl-C` 停止 |
 | `error-context`、`错误上下文` | 查看错误日志及其前后原文，可按关键词筛选 |
+| `error-events`、`错误事件` | 将 Python、Java 堆栈和单行错误统一为可筛选事件 |
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
@@ -252,6 +253,23 @@ logloom error-context ./app.log --before 1 --after 1
 ```
 
 没有符合条件的错误记录时，命令会输出：`没有找到符合条件的 ERROR、FATAL 或 CRITICAL 日志。`
+
+### 错误事件子命令用法
+
+`error-events` 将多行异常堆栈作为完整事件查看，也会列出普通的单行错误日志。
+
+```text
+logloom error-events <日志文件...> [--query TEXT] [--level LEVEL] [--from TIME] [--to TIME] [--json]
+logloom 错误事件 <日志文件...> [--关键词 TEXT] [--级别 LEVEL] [--起始时间 TIME] [--结束时间 TIME] [--json]
+```
+
+Python Traceback 和 Java 异常堆栈会合并为一个错误事件，而不是按堆栈中的每一行分别列出；紧邻堆栈前的 `ERROR`、`FATAL` 或 `CRITICAL` 标题也会并入同一事件。未组成堆栈的普通错误日志仍作为独立事件显示。每个事件保留来源文件和原始起止行号，便于回到日志定位。可用 `--query`（或 `--关键词`）按文本搜索、`--level`（或 `--级别`）按级别筛选，并用 `--from`、`--to`（或 `--起始时间`、`--结束时间`）限定时间范围；指定 `--json` 可输出 JSON。没有匹配事件时会显示易读的提示，而不是只返回空白输出。
+
+```sh
+logloom error-events ./app.log --query database --level ERROR
+logloom 错误事件 ./app.log --关键词 数据库 --起始时间 '2026-12-17T09:00:00Z'
+cat ./app.log | logloom error-events - --json
+```
 
 ### 实时跟随子命令用法
 

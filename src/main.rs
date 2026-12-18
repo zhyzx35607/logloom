@@ -316,6 +316,7 @@ fn print_help() {
     );
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
     println!("\n错误上下文命令：\n  logloom error-context <日志文件...> [--before 数量] [--after 数量] [--query 关键词]\n  logloom 错误上下文 <日志文件...> [选项]\n  查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文；支持用 - 从标准输入读取。运行 `logloom error-context --help` 查看详情。");
+    println!("\n错误事件命令：\n  logloom error-events <日志文件...> [--query 文本] [--level 级别] [--from 时间] [--to 时间] [--json]\n  logloom 错误事件 <日志文件...> [选项]\n  合并 Python、Java 异常堆栈与相邻错误标题，保留原始行号。运行 `logloom error-events --help` 查看详情。");
 }
 
 impl Options {
