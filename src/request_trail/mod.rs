@@ -85,7 +85,12 @@ pub(crate) fn build_request_trail_from_entries<'a>(
         }
     }
 
-    dated_events.sort_by(|left, right| left.0.total_cmp(&right.0));
+    dated_events.sort_by(|left, right| {
+        left.0
+            .total_cmp(&right.0)
+            .then_with(|| compare_event_source_line(&left.1, &right.1))
+    });
+    undated_events.sort_by(compare_event_source_line);
     let observed_time_span = dated_events.first().zip(dated_events.last()).map(
         |((start_time, start_event), (end_time, end_event))| ObservedTimeSpan {
             start: start_event.timestamp.clone().unwrap_or_default(),
@@ -111,6 +116,13 @@ pub(crate) fn build_request_trail_from_entries<'a>(
         undated_events,
         observed_time_span,
     }
+}
+
+fn compare_event_source_line(left: &RequestEvent, right: &RequestEvent) -> std::cmp::Ordering {
+    left.source
+        .cmp(&right.source)
+        .then_with(|| left.line_number.cmp(&right.line_number))
+        .then_with(|| left.id.cmp(&right.id))
 }
 
 fn round_seconds(seconds: f64) -> f64 {
