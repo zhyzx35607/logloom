@@ -269,3 +269,64 @@ fn error_group_query_filters_entries_before_aggregation_and_context_returns_orig
     assert_eq!(entries[1]["raw"], "{\"timestamp\":\"2026-12-14T10:00:03Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-102 failed for item 41\",\"service\":\"api\"}");
     assert_eq!(entries[2]["raw"], "{\"timestamp\":\"2026-12-14T10:00:04Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-103 failed for item 42\",\"service\":\"api\"}");
 }
+
+#[test]
+fn error_group_api_filters_and_exports_sanitized_json_and_html_reports() {
+    let logs = TempLogs::new();
+    fs::write(
+        &logs.api_path,
+        concat!(
+            "{\"timestamp\":\"2026-12-14T10:00:00Z\",\"level\":\"ERROR\",\"message\":\"DatabaseError: connection pool exhausted request_id=api-1\",\"service\":\"api\",\"password\":\"api-password-secret\",\"api_key\":\"api-key-secret\"}\n",
+            "{\"timestamp\":\"2026-12-14T10:00:01Z\",\"level\":\"ERROR\",\"message\":\"DatabaseError: connection pool exhausted request_id=api-2\",\"service\":\"api\",\"password\":\"api-password-secret\",\"api_key\":\"api-key-secret\"}\n",
+            "{\"timestamp\":\"2026-12-14T10:00:02Z\",\"level\":\"ERROR\",\"message\":\"DatabaseError: connection pool exhausted request_id=api-3\",\"service\":\"api\",\"password\":\"api-password-secret\",\"api_key\":\"api-key-secret\"}\n",
+            "{\"timestamp\":\"2026-12-14T10:00:03Z\",\"level\":\"ERROR\",\"message\":\"DatabaseError: connection pool exhausted request_id=api-4\",\"service\":\"api\",\"password\":\"api-password-secret\",\"api_key\":\"api-key-secret\"}\n",
+        ),
+    )
+    .expect("写入 API 错误分组日志");
+    fs::write(
+        &logs.worker_path,
+        "{\"timestamp\":\"2026-12-14T10:00:01Z\",\"level\":\"ERROR\",\"message\":\"DatabaseError: connection pool exhausted request_id=worker-1\",\"service\":\"worker\"}\n",
+    )
+    .expect("写入 worker 错误分组日志");
+    let server = RunningServer::start(&[&logs.api_path, &logs.worker_path]);
+    let filters = "group_service=api&group_level=ERROR&group_from=2026-12-14T10:00:00Z&group_to=2026-12-14T10:00:03Z";
+
+    let groups = response_json(&server, &format!("/api/error-groups?{filters}"));
+    assert_eq!(groups["total_groups"], 1);
+    assert_eq!(groups["total_entries"], 4);
+    assert_eq!(groups["filters"]["service"], "api");
+    assert_eq!(groups["filters"]["level"], "ERROR");
+    assert_eq!(groups["filters"]["from"], "2026-12-14T10:00:00Z");
+    assert_eq!(groups["filters"]["to"], "2026-12-14T10:00:03Z");
+    assert_eq!(groups["groups"][0]["count"], 4);
+
+    let (status, json_body) =
+        server.get(&format!("/api/error-groups/report?{filters}&format=json"));
+    assert_eq!(status, 200, "JSON 错误分组报告返回成功：{json_body}");
+    let report: Value = serde_json::from_str(&json_body).expect("错误分组报告返回 JSON");
+    assert_eq!(report["total_entries"], 4);
+    assert_eq!(report["filter"]["service"], "api");
+    assert_eq!(report["groups"][0]["count"], 4);
+    assert_eq!(report["groups"][0]["services"], serde_json::json!(["api"]));
+    assert_eq!(report["groups"][0]["samples"].as_array().unwrap().len(), 3);
+    assert_eq!(report["groups"][0]["samples"][0]["source"], "api.log");
+    assert!(report["groups"][0].get("entries").is_none());
+    for secret in ["api-password-secret", "api-key-secret"] {
+        assert!(!json_body.contains(secret), "JSON 报告泄露敏感值 {secret}");
+    }
+    assert!(!json_body.contains(&logs.api_path.to_string_lossy().to_string()));
+
+    let (status, html_body) =
+        server.get(&format!("/api/error-groups/report?{filters}&format=html"));
+    assert_eq!(status, 200, "HTML 错误分组报告返回成功：{html_body}");
+    assert!(html_body.contains("<!doctype html>"));
+    assert!(html_body.contains("DatabaseError: connection pool exhausted"));
+    assert!(html_body.contains("api.log"));
+    assert!(!html_body.contains("worker.log"));
+    for secret in ["api-password-secret", "api-key-secret"] {
+        assert!(!html_body.contains(secret), "HTML 报告泄露敏感值 {secret}");
+    }
+
+    let (status, body) = server.get("/api/error-groups/report?format=markdown");
+    assert_eq!(status, 400, "不支持的报告格式返回错误：{body}");
+}

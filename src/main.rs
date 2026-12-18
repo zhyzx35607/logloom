@@ -1,7 +1,10 @@
 use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
-    error_groups::{error_groups, matches_error_group, ErrorGroup},
+    error_groups::{
+        error_group_export, error_group_report, matches_error_group,
+        render_error_group_export_html, ErrorGroupFilter, ErrorGroupReport,
+    },
     error_timeline::{build_error_timeline, ErrorTimelineFilter},
     event_timeline::{
         build_event_timeline, parse_window_seconds, render_event_timeline_markdown,
@@ -313,7 +316,7 @@ fn print_help() {
         "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--关键词 <词>] [--级别 <级别>]\n  按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"
     );
     println!(
-        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 导出带前后文的 Markdown 诊断报告\n  error-summary <日志文件...> --format json|markdown [选项] — 按规范化错误消息汇总日志"
+        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 导出带前后文的 Markdown 诊断报告\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告"
     );
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
     println!("\n错误上下文命令：\n  logloom error-context <日志文件...> [--before 数量] [--after 数量] [--query 关键词]\n  logloom 错误上下文 <日志文件...> [选项]\n  查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文；支持用 - 从标准输入读取。运行 `logloom error-context --help` 查看详情。");
@@ -1160,11 +1163,42 @@ fn serve_request(mut request: Request, state: &SharedState) {
         }
         (Method::Get, "/api/error-groups") => {
             let state = state.read().unwrap();
-            let groups = filtered_error_groups(&state.store, &query);
+            let (report, filter) = filtered_error_group_report(&state.store, &query);
             respond(
                 request,
-                json_response(&json!({"total": groups.len(), "groups": groups})),
+                json_response(&json!({
+                    "total": report.total,
+                    "total_groups": report.total_groups,
+                    "total_entries": report.total_entries,
+                    "filters": error_group_filter_metadata(&filter),
+                    "groups": report.groups,
+                })),
             );
+        }
+        (Method::Get, "/api/error-groups/report") => {
+            let format = query.get("format").map(String::as_str).unwrap_or("json");
+            if !matches!(format, "json" | "html") {
+                respond(
+                    request,
+                    Response::from_string("错误分组报告格式必须是 json 或 html")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
+            let state = state.read().unwrap();
+            let (entries, filter) = filtered_error_group_entries(&state.store, &query);
+            let export = error_group_export(&entries, &filter);
+            if format == "html" {
+                respond(
+                    request,
+                    text_response(
+                        render_error_group_export_html(&export),
+                        "text/html; charset=utf-8",
+                    ),
+                );
+            } else {
+                respond(request, json_response(&export));
+            }
         }
         (Method::Get, "/api/events") => {
             let state = state.read().unwrap();
@@ -1920,12 +1954,51 @@ fn filtered_search_ids(store: &LogStore, query: &HashMap<String, String>) -> Vec
         .collect()
 }
 
-fn filtered_error_groups(store: &LogStore, query: &HashMap<String, String>) -> Vec<ErrorGroup> {
+fn error_group_filter(query: &HashMap<String, String>) -> ErrorGroupFilter {
+    let optional = |key: &str| query.get(key).filter(|value| !value.is_empty()).cloned();
+    ErrorGroupFilter {
+        service: optional("group_service"),
+        level: optional("group_level"),
+        from: optional("group_from"),
+        to: optional("group_to"),
+        ..ErrorGroupFilter::default()
+    }
+}
+
+fn error_group_filter_metadata(filter: &ErrorGroupFilter) -> serde_json::Value {
+    json!({
+        "service": filter.service,
+        "level": filter.level,
+        "from": filter.from,
+        "to": filter.to,
+    })
+}
+
+fn filtered_error_group_entries(
+    store: &LogStore,
+    query: &HashMap<String, String>,
+) -> (Vec<LogEntry>, ErrorGroupFilter) {
     let entries = filtered_search_ids(store, query)
         .into_iter()
         .filter_map(|id| store.entries.get(id).cloned())
         .collect::<Vec<_>>();
-    error_groups(&entries, None)
+    (entries, error_group_filter(query))
+}
+
+fn filtered_error_group_report(
+    store: &LogStore,
+    query: &HashMap<String, String>,
+) -> (ErrorGroupReport, ErrorGroupFilter) {
+    let (entries, filter) = filtered_error_group_entries(store, query);
+    (error_group_report(&entries, &filter), filter)
+}
+
+#[cfg(test)]
+fn filtered_error_groups(
+    store: &LogStore,
+    query: &HashMap<String, String>,
+) -> Vec<logloom::error_groups::ErrorGroup> {
+    filtered_error_group_report(store, query).0.groups
 }
 
 fn untimestamped_only(query: &HashMap<String, String>) -> bool {

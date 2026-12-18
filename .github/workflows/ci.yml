@@ -55,6 +55,8 @@ jobs:
         run: python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
       - name: 错误分组摘要冒烟验证
         run: python3 scripts/smoke_error_summary.py target/release/logloom
+      - name: 错误分组筛选与分享报告冒烟验证
+        run: bash scripts/smoke_log_filter_report.sh target/release/logloom
       - name: 错误趋势统计端到端冒烟验证
         run: bash scripts/smoke_error_trend_report.sh target/release/logloom
       - name: 端到端冒烟验证

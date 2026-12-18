@@ -22,6 +22,18 @@
     errorGroups: [],
     errorGroup: initialErrorGroup,
     errorGroupVersion: 0,
+    errorGroupFilters: {
+      service: initialParams.get('group_service') || '',
+      level: initialParams.get('group_level') || '',
+      from: initialParams.get('group_from') || '',
+      to: initialParams.get('group_to') || '',
+    },
+    errorGroupParams: '',
+    errorGroupTotalGroups: 0,
+    errorGroupTotalEntries: 0,
+    errorGroupLoading: false,
+    errorGroupLoaded: false,
+    errorGroupExporting: false,
     expandedErrorGroups: new Set(),
     errorGroupContextVersion: 0,
     errorGroupContextReturn: null,
@@ -120,6 +132,16 @@
     exceptionSummaryList: document.querySelector('#exception-summary-list'),
     clearExceptionFilter: document.querySelector('#clear-exception-filter'),
     errorGroupList: document.querySelector('#error-group-list'),
+    errorGroupForm: document.querySelector('#error-group-form'),
+    errorGroupService: document.querySelector('#error-group-service'),
+    errorGroupLevel: document.querySelector('#error-group-level'),
+    errorGroupFrom: document.querySelector('#error-group-from'),
+    errorGroupTo: document.querySelector('#error-group-to'),
+    errorGroupReset: document.querySelector('#error-group-reset'),
+    errorGroupExportJson: document.querySelector('#error-group-export-json'),
+    errorGroupExportHtml: document.querySelector('#error-group-export-html'),
+    errorGroupFilterSummary: document.querySelector('#error-group-filter-summary'),
+    errorGroupStatus: document.querySelector('#error-group-status'),
     clearErrorGroupFilter: document.querySelector('#clear-error-group-filter'),
     errorGroupContext: document.querySelector('#error-group-context'),
     errorWindowCompareForm: document.querySelector('#error-window-compare-form'),
@@ -664,6 +686,104 @@
     }
   }
 
+  function errorGroupQueryParams(searchParams = queryParams()) {
+    const params = new URLSearchParams(searchParams);
+    for (const key of ['summary', 'error_level', 'error_message', 'limit', 'offset']) params.delete(key);
+    for (const [key, value] of Object.entries(state.errorGroupFilters)) {
+      params.delete(`group_${key}`);
+      if (value) params.set(`group_${key}`, value);
+    }
+    return params;
+  }
+
+  function updateErrorGroupExportButtons() {
+    const disabled = state.errorGroupLoading || !state.errorGroupLoaded || state.errorGroupExporting;
+    elements.errorGroupExportJson.disabled = disabled;
+    elements.errorGroupExportHtml.disabled = disabled;
+  }
+
+  function renderErrorGroupFilterSummary() {
+    const filters = state.errorGroupFilters;
+    const conditions = [];
+    if (filters.service) conditions.push(`服务：${filters.service}`);
+    if (filters.level) conditions.push(`级别：${filters.level}`);
+    if (filters.from) conditions.push(`开始：${savedTimeInputValue(filters.from).replace('T', ' ') || filters.from}`);
+    if (filters.to) conditions.push(`结束：${savedTimeInputValue(filters.to).replace('T', ' ') || filters.to}`);
+    elements.errorGroupFilterSummary.textContent = `当前分组条件：${conditions.join(' · ') || '不限服务、错误级别和时间'}；同时应用上方日志搜索条件。`;
+    elements.errorGroupFilterSummary.classList.toggle('active', conditions.length > 0);
+  }
+
+  function applyErrorGroupFilters(event) {
+    event?.preventDefault();
+    const from = localTimeToUtc(elements.errorGroupFrom.value);
+    const to = localTimeToUtc(elements.errorGroupTo.value, true);
+    elements.errorGroupTo.setCustomValidity(from && to && new Date(from) > new Date(to) ? '结束时间不能早于开始时间' : '');
+    if (!elements.errorGroupForm.reportValidity()) return;
+    state.errorGroupFilters = {
+      service: elements.errorGroupService.value.trim(),
+      level: elements.errorGroupLevel.value,
+      from,
+      to,
+    };
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of Object.entries(state.errorGroupFilters)) {
+      params.delete(`group_${key}`);
+      if (value) params.set(`group_${key}`, value);
+    }
+    const query = params.toString();
+    window.history.replaceState(null, '', `/${query ? `?${query}` : ''}`);
+    invalidateErrorGroupContextReturn();
+    state.errorGroupContextVersion += 1;
+    elements.errorGroupContext.hidden = true;
+    elements.errorGroupList.hidden = false;
+    state.expandedErrorGroups.clear();
+    loadErrorGroups();
+  }
+
+  function resetErrorGroupFilters() {
+    elements.errorGroupService.value = '';
+    elements.errorGroupLevel.value = '';
+    elements.errorGroupFrom.value = '';
+    elements.errorGroupTo.value = '';
+    applyErrorGroupFilters();
+  }
+
+  async function exportErrorGroups(format) {
+    if (state.errorGroupLoading || !state.errorGroupLoaded || state.errorGroupExporting) return;
+    const version = state.errorGroupVersion;
+    const totalGroups = state.errorGroupTotalGroups;
+    const totalEntries = state.errorGroupTotalEntries;
+    const params = new URLSearchParams(state.errorGroupParams);
+    params.set('format', format);
+    state.errorGroupExporting = true;
+    updateErrorGroupExportButtons();
+    elements.errorGroupStatus.classList.remove('error');
+    elements.errorGroupStatus.textContent = `正在生成 ${format.toUpperCase()} 错误分组报告…`;
+    try {
+      const response = await fetch(`/api/error-groups/report?${params}`, { headers: { Accept: format === 'html' ? 'text/html' : 'application/json' } });
+      if (!response.ok) throw new Error((await response.text()) || `请求失败（${response.status}）`);
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `logloom-error-groups.${format}`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      if (version === state.errorGroupVersion) {
+        elements.errorGroupStatus.textContent = `已下载 ${format.toUpperCase()} 报告 · 命中 ${formatCount(totalGroups)} 组、${formatCount(totalEntries)} 条错误日志`;
+      }
+    } catch (error) {
+      if (version === state.errorGroupVersion) {
+        elements.errorGroupStatus.classList.add('error');
+        elements.errorGroupStatus.textContent = `报告下载失败：${error.message}`;
+      }
+    } finally {
+      state.errorGroupExporting = false;
+      updateErrorGroupExportButtons();
+    }
+  }
+
   function renderErrorGroups() {
     elements.clearErrorGroupFilter.hidden = !state.errorGroup;
     elements.errorGroupList.innerHTML = state.errorGroups.length
@@ -700,26 +820,42 @@
           ${expanded ? `<div class="error-group-entries">${entryList}</div>` : ''}
         </article>`;
       }).join('')
-      : '<span class="exception-summary-empty">当前查询结果中没有可分组的 ERROR、FATAL 或 CRITICAL 日志</span>';
+      : '<span class="exception-summary-empty">没有匹配当前条件的错误日志。请调整服务、级别或时间范围，或重置分组条件；同时检查上方日志搜索条件。</span>';
   }
 
   async function loadErrorGroups(searchParams) {
     const version = ++state.errorGroupVersion;
-    const params = new URLSearchParams(searchParams);
-    params.delete('error_level');
-    params.delete('error_message');
-    params.delete('limit');
-    params.delete('offset');
+    const params = errorGroupQueryParams(searchParams);
+    state.errorGroupLoading = true;
+    elements.errorGroupList.setAttribute('aria-busy', 'true');
+    elements.errorGroupStatus.classList.remove('error');
+    elements.errorGroupStatus.textContent = '正在汇总错误日志…';
+    renderErrorGroupFilterSummary();
+    updateErrorGroupExportButtons();
     try {
       const response = await api(`/api/error-groups?${params}`);
       if (version !== state.errorGroupVersion) return;
       state.errorGroups = asArray(response.groups);
+      state.errorGroupParams = params.toString();
+      state.errorGroupTotalGroups = number(response.total_groups ?? response.total ?? state.errorGroups.length);
+      state.errorGroupTotalEntries = number(response.total_entries ?? state.errorGroups.reduce((total, group) => total + number(group.count), 0));
+      state.errorGroupLoaded = true;
+      elements.errorGroupStatus.textContent = `命中 ${formatCount(state.errorGroupTotalGroups)} 组、${formatCount(state.errorGroupTotalEntries)} 条错误日志`;
       renderErrorGroups();
     } catch (error) {
       if (version !== state.errorGroupVersion) return;
       state.errorGroups = [];
+      state.errorGroupLoaded = false;
       elements.clearErrorGroupFilter.hidden = !state.errorGroup;
+      elements.errorGroupStatus.classList.add('error');
+      elements.errorGroupStatus.textContent = `错误日志分组加载失败：${error.message}`;
       elements.errorGroupList.innerHTML = `<span class="exception-summary-empty">错误日志分组暂不可用：${escapeHtml(error.message)}</span>`;
+    } finally {
+      if (version === state.errorGroupVersion) {
+        state.errorGroupLoading = false;
+        elements.errorGroupList.setAttribute('aria-busy', 'false');
+        updateErrorGroupExportButtons();
+      }
     }
   }
 
@@ -871,6 +1007,7 @@
       source: elements.source.value,
       exceptionSummary: state.exceptionSummary,
       errorGroup: state.errorGroup ? { ...state.errorGroup } : null,
+      errorGroupFilters: { ...state.errorGroupFilters },
       timelineSelection: state.timelineSelection ? { ...state.timelineSelection } : null,
       untimestampedOnly: state.untimestampedOnly,
     };
@@ -3091,6 +3228,12 @@
     if (event.target.closest('[data-error-group-context-back]')) closeErrorGroupContext();
   });
   elements.clearErrorGroupFilter.addEventListener('click', () => setErrorGroup(null));
+  elements.errorGroupForm.addEventListener('submit', applyErrorGroupFilters);
+  elements.errorGroupReset.addEventListener('click', resetErrorGroupFilters);
+  elements.errorGroupFrom.addEventListener('input', () => elements.errorGroupTo.setCustomValidity(''));
+  elements.errorGroupTo.addEventListener('input', () => elements.errorGroupTo.setCustomValidity(''));
+  elements.errorGroupExportJson.addEventListener('click', () => exportErrorGroups('json'));
+  elements.errorGroupExportHtml.addEventListener('click', () => exportErrorGroups('html'));
   elements.errorWindowCompareForm.addEventListener('submit', compareErrorWindows);
   elements.errorWindowCompareResults.addEventListener('click', (event) => {
     const toggleButton = event.target.closest('[data-error-window-toggle]');
@@ -3347,6 +3490,11 @@
 
   async function start() {
     renderRecent();
+    elements.errorGroupService.value = state.errorGroupFilters.service;
+    selectOption(elements.errorGroupLevel, state.errorGroupFilters.level, state.errorGroupFilters.level);
+    elements.errorGroupFrom.value = savedTimeInputValue(state.errorGroupFilters.from);
+    elements.errorGroupTo.value = savedTimeInputValue(state.errorGroupFilters.to);
+    renderErrorGroupFilterSummary();
     try {
       const meta = await api('/api/meta');
       renderMeta(meta);
