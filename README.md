@@ -209,6 +209,7 @@ logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
 | `error-events`、`错误事件` | 将 Python、Java 堆栈和单行错误统一为可筛选事件 |
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
+| `error-log-compare` | 对比发布前后两份错误日志，显示时间范围、记录数、分组变化、原始样例及未识别级别记录数 |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
@@ -422,6 +423,54 @@ logloom error-window-compare /tmp/error-windows.jsonl \
 | `--after-from <时间>`、`--after-to <时间>` | 右侧（之后）时间段的起止时间，包含边界 |
 | `--json` | 以 JSON 输出统计、两侧分组和原始记录 |
 | `-h`、`--help` | 显示命令帮助 |
+
+## 发布前后错误日志对比
+
+`error-log-compare` 对比发布前、发布后的两份日志，展示两侧可识别的时间范围和记录数、错误分组变化、两侧原始样例及其来源行号，以及未识别级别的记录数。分组详情保留原始日志内容，方便复核差异；`--output` 写入可复核的 JSON 对比报告，`--json` 则以 JSON 格式输出。
+
+```text
+logloom error-log-compare <发布前日志> <发布后日志> [--json] [--output <报告路径>]
+```
+
+以下两份脱敏的合成日志可直接复制运行。样例包含两侧共有的数据库错误、发布后新增和发布前消失的错误，也包含重复错误及 Python 堆栈；时间戳为 UTC。
+
+```sh
+cat > /tmp/logloom-release-before.log <<'EOF'
+2026-12-18T09:00:00Z INFO 服务启动
+2026-12-18T09:01:00Z ERROR 数据库连接超时
+2026-12-18T09:02:00Z ERROR 数据库连接超时
+2026-12-18T09:03:00Z ERROR 旧版库存接口暂不可用
+2026-12-18T09:04:00Z ERROR ValueError: 订单编号格式无效
+Traceback (most recent call last):
+  File "/app/order.py", line 10, in parse
+    raise ValueError("订单编号格式无效")
+ValueError: 订单编号格式无效
+2026-12-18T09:05:00Z ERROR ValueError: 订单编号格式无效
+Traceback (most recent call last):
+  File "/app/order.py", line 10, in parse
+    raise ValueError("订单编号格式无效")
+ValueError: 订单编号格式无效
+2026-12-18T09:06:00Z NOTICE 辅助探针状态正常
+EOF
+
+cat > /tmp/logloom-release-after.log <<'EOF'
+2026-12-18T10:00:00Z INFO 服务启动
+2026-12-18T10:01:00Z ERROR 数据库连接超时
+2026-12-18T10:02:00Z ERROR 配置文件格式无效
+2026-12-18T10:03:00Z ERROR ValueError: 订单编号格式无效
+Traceback (most recent call last):
+  File "/app/order.py", line 10, in parse
+    raise ValueError("订单编号格式无效")
+ValueError: 订单编号格式无效
+2026-12-18T10:04:00Z NOTICE 辅助探针状态正常
+EOF
+
+logloom error-log-compare /tmp/logloom-release-before.log /tmp/logloom-release-after.log
+logloom error-log-compare /tmp/logloom-release-before.log /tmp/logloom-release-after.log \
+  --output /tmp/logloom-release-comparison.json
+```
+
+命令比较的是两份输入日志中观察到的记录差异，不据此计算错误率变化，也不把差异归因于发布因果。报告可能包含原始日志样例；公开分享前应检查并脱敏日志内容及报告。
 
 ## 错误时间线
 
