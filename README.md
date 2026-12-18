@@ -1042,7 +1042,7 @@ Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/cli.rs:1167:
      } else if options.json {
 ```
 
-根因及修复对照：`src/lib.rs` 模块顺序、`src/request_trace_html.rs` 的导入/签名/宏断言换行、`src/cli.rs` 的导入位置和 `map_err` 换行均未符合 rustfmt。修复提交 `875879c`（PR 分支）改正这些差异；它合并到主线的提交 `aee58f9` 在这三个 Rust 文件上的内容与其完全一致（`git diff 875879c aee58f9 -- src/lib.rs src/request_trace_html.rs src/cli.rs` 无差异）。`cargo fmt --check` 在 `875879c` 与当前 `90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c` 均以退出码 `0` 通过。因此格式红灯已由 `aee58f9` 引入主线时修复，本次无需再改 Rust。失败提交中的本地复现退出码为 `1`，完整输出共 72 行；它只能解释格式失败原因，不能替代官方失败运行日志。
+根因及修复对照：`src/lib.rs` 模块顺序、`src/request_trace_html.rs` 的导入/签名/宏断言换行、`src/cli.rs` 的导入位置和 `map_err` 换行均未符合 rustfmt。修复提交 `875879c`（PR 分支）改正这些差异；它合并到主线的提交 `aee58f9` 在这三个 Rust 文件上的内容与其完全一致（`git diff 875879c aee58f9 -- src/lib.rs src/request_trace_html.rs src/cli.rs` 无差异）。`cargo fmt --check` 在 `875879c`、`aee58f9`、`90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c` 和任务提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4` 均以退出码 `0` 通过。因此格式红灯已由 `aee58f9` 引入主线时修复，本次无需再改 Rust。失败提交中的本地复现退出码为 `1`，完整输出共 72 行；它只能解释格式失败原因，不能替代官方失败运行日志。
 
 ### 堆栈冒烟复验
 
@@ -1056,7 +1056,9 @@ bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
 
 ### 官方 CI run 核验
 
-官方 [CI run #127](https://github.com/zhyzx35607/logloom/actions/runs/50245826101) 整体结论为成功，Rust job 为 [154969119390](https://github.com/zhyzx35607/logloom/actions/runs/50245826101/job/154969119390)。job 页公开的每个检查日志 URL 都绑定到 `/commit/90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c/checks/154969119390/`，共 25 个步骤且全部 `success`；这将 run 明确关联到完整提交 SHA `90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c`（不是只凭页面标题里的短 SHA `90b3ad8` 推断）。匿名 REST API 查询仍返回 403 rate limit，因此这里依据 GitHub 官方 run/job 页面里的完整 SHA 与步骤结论取证，而非声称直接读到了 API `head_sha` 字段。
+较早的官方 [CI run #127](https://github.com/zhyzx35607/logloom/actions/runs/50245826101) 整体结论为成功，Rust job 为 [154969119390](https://github.com/zhyzx35607/logloom/actions/runs/50245826101/job/154969119390)，对应完整 SHA `90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c`；它是历史记录，不代表后续提交的 CI 结果。
+
+任务提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4` 的官方 [CI run #130](https://github.com/zhyzx35607/logloom/actions/runs/50254573546)（run ID `50254573546`）整体结论为成功，Rust job 为 [154997850668](https://github.com/zhyzx35607/logloom/actions/runs/50254573546/job/154997850668)。job 页列出的 25 个步骤结论全部为 `success`，没有跳过步骤；每个步骤日志 URL 都绑定到完整 SHA `0b107cc01a7bf57dcc39f5c62b276484050f94e4`，与该提交执行 `git rev-parse HEAD` 的结果一致。匿名 REST API 查询受 403 rate limit 限制，因此依据 GitHub 官方 run/job 页面及其逐步日志链接核验，而不是声称读到了 API `head_sha` 字段。该运行验证的是上述任务提交；此段文档变更需要由后续官方 CI 运行单独验证。
 
 工作流要求的 20 个 `run:` 检查全部成功：格式检查、测试、Clippy、发布构建，以及错误上下文视图、错误事件、错误时间线、字段统计、实时日志跟随、日志收藏与清单导出、请求时间线、事件时间线、日志上下文与诊断导出、筛选结果前后文、筛选日志导出、时间范围日志导出、筛选日志 CSV 网页导出、错误分组摘要、错误趋势统计和端到端冒烟验证。作业初始化、checkout、Rust toolchain、checkout 清理及 job 完成步骤也均成功。
 
@@ -1065,6 +1067,7 @@ bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
 以下命令逐项对应 `.github/workflows/ci.yml` 中的 `run:` 步骤（本地复验设置与工作流相同的两个 Cargo 并行任务）：
 
 ```sh
+CARGO_BUILD_JOBS=2 cargo fmt --all -- --check
 CARGO_BUILD_JOBS=2 cargo fmt --check
 CARGO_BUILD_JOBS=2 cargo test
 CARGO_BUILD_JOBS=2 cargo clippy -- -D warnings
