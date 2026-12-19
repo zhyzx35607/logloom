@@ -27,6 +27,8 @@ jobs:
         run: cargo clippy -- -D warnings
       - name: 发布构建
         run: cargo build --release
+      - name: 跨文件请求追踪冒烟验证
+        run: python3 scripts/smoke_request_trace.py target/release/logloom
       - name: 日志事件简报冒烟验证
         run: python3 scripts/smoke_log_incident_brief.py target/release/logloom
       - name: 字段筛选网页与导出冒烟验证
