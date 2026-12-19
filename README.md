@@ -7,6 +7,7 @@ Logloom 是一个本地优先的日志排查工作台，帮助开发者在发布
 | 发布后的错误相较发布前有什么变化？ | [`error-log-compare`：比较两份日志](#发布前后错误日志对比) |
 | 同一批日志中，两个时间段的错误有什么变化？ | [`error-window-compare`：比较两个时间窗口](#错误日志时间段比较) |
 | 一份或多份日志中有哪些重复错误？ | [`error-summary`：错误分组摘要](#错误分组摘要) |
+| 哪些分钟或五分钟窗口出现了错误高峰？ | [`peaks`：统计错误高峰](#错误高峰) |
 | 某条错误或某个请求究竟发生了什么？ | [`trace`、`context`：请求、堆栈和上下文排查](#请求堆栈和上下文排查) |
 
 ## 功能概览
@@ -16,6 +17,7 @@ Logloom 是一个本地优先的日志排查工作台，帮助开发者在发布
 - 离线比较发布前后的错误组，区分新增、消失、次数增加、次数减少和未变化，并保留两侧来源行号。
 - 按时间窗口生成事件时间线，支持筛选、收藏线索以及 Markdown 或 JSON 导出。
 - 按完整错误消息精确排行，保留消息中的数字等动态内容，并可跳转查看原始上下文。
+- 按 1 分钟或 5 分钟窗口统计错误高峰，并保留每个高峰的首条来源行号。
 - 展开命中行的前后文，并保留来源文件和原始行号。
 - 跟随文件追加内容，按当前筛选实时查看新增日志，也可以从标准输入接收持续日志。
 - 通过 `request_id` 或 `trace_id` 串联跨文件请求轨迹。
@@ -322,6 +324,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
 | `error-log-compare` | 对比发布前后两份错误日志，显示时间范围、记录数、分组变化、原始样例及未识别级别记录数 |
+| `peaks` | 按 1 分钟或 5 分钟窗口统计错误高峰，并显示错误总数、时间识别情况和首条来源位置 |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
@@ -668,6 +671,43 @@ logloom 错误趋势 examples/error_groups/api.jsonl examples/error_groups/worke
 | `--format table\|json`、`--json` | 选择表格或 JSON 输出 |
 | `--output <路径>` | 可选；将结果写入文件，省略时输出到标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
+
+## 错误高峰
+
+`peaks` 按固定的 1 分钟或 5 分钟窗口统计 `ERROR`、`FATAL` 和 `CRITICAL` 记录，显示错误记录总数、可解析时间戳的错误数、无有效时间戳的错误数，以及错误高峰桶中的记录数和首条来源行号。错误记录没有可解析时间时仍计入总数，但不会进入时间桶。时间桶按 UTC 边界对齐；结果可用于快速定位高峰，再用来源和行号查看原始日志。没有错误时会输出“未发现错误记录。”
+
+```text
+cargo run --locked -- peaks --granularity 1m <日志文件>...
+cargo run --locked -- peaks --granularity 5m <日志文件>...
+```
+
+下面创建一份临时 JSONL 日志并统计 1 分钟错误高峰：
+
+```sh
+demo_file="$(mktemp "${TMPDIR:-/tmp}/logloom-peaks.XXXXXX")"
+trap 'unlink "$demo_file"' EXIT
+cat > "$demo_file" <<'EOF'
+{"timestamp":"2026-12-19T10:00:05Z","level":"ERROR","message":"database timeout one"}
+{"timestamp":"2026-12-19T10:00:20Z","level":"FATAL","message":"database timeout two"}
+{"timestamp":"2026-12-19T10:00:59Z","level":"ERROR","message":"database timeout three"}
+{"level":"ERROR","message":"database timeout without timestamp"}
+{"timestamp":"2026-12-19T10:00:30Z","level":"INFO","message":"request accepted"}
+EOF
+cargo run --locked -- peaks --granularity 1m "$demo_file"
+cargo run --locked -- peaks --granularity 5m "$demo_file"
+```
+
+1 分钟命令的输出应包含以下内容；`<临时文件路径>` 会显示为本次运行创建的实际路径，首次运行时 Cargo 也可能先输出构建信息：
+
+```text
+错误记录总数：4
+有效时间错误记录：3
+无有效时间错误记录：1
+错误高峰（1m）：
+2026-12-19T10:00:00Z | 3 条 | 首条来源：<临时文件路径>:1
+```
+
+5 分钟命令也会得到 3 条高峰，时间桶为 `2026-12-19T10:00:00Z`。
 
 ## 精确错误消息排行
 
@@ -1241,6 +1281,7 @@ python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
 python3 scripts/smoke_error_summary.py target/release/logloom
 bash scripts/smoke_log_filter_report.sh target/release/logloom
 bash scripts/smoke_error_trend_report.sh target/release/logloom
+python3 scripts/smoke_error_time_peaks.py --binary target/release/logloom
 bash tests/e2e.sh target/release/logloom
 ```
 

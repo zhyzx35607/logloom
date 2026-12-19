@@ -11,6 +11,7 @@ use logloom::{
         render_error_group_export_html, ErrorGroupFilter, ErrorGroupReport,
         ErrorMessageRankingReport,
     },
+    error_peaks::{build_error_peaks, ErrorPeakGranularity},
     error_timeline::{build_error_timeline, ErrorTimeline, ErrorTimelineFilter},
     error_trend::{build_error_trend, ErrorTrendFilter},
     event_timeline::{
@@ -127,6 +128,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "error-trend" | "错误趋势") {
         run_error_trend(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(command, "peaks" | "错误高峰") {
+        run_error_peaks(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "event-timeline" | "事件时间线") {
@@ -1935,6 +1940,74 @@ fn run_error_trend(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_error_peaks(args: &[String]) -> Result<(), String> {
+    let options = parse_error_peaks_options(args)?;
+    if options.help {
+        print_error_peaks_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "错误高峰至少需要一个日志文件；运行 `logloom peaks --help` 查看用法".to_string(),
+        );
+    }
+
+    let mut store = LogStore::new();
+    for path in &options.files {
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let peaks = build_error_peaks(&store.entries, options.granularity);
+    print!("{}", render_error_peaks(&peaks));
+    Ok(())
+}
+
+fn render_error_peaks(peaks: &logloom::error_peaks::ErrorPeaks) -> String {
+    let mut output = String::new();
+    let _ = writeln!(output, "错误记录总数：{}", peaks.total_error_count);
+    let _ = writeln!(
+        output,
+        "有效时间错误记录：{}",
+        peaks.timestamped_error_count
+    );
+    let _ = writeln!(
+        output,
+        "无有效时间错误记录：{}",
+        peaks.untimestamped_error_count
+    );
+    if peaks.total_error_count == 0 {
+        let _ = writeln!(output, "未发现错误记录。");
+        return output;
+    }
+
+    let _ = writeln!(output, "错误高峰（{}）：", peaks.granularity.label());
+    if peaks.peaks.is_empty() {
+        let _ = writeln!(output, "没有可解析时间戳的错误记录。");
+        return output;
+    }
+    for peak in &peaks.peaks {
+        let _ = writeln!(
+            output,
+            "{} | {} 条 | 首条来源：{}:{}",
+            format_error_peak_timestamp(peak.bucket_start),
+            peak.count,
+            peak.first_source,
+            peak.first_line_number
+        );
+    }
+    output
+}
+
+fn format_error_peak_timestamp(timestamp: f64) -> String {
+    let formatted = format_error_timeline_timestamp(timestamp);
+    match formatted.strip_suffix(".000Z") {
+        Some(without_milliseconds) => format!("{without_milliseconds}Z"),
+        None => formatted,
+    }
+}
+
 fn render_error_trend_table(trend: &logloom::error_trend::ErrorTrend) -> String {
     let mut table = String::new();
     let _ = writeln!(table, "错误趋势（时间窗口：{} 秒）", trend.window_seconds);
@@ -2313,6 +2386,65 @@ struct ErrorTrendOptions {
 }
 
 const DEFAULT_ERROR_TREND_TOP: usize = 5;
+
+#[derive(Debug)]
+struct ErrorPeaksOptions {
+    files: Vec<String>,
+    granularity: ErrorPeakGranularity,
+    help: bool,
+}
+
+fn parse_error_peaks_options(args: &[String]) -> Result<ErrorPeaksOptions, String> {
+    let mut files = Vec::new();
+    let mut granularity = None;
+    let mut help = false;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => help = true,
+            "--granularity" | "--粒度" => {
+                let value = next_value(args, &mut index, argument)?;
+                granularity = Some(match value.as_str() {
+                    "1m" => ErrorPeakGranularity::OneMinute,
+                    "5m" => ErrorPeakGranularity::FiveMinutes,
+                    _ => {
+                        return Err(format!(
+                            "选项 {argument} 仅支持 1m 或 5m；运行 `logloom peaks --help` 查看用法"
+                        ));
+                    }
+                });
+            }
+            "-" => {
+                return Err(
+                    "错误高峰仅支持显式提供的本地日志文件，不支持标准输入；运行 `logloom peaks --help` 查看用法"
+                        .to_string(),
+                );
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误高峰选项：{value}\n运行 `logloom peaks --help` 查看用法"
+                ));
+            }
+            value => files.push(value.to_string()),
+        }
+        index += 1;
+    }
+    if !help && granularity.is_none() {
+        return Err("必须指定 --granularity 1m 或 5m".to_string());
+    }
+    Ok(ErrorPeaksOptions {
+        files,
+        granularity: granularity.unwrap_or_default(),
+        help,
+    })
+}
+
+fn print_error_peaks_help() {
+    println!(
+        "logloom peaks / 错误高峰 — 按分钟或五分钟统计错误高峰\n\n用法：\n  logloom peaks --granularity <1m|5m> <日志文件...>\n\n选项：\n  --granularity <粒度>  必填；1m 或 5m，窗口按 UTC 整点对齐\n  -h、--help           显示此帮助\n\n仅读取显式提供的本地文件，并统计 ERROR、FATAL 和 CRITICAL。缺少或无效时间戳的错误仍计入错误总数，但不进入时间桶。\n\n示例：\n  logloom peaks --granularity 1m ./api.jsonl ./worker.jsonl\n  logloom peaks --granularity 5m ./api.jsonl ./worker.jsonl"
+    );
+}
 
 fn parse_error_trend_options(args: &[String]) -> Result<ErrorTrendOptions, String> {
     let mut options = ErrorTrendOptions {
@@ -4993,18 +5125,20 @@ mod tests {
         error_log_source_locations, filtered_error_message_ranking_report,
         format_error_timeline_timestamp, parse_diagnostic_export_options,
         parse_error_context_options, parse_error_events_options,
-        parse_error_message_ranking_options, parse_error_summary_options,
-        parse_error_timeline_options, parse_error_trend_options, parse_event_timeline_options,
-        parse_field_stats_options, parse_filtered_log_export_options, parse_follow_options,
-        parse_incident_brief_options, parse_options, parse_saved_search_options,
-        render_bookmark_json, render_error_message_ranking, render_error_summary,
-        render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
-        run_error_log_compare, run_filtered_log_export, run_follow, validate_bookmark_export_path,
+        parse_error_message_ranking_options, parse_error_peaks_options,
+        parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
+        parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
+        parse_follow_options, parse_incident_brief_options, parse_options,
+        parse_saved_search_options, render_bookmark_json, render_error_message_ranking,
+        render_error_peaks, render_error_summary, render_error_timeline_markdown,
+        render_field_stats_csv, render_field_stats_json, run_error_log_compare,
+        run_filtered_log_export, run_follow, validate_bookmark_export_path,
         validate_error_timeline_output_path, validate_event_timeline_output_path,
         validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
         ErrorEventsOptions,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
+    use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
     use logloom::log_comparison::compare_error_logs;
@@ -5964,6 +6098,78 @@ mod tests {
         let options =
             parse_error_trend_options(&["api.log", "--top", "12"].map(str::to_string)).unwrap();
         assert_eq!(options.top, 12);
+    }
+
+    #[test]
+    fn error_peaks_parser_accepts_supported_granularities() {
+        let options =
+            parse_error_peaks_options(&["worker.log", "--粒度", "5m"].map(str::to_string)).unwrap();
+        assert_eq!(options.files, ["worker.log"]);
+        assert_eq!(options.granularity, ErrorPeakGranularity::FiveMinutes);
+
+        let options =
+            parse_error_peaks_options(&["api.log", "--granularity", "1m"].map(str::to_string))
+                .unwrap();
+        assert_eq!(options.files, ["api.log"]);
+        assert_eq!(options.granularity, ErrorPeakGranularity::OneMinute);
+    }
+
+    #[test]
+    fn error_peaks_parser_rejects_stdin() {
+        let error = parse_error_peaks_options(&["-", "--granularity", "1m"].map(str::to_string))
+            .unwrap_err();
+        assert!(error.contains("不支持标准输入"));
+    }
+
+    #[test]
+    fn error_peaks_parser_rejects_missing_or_invalid_granularity() {
+        for args in [
+            vec!["api.log".to_string()],
+            vec!["api.log".to_string(), "--granularity".to_string()],
+            vec![
+                "api.log".to_string(),
+                "--granularity".to_string(),
+                "15m".to_string(),
+            ],
+            vec![
+                "api.log".to_string(),
+                "--unknown".to_string(),
+                "--granularity".to_string(),
+                "5m".to_string(),
+            ],
+        ] {
+            assert!(parse_error_peaks_options(&args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn error_peaks_render_all_buckets_in_rank_order_with_utc_locations() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "later.log",
+            7,
+            r#"{"timestamp":"2024-01-01T00:05:00Z","level":"ERROR","message":"later"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"timestamp":"2024-01-01T00:00:10Z","level":"FATAL","message":"first"}"#,
+        );
+        store.append_line(
+            "worker.log",
+            11,
+            r#"{"timestamp":"2024-01-01T00:00:30Z","level":"CRITICAL","message":"second"}"#,
+        );
+
+        let peaks = build_error_peaks(&store.entries, ErrorPeakGranularity::FiveMinutes);
+        let rendered = render_error_peaks(&peaks);
+
+        assert!(rendered.starts_with(
+            "错误记录总数：3\n有效时间错误记录：3\n无有效时间错误记录：0\n错误高峰（5m）：\n"
+        ));
+        assert!(rendered.contains(
+            "2024-01-01T00:00:00Z | 2 条 | 首条来源：api.log:3\n2024-01-01T00:05:00Z | 1 条 | 首条来源：later.log:7\n"
+        ));
     }
 
     #[test]
