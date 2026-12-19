@@ -8,6 +8,7 @@ use std::path::Path;
 pub mod context_window;
 pub mod diagnostic_exports;
 pub mod error_groups;
+pub mod error_peaks;
 pub mod error_timeline;
 pub mod error_trend;
 pub mod event_timeline;
@@ -31,6 +32,7 @@ pub mod volume_timeline;
 pub use error_groups::{
     error_message_ranking_report, ErrorMessageRanking, ErrorMessageRankingReport,
 };
+pub use error_peaks::{build_error_peaks, ErrorPeakBucket, ErrorPeakGranularity, ErrorPeaks};
 pub use error_timeline::{
     build_error_timeline, ErrorTimeline, ErrorTimelineBucket, ErrorTimelineFilter,
     ErrorTimelineRecord,

@@ -354,7 +354,7 @@ fn print_help() {
         "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--关键词 <词>] [--级别 <级别>]\n  按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"
     );
     println!(
-        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告\n  error-message-rank <日志文件...> [--top <数量>] [--json] — 按完整错误消息精确排行，并保留原始记录位置"
+        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告\n  error-message-rank <日志文件...> [--top <数量>] [--json] — 按完整错误消息精确排行，并保留原始记录位置\n  peaks --granularity <1m|5m> <日志文件...> — 按 1 分钟或 5 分钟窗口统计错误高峰"
     );
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
     println!("\n错误上下文命令：\n  logloom error-context <日志文件...> [--before 数量] [--after 数量] [--query 关键词]\n  logloom 错误上下文 <日志文件...> [选项]\n  查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文；支持用 - 从标准输入读取。运行 `logloom error-context --help` 查看详情。");
