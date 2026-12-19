@@ -38,6 +38,15 @@ cargo build --locked
 python3 scripts/smoke_log_query_recovery.py target/debug/logloom
 ```
 
+要复验正式发布程序的 JSONL 日志导入、字段筛选和匹配结果导出，可构建发布版后运行恢复冒烟脚本。脚本会在 `$TMPDIR` 中创建临时日志，核对字段命中、导出内容及源日志未被修改：
+
+```sh
+cargo build --release --locked
+python3 scripts/smoke_logloom_ci_recovery.py
+```
+
+如果发布程序位于自定义 Cargo 目标目录，可通过 `CARGO_TARGET_DIR` 指定；也可以用 `LOGLOOM_BIN` 指定程序路径。脚本不会使用或改写你的日志文件。
+
 验证通过后，可对自己的日志执行关键词查询；结果会显示来源路径、原始行号和完整原始记录：
 
 ```sh
