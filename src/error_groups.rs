@@ -175,6 +175,22 @@ pub struct ErrorGroupReport {
     pub groups: Vec<ErrorGroup>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorMessageRanking {
+    pub message: String,
+    pub count: usize,
+    pub first_timestamp: Option<String>,
+    pub last_timestamp: Option<String>,
+    pub entries: Vec<LogEntry>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ErrorMessageRankingReport {
+    pub total: usize,
+    pub total_entries: usize,
+    pub rankings: Vec<ErrorMessageRanking>,
+}
+
 #[derive(Default)]
 struct Group {
     entries: Vec<LogEntry>,
@@ -220,6 +236,44 @@ pub fn error_group_report(entries: &[LogEntry], filter: &ErrorGroupFilter) -> Er
         total_groups,
         total_entries,
         groups,
+    }
+}
+
+pub fn error_message_ranking_report(
+    entries: &[LogEntry],
+    filter: &ErrorGroupFilter,
+) -> ErrorMessageRankingReport {
+    let mut grouped = BTreeMap::<String, Vec<LogEntry>>::new();
+    for entry in filter_error_entries(entries, filter) {
+        grouped
+            .entry(entry.message.clone())
+            .or_default()
+            .push(entry);
+    }
+
+    let mut rankings = grouped
+        .into_iter()
+        .map(|(message, entries)| ErrorMessageRanking {
+            count: entries.len(),
+            first_timestamp: timestamp_extreme(&entries, true),
+            last_timestamp: timestamp_extreme(&entries, false),
+            message,
+            entries,
+        })
+        .collect::<Vec<_>>();
+    rankings.sort_by(|left, right| {
+        right
+            .count
+            .cmp(&left.count)
+            .then_with(|| left.message.cmp(&right.message))
+    });
+    let total = rankings.len();
+    let total_entries = rankings.iter().map(|ranking| ranking.count).sum();
+
+    ErrorMessageRankingReport {
+        total,
+        total_entries,
+        rankings,
     }
 }
 
@@ -799,7 +853,9 @@ fn is_error_level(level: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{error_groups, matches_error_group};
+    use super::{
+        error_groups, error_message_ranking_report, matches_error_group, ErrorGroupFilter,
+    };
     use crate::LogStore;
 
     #[test]
@@ -1009,5 +1065,159 @@ mod tests {
             "ERROR",
             "valueerror: request <request_id> failed for item 42"
         ));
+    }
+
+    #[test]
+    fn error_message_rankings_keep_exact_messages_and_sort_ties_by_message() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-14T10:00:02Z","level":"ERROR","service":"checkout","msg":"Order 41 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2026-12-14T10:00:01Z","level":"ERROR","service":"checkout","msg":"Order 42 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","service":"checkout","msg":"Order 41 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"timestamp":"not-a-timestamp","level":"ERROR","service":"checkout","msg":"Order 41 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            5,
+            r#"{"timestamp":"2026-12-14T10:00:02Z","level":"ERROR","service":"checkout","msg":"Order 43 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            6,
+            r#"{"timestamp":"2026-12-14T10:00:01Z","level":"ERROR","service":"checkout","msg":"Order 43 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            7,
+            r#"{"level":"ERROR","service":"checkout","msg":"Order 42 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            8,
+            r#"{"timestamp":"unparseable","level":"ERROR","service":"checkout","msg":"Order 44 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            9,
+            r#"{"level":"WARN","service":"checkout","msg":"Order 41 failed"}"#,
+        );
+        let entries = [2, 1, 0, 3, 5, 4, 6, 7, 8]
+            .into_iter()
+            .map(|index| store.entries[index].clone())
+            .collect::<Vec<_>>();
+
+        let report = error_message_ranking_report(&entries, &ErrorGroupFilter::default());
+
+        assert_eq!(report.total, 4);
+        assert_eq!(report.total_entries, 8);
+        assert_eq!(report.rankings[0].message, "Order 41 failed");
+        assert_eq!(report.rankings[0].count, 3);
+        assert_eq!(
+            report.rankings[0]
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            vec![2, 0, 3]
+        );
+        assert_eq!(
+            report.rankings[0].first_timestamp.as_deref(),
+            Some("2026-12-14T10:00:00Z")
+        );
+        assert_eq!(
+            report.rankings[0].last_timestamp.as_deref(),
+            Some("2026-12-14T10:00:02Z")
+        );
+        assert_eq!(report.rankings[1].message, "Order 42 failed");
+        assert_eq!(report.rankings[1].count, 2);
+        assert_eq!(report.rankings[2].message, "Order 43 failed");
+        assert_eq!(report.rankings[2].count, 2);
+        assert_eq!(report.rankings[3].message, "Order 44 failed");
+        assert_eq!(report.rankings[3].count, 1);
+        assert_eq!(report.rankings[3].first_timestamp, None);
+        assert_eq!(report.rankings[3].last_timestamp, None);
+    }
+
+    #[test]
+    fn error_message_rankings_apply_filters_and_exclude_unparseable_times_from_bounds() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","service":"Payments","msg":"Charge failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2026-12-14T10:00:02Z","level":"ERROR","service":"payments","msg":"Charge failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"timestamp":"2026-12-14T10:00:01Z","level":"ERROR","service":"checkout","msg":"Charge failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"timestamp":"2026-12-14T10:00:01Z","level":"WARN","service":"payments","msg":"Charge failed"}"#,
+        );
+        store.append_line(
+            "worker.log",
+            1,
+            r#"{"timestamp":"2026-12-14T10:00:01Z","level":"ERROR","service":"payments","msg":"Charge failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            5,
+            r#"{"timestamp":"not-a-timestamp","level":"ERROR","service":"payments","msg":"Charge failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            6,
+            r#"{"level":"ERROR","service":"payments","msg":"Charge failed"}"#,
+        );
+
+        let filter = ErrorGroupFilter {
+            source: Some("api.log".to_string()),
+            service: Some("payments".to_string()),
+            level: Some("error".to_string()),
+            from: Some("2026-12-14T10:00:00Z".to_string()),
+            to: Some("2026-12-14T10:00:02Z".to_string()),
+        };
+        let report = error_message_ranking_report(&store.entries, &filter);
+
+        assert_eq!(report.total, 1);
+        assert_eq!(report.total_entries, 2);
+        assert_eq!(report.rankings[0].count, 2);
+        assert_eq!(
+            report.rankings[0]
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert_eq!(
+            report.rankings[0].first_timestamp.as_deref(),
+            Some("2026-12-14T10:00:00Z")
+        );
+        assert_eq!(
+            report.rankings[0].last_timestamp.as_deref(),
+            Some("2026-12-14T10:00:02Z")
+        );
     }
 }

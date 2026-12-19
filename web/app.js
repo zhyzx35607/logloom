@@ -20,6 +20,10 @@
     exceptionSummary: initialErrorGroup ? '' : (initialParams.get('summary') || ''),
     exceptionSummaryVersion: 0,
     errorGroups: [],
+    errorMessageRankings: [],
+    errorMessageRankingVersion: 0,
+    errorMessageRankingTotalEntries: 0,
+    expandedErrorMessageRankings: new Set(),
     errorGroup: initialErrorGroup,
     errorGroupVersion: 0,
     errorGroupFilters: {
@@ -136,6 +140,8 @@
     exceptionSummaryList: document.querySelector('#exception-summary-list'),
     clearExceptionFilter: document.querySelector('#clear-exception-filter'),
     errorGroupList: document.querySelector('#error-group-list'),
+    errorMessageRankingList: document.querySelector('#error-message-ranking-list'),
+    errorMessageRankingStatus: document.querySelector('#error-message-ranking-status'),
     errorGroupForm: document.querySelector('#error-group-form'),
     errorGroupService: document.querySelector('#error-group-service'),
     errorGroupLevel: document.querySelector('#error-group-level'),
@@ -745,7 +751,9 @@
     state.errorGroupContextVersion += 1;
     elements.errorGroupContext.hidden = true;
     elements.errorGroupList.hidden = false;
+    elements.errorMessageRankingList.hidden = false;
     state.expandedErrorGroups.clear();
+    state.expandedErrorMessageRankings.clear();
     loadErrorGroups();
   }
 
@@ -832,9 +840,64 @@
       : '<span class="exception-summary-empty">没有匹配当前条件的错误日志。请调整服务、级别或时间范围，或重置分组条件；同时检查上方日志搜索条件。</span>';
   }
 
+  function renderErrorMessageRankings() {
+    elements.errorMessageRankingList.innerHTML = state.errorMessageRankings.length
+      ? state.errorMessageRankings.map((item, rankingIndex) => {
+        const message = String(item.message || '空消息');
+        const expanded = state.expandedErrorMessageRankings.has(message);
+        const entries = asArray(item.entries);
+        const firstTimestamp = formatTimestamp(item.first_timestamp) || '未解析';
+        const lastTimestamp = formatTimestamp(item.last_timestamp) || '未解析';
+        const entryList = entries.length
+          ? entries.map((entry, entryIndex) => {
+            const raw = entry.raw || entry.message || '';
+            return `<article class="error-group-entry">
+              <div class="error-group-entry-meta"><span>${escapeHtml(entry.level || 'ERROR')}</span><span>${escapeHtml(entry.source || '日志')}</span><span>第 ${escapeHtml(entry.line_number ?? '未知')} 行</span><span>${escapeHtml(formatTimestamp(entry.timestamp) || '未解析')}</span></div>
+              <code>${escapeHtml(raw) || '&#8203;'}</code>
+              <button class="quiet-action" type="button" data-error-message-ranking-context="${rankingIndex}" data-error-message-ranking-entry="${entryIndex}">查看前后原文</button>
+            </article>`;
+          }).join('')
+          : '<span class="exception-summary-empty">该消息没有可展示的原始记录</span>';
+        return `<article class="error-message-ranking-card">
+          <button class="error-message-ranking-toggle" type="button" data-error-message-ranking-toggle="${escapeHtml(message)}" aria-expanded="${expanded}">
+            <span class="error-message-ranking-position">第 ${rankingIndex + 1} 名</span><span class="error-message-ranking-message">${escapeHtml(message)}</span><span class="exception-summary-count">${formatCount(item.count)} 次</span><span class="error-group-chevron" aria-hidden="true">⌄</span>
+          </button>
+          <div class="error-message-ranking-time-range"><span>首次出现：${escapeHtml(firstTimestamp)}</span><span>最近出现：${escapeHtml(lastTimestamp)}</span></div>
+          ${expanded ? `<div class="error-group-entries">${entryList}</div>` : ''}
+        </article>`;
+      }).join('')
+      : '<span class="exception-summary-empty">没有匹配当前条件的完整错误消息。</span>';
+  }
+
+  async function loadErrorMessageRankings(searchParams) {
+    const version = ++state.errorMessageRankingVersion;
+    const params = errorGroupQueryParams(searchParams);
+    elements.errorMessageRankingList.setAttribute('aria-busy', 'true');
+    elements.errorMessageRankingStatus.classList.remove('error');
+    elements.errorMessageRankingStatus.textContent = '正在汇总完整错误消息…';
+    try {
+      const response = await api(`/api/error-message-rankings?${params}`);
+      if (version !== state.errorMessageRankingVersion) return;
+      state.errorMessageRankings = asArray(response.rankings);
+      state.errorMessageRankingTotalEntries = number(response.total_entries);
+      elements.errorMessageRankingStatus.textContent = `命中 ${formatCount(state.errorMessageRankings.length)} 条完整消息、${formatCount(state.errorMessageRankingTotalEntries)} 条错误日志`;
+      renderErrorMessageRankings();
+    } catch (error) {
+      if (version !== state.errorMessageRankingVersion) return;
+      state.errorMessageRankings = [];
+      state.errorMessageRankingTotalEntries = 0;
+      elements.errorMessageRankingStatus.classList.add('error');
+      elements.errorMessageRankingStatus.textContent = `完整错误消息排行加载失败：${error.message}`;
+      elements.errorMessageRankingList.innerHTML = `<span class="exception-summary-empty">完整错误消息排行暂不可用：${escapeHtml(error.message)}</span>`;
+    } finally {
+      if (version === state.errorMessageRankingVersion) elements.errorMessageRankingList.setAttribute('aria-busy', 'false');
+    }
+  }
+
   async function loadErrorGroups(searchParams) {
     const version = ++state.errorGroupVersion;
     const params = errorGroupQueryParams(searchParams);
+    loadErrorMessageRankings(searchParams);
     state.errorGroupLoading = true;
     elements.errorGroupList.setAttribute('aria-busy', 'true');
     elements.errorGroupStatus.classList.remove('error');
@@ -997,8 +1060,9 @@
   }
 
   function renderErrorGroupContext(entry, context, errorMessage = '') {
+    const returnLabel = state.errorGroupContextReturn?.origin === 'rankings' ? '错误消息排行' : '错误分组';
     elements.errorGroupContext.innerHTML = `<div class="error-group-context-heading">
-      <button class="button button-secondary" type="button" data-error-group-context-back>← 返回错误分组</button>
+      <button class="button button-secondary" type="button" data-error-group-context-back>← 返回${returnLabel}</button>
       <div><strong>${escapeHtml(entry.level || 'ERROR')} · 原始日志上下文</strong><span>${escapeHtml(entry.source || '日志')} · 第 ${escapeHtml(entry.line_number ?? '未知')} 行 · ${escapeHtml(formatTimestamp(entry.timestamp))}</span></div>
     </div>
     ${errorMessage ? `<div class="error-group-context-error">上下文载入失败：${escapeHtml(errorMessage)}</div>` : ''}
@@ -1026,18 +1090,22 @@
     state.errorGroupContextReturn = null;
   }
 
-  async function openErrorGroupContext(entry, targetGroupKey) {
+  async function openErrorGroupContext(entry, origin, targetKey) {
     state.errorGroupContextReturn = {
+      origin,
+      targetKey,
       filters: errorGroupContextFilters(),
       expandedGroups: [...state.expandedErrorGroups],
-      targetGroupKey,
+      expandedRankings: [...state.expandedErrorMessageRankings],
       scrollY: window.scrollY,
     };
     const version = ++state.errorGroupContextVersion;
     elements.errorGroupList.hidden = true;
+    elements.errorMessageRankingList.hidden = true;
     elements.errorGroupContext.hidden = false;
+    const returnLabel = origin === 'rankings' ? '错误消息排行' : '错误分组';
     elements.errorGroupContext.innerHTML = `<div class="error-group-context-heading">
-      <button class="button button-secondary" type="button" data-error-group-context-back>← 返回错误分组</button>
+      <button class="button button-secondary" type="button" data-error-group-context-back>← 返回${returnLabel}</button>
       <div><strong>${escapeHtml(entry.level || 'ERROR')} · 原始日志上下文</strong><span>${escapeHtml(entry.source || '日志')} · 第 ${escapeHtml(entry.line_number ?? '未知')} 行 · ${escapeHtml(formatTimestamp(entry.timestamp))}</span></div>
     </div><div class="loading-state"><span class="spinner"></span><span>正在载入前后原文…</span></div>`;
     try {
@@ -1057,16 +1125,21 @@
     state.errorGroupContextVersion += 1;
     elements.errorGroupContext.hidden = true;
     elements.errorGroupList.hidden = false;
-    const targetExists = !returnState?.targetGroupKey || [...elements.errorGroupList.querySelectorAll('[data-error-group-toggle]')]
-      .some((button) => button.dataset.errorGroupToggle === returnState.targetGroupKey);
+    elements.errorMessageRankingList.hidden = false;
+    const targetSelector = returnState?.origin === 'rankings' ? '[data-error-message-ranking-toggle]' : '[data-error-group-toggle]';
+    const targetList = returnState?.origin === 'rankings' ? elements.errorMessageRankingList : elements.errorGroupList;
+    const targetExists = !returnState?.targetKey || [...targetList.querySelectorAll(targetSelector)]
+      .some((button) => button.dataset.errorGroupToggle === returnState.targetKey || button.dataset.errorMessageRankingToggle === returnState.targetKey);
     const filtersUnchanged = returnState && JSON.stringify(returnState.filters) === JSON.stringify(errorGroupContextFilters());
     if (returnState && filtersUnchanged && targetExists) {
       state.expandedErrorGroups = new Set(returnState.expandedGroups);
+      state.expandedErrorMessageRankings = new Set(returnState.expandedRankings);
       renderErrorGroups();
+      renderErrorMessageRankings();
       renderExceptionSummaries();
       window.scrollTo(0, returnState.scrollY);
     } else {
-      elements.errorGroupList.scrollIntoView({ block: 'start' });
+      targetList.scrollIntoView({ block: 'start' });
     }
   }
 
@@ -3235,7 +3308,7 @@
       const entry = asArray(group?.entries)[number(contextButton.dataset.errorGroupEntry)];
       const targetGroupKey = contextButton.closest('.error-group-card')
         ?.querySelector('[data-error-group-toggle]')?.dataset.errorGroupToggle;
-      if (entry) openErrorGroupContext(entry, targetGroupKey);
+      if (entry) openErrorGroupContext(entry, 'groups', targetGroupKey);
       return;
     }
     const toggleButton = event.target.closest('[data-error-group-toggle]');
@@ -3255,6 +3328,23 @@
     setErrorGroup(
       group.level === state.errorGroup?.level && group.message === state.errorGroup?.message ? null : group,
     );
+  });
+  elements.errorMessageRankingList.addEventListener('click', (event) => {
+    const contextButton = event.target.closest('[data-error-message-ranking-context]');
+    if (contextButton) {
+      const ranking = state.errorMessageRankings[number(contextButton.dataset.errorMessageRankingContext)];
+      const entry = asArray(ranking?.entries)[number(contextButton.dataset.errorMessageRankingEntry)];
+      const targetKey = contextButton.closest('.error-message-ranking-card')
+        ?.querySelector('[data-error-message-ranking-toggle]')?.dataset.errorMessageRankingToggle;
+      if (entry) openErrorGroupContext(entry, 'rankings', targetKey);
+      return;
+    }
+    const toggleButton = event.target.closest('[data-error-message-ranking-toggle]');
+    if (!toggleButton) return;
+    const message = toggleButton.dataset.errorMessageRankingToggle;
+    if (state.expandedErrorMessageRankings.has(message)) state.expandedErrorMessageRankings.delete(message);
+    else state.expandedErrorMessageRankings.add(message);
+    renderErrorMessageRankings();
   });
   elements.fieldStatsValues.addEventListener('click', (event) => {
     const button = event.target.closest('[data-field-stat-value]');
