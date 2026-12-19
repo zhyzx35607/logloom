@@ -23,8 +23,8 @@ use logloom::{
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
     request_timeline::{
-        build_request_timeline, build_request_timeline_for, RequestIdentifier,
-        RequestIdentifierKind,
+        build_request_timeline, build_request_timeline_for, render_request_timeline_markdown,
+        RequestIdentifier, RequestIdentifierKind,
     },
     request_trace_html::render_request_trail_html,
     request_trail::build_request_trail,
@@ -92,9 +92,17 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_json_filter(&args[1..])?;
         return Ok(true);
     }
+    if command == "timeline" {
+        if is_markdown_request_timeline_invocation(&args[1..]) {
+            run_markdown_request_timeline(&args[1..])?;
+        } else {
+            run_request_trail(&args[1..])?;
+        }
+        return Ok(true);
+    }
     if matches!(
         command,
-        "request-trail" | "trail" | "请求轨迹" | "request-timeline" | "timeline" | "请求时间线"
+        "request-trail" | "trail" | "请求轨迹" | "request-timeline" | "请求时间线"
     ) {
         run_request_trail(&args[1..])?;
         return Ok(true);
@@ -1707,6 +1715,148 @@ fn json_scalar_matches(value: &serde_json::Value, expected: &str) -> bool {
 fn print_json_filter_help() {
     println!(
         "logloom json-filter — 按 JSON 字段和值筛选原始日志行\n\n用法：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 <日志文件或目录...> --字段 <字段路径> --值 <值>\n\n说明：\n  递归读取日志目录，逐行解析 JSON，并按字段路径和标量值精确匹配。字段路径使用点号访问嵌套对象，也可用数组下标，例如 context.service 或 items.0.id。匹配结果保留来源、原始行号和原始日志内容；格式错误的 JSON 行会提示并跳过。字符串按原文匹配，数字、布尔值和 null 按 JSON 写法匹配。\n\n示例：\n  logloom json-filter ./app.jsonl --field level --value ERROR\n  logloom json-filter ./logs --field context.service --value payments"
+    );
+}
+
+#[derive(Debug, Default)]
+struct MarkdownRequestTimelineOptions {
+    request_id: Option<String>,
+    inputs: Vec<PathBuf>,
+    output: Option<PathBuf>,
+    help: bool,
+}
+
+fn is_markdown_request_timeline_invocation(args: &[String]) -> bool {
+    args.is_empty()
+        || args
+            .first()
+            .is_some_and(|argument| matches!(argument.as_str(), "-h" | "--help"))
+        || args.iter().any(|argument| {
+            matches!(
+                argument.as_str(),
+                "--request-id"
+                    | "--request_id"
+                    | "--请求编号"
+                    | "--input"
+                    | "--输入"
+                    | "--output"
+                    | "--输出"
+            )
+        })
+}
+
+fn parse_markdown_request_timeline_options(
+    args: &[String],
+) -> Result<MarkdownRequestTimelineOptions, String> {
+    let mut options = MarkdownRequestTimelineOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--request-id" | "--request_id" | "--请求编号" => {
+                if options.request_id.is_some() {
+                    return Err("选项 --request-id 只能指定一次".to_string());
+                }
+                options.request_id = Some(next_value(args, &mut index, argument)?);
+            }
+            "--input" | "--输入" => {
+                let path = next_value(args, &mut index, argument)?;
+                if path.starts_with('-') || path.trim().is_empty() {
+                    return Err("选项 --input 需要一个有效的文件或目录路径".to_string());
+                }
+                options.inputs.push(PathBuf::from(path));
+            }
+            "--output" | "--输出" => {
+                if options.output.is_some() {
+                    return Err("选项 --output 只能指定一次".to_string());
+                }
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知请求时间线选项：{value}\n运行 `logloom timeline --help` 查看用法"
+                ));
+            }
+            value => return Err(format!("请求时间线命令不接受位置参数：{value}")),
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+fn run_markdown_request_timeline(args: &[String]) -> Result<(), String> {
+    let options = parse_markdown_request_timeline_options(args)?;
+    if options.help {
+        print_markdown_request_timeline_help();
+        return Ok(());
+    }
+    let request_id = options
+        .request_id
+        .filter(|request_id| !request_id.trim().is_empty())
+        .ok_or_else(|| "timeline 命令需要 --request-id 指定请求编号".to_string())?;
+    if options.inputs.is_empty() {
+        return Err("timeline 命令至少需要一个 --input 文件或目录".to_string());
+    }
+    let output = options
+        .output
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(|| "timeline 命令需要 --output 指定 Markdown 文件路径".to_string())?;
+
+    let mut files = Vec::new();
+    for input in &options.inputs {
+        collect_request_files(input, &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("指定目录中没有找到日志文件".to_string());
+    }
+    validate_markdown_request_timeline_output_path(&output, &options.inputs, &files)?;
+
+    let mut store = LogStore::new();
+    for path in &files {
+        store
+            .load_path(path)
+            .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
+    }
+    let trail = build_request_timeline(&store, &request_id);
+    let markdown = render_request_timeline_markdown(&trail);
+    fs::write(&output, markdown)
+        .map_err(|error| format!("写入请求时间线 {} 失败：{error}", output.display()))?;
+    println!(
+        "请求时间线已导出（{} 条）：{}",
+        trail.events.len() + trail.undated_events.len(),
+        output.display()
+    );
+    Ok(())
+}
+
+fn validate_markdown_request_timeline_output_path(
+    output: &Path,
+    inputs: &[PathBuf],
+    files: &[PathBuf],
+) -> Result<(), String> {
+    if output.is_dir() {
+        return Err(format!(
+            "请求时间线输出路径不能是目录：{}",
+            output.display()
+        ));
+    }
+    if inputs
+        .iter()
+        .chain(files)
+        .any(|input| same_path(output, input))
+    {
+        return Err(format!(
+            "请求时间线输出不能覆盖输入日志：{}",
+            output.display()
+        ));
+    }
+    Ok(())
+}
+
+fn print_markdown_request_timeline_help() {
+    println!(
+        "logloom timeline — 按请求编号生成 Markdown 时间线\n\n用法：\n  logloom timeline --request-id <编号> --input <文件或目录> [--input <文件或目录>...] --output <路径>\n\n选项：\n  --request-id <编号>       要查询的 request_id 或 trace_id 值\n  --input <文件或目录>      日志文件或递归读取的目录，可重复指定\n  --output <路径>           写入 Markdown 文件\n  -h, --help                显示此帮助\n\n事件按时间排列，保留重复匹配记录；无匹配时仍生成空时间线。\n\n示例：\n  logloom timeline --request-id req-42 --input ./api.log --input ./worker-logs --output ./req-42.md"
     );
 }
 
@@ -5123,19 +5273,19 @@ mod tests {
     use super::{
         error_context_matches, error_events_from_store, error_log_comparison_notice,
         error_log_source_locations, filtered_error_message_ranking_report,
-        format_error_timeline_timestamp, parse_diagnostic_export_options,
-        parse_error_context_options, parse_error_events_options,
+        format_error_timeline_timestamp, is_markdown_request_timeline_invocation,
+        parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
         parse_error_message_ranking_options, parse_error_peaks_options,
         parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
         parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
-        parse_follow_options, parse_incident_brief_options, parse_options,
-        parse_saved_search_options, render_bookmark_json, render_error_message_ranking,
-        render_error_peaks, render_error_summary, render_error_timeline_markdown,
-        render_field_stats_csv, render_field_stats_json, run_error_log_compare,
-        run_filtered_log_export, run_follow, validate_bookmark_export_path,
-        validate_error_timeline_output_path, validate_event_timeline_output_path,
-        validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
-        ErrorEventsOptions,
+        parse_follow_options, parse_incident_brief_options,
+        parse_markdown_request_timeline_options, parse_options, parse_saved_search_options,
+        render_bookmark_json, render_error_message_ranking, render_error_peaks,
+        render_error_summary, render_error_timeline_markdown, render_field_stats_csv,
+        render_field_stats_json, run_error_log_compare, run_filtered_log_export, run_follow,
+        try_run, validate_bookmark_export_path, validate_error_timeline_output_path,
+        validate_event_timeline_output_path, validate_field_stats_output_path,
+        validate_incident_brief_output_path, Bookmark, ErrorEventsOptions,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
@@ -5144,6 +5294,131 @@ mod tests {
     use logloom::log_comparison::compare_error_logs;
     use logloom::LogStore;
     use std::path::Path;
+
+    fn request_timeline_test_directory(label: &str) -> std::path::PathBuf {
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "logloom-{label}-{}-{unique_id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[test]
+    fn markdown_request_timeline_parser_accepts_repeated_inputs_and_preserves_legacy_routing() {
+        let args = [
+            "--request-id",
+            "req-42",
+            "--input",
+            "api.log",
+            "--input",
+            "worker-logs",
+            "--output",
+            "timeline.md",
+        ]
+        .map(str::to_string);
+        let options = parse_markdown_request_timeline_options(&args).unwrap();
+
+        assert_eq!(options.request_id.as_deref(), Some("req-42"));
+        assert_eq!(
+            options.inputs,
+            [Path::new("api.log"), Path::new("worker-logs")]
+        );
+        assert_eq!(options.output.as_deref(), Some(Path::new("timeline.md")));
+        assert!(!options.help);
+        assert!(is_markdown_request_timeline_invocation(&args));
+        assert!(is_markdown_request_timeline_invocation(&[
+            "--help".to_string()
+        ]));
+        assert!(!is_markdown_request_timeline_invocation(&[
+            "req-42".to_string(),
+            "api.log".to_string()
+        ]));
+
+        for invalid in [
+            vec!["--request-id"],
+            vec!["--request-id", "req-42", "--request-id", "req-43"],
+            vec!["--input", "api.log", "unexpected.log"],
+            vec!["--unknown"],
+        ] {
+            let invalid = invalid.into_iter().map(str::to_string).collect::<Vec<_>>();
+            assert!(
+                parse_markdown_request_timeline_options(&invalid).is_err(),
+                "expected invalid arguments to be rejected: {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_request_timeline_command_reads_multiple_inputs_and_sorts_duplicate_events() {
+        let directory = request_timeline_test_directory("request-timeline-inputs");
+        let logs = directory.join("logs");
+        let nested_logs = logs.join("nested");
+        std::fs::create_dir_all(&nested_logs).unwrap();
+
+        let duplicate = r#"{"timestamp":"2025-01-01T00:00:01Z","request_id":"req-42","message":"duplicate event"}"#;
+        let middle = r#"{"timestamp":"2025-01-01T00:00:02Z","request_id":"req-42","message":"middle event"}"#;
+        let late =
+            r#"{"timestamp":"2025-01-01T00:00:03Z","request_id":"req-42","message":"late event"}"#;
+        let direct_input = directory.join("direct.jsonl");
+        std::fs::write(&direct_input, format!("{duplicate}\n{late}\n")).unwrap();
+        std::fs::write(logs.join("duplicate.jsonl"), format!("{duplicate}\n")).unwrap();
+        std::fs::write(nested_logs.join("middle.jsonl"), format!("{middle}\n")).unwrap();
+
+        let output = directory.join("timeline.md");
+        let args = [
+            "timeline",
+            "--request-id",
+            "req-42",
+            "--input",
+            direct_input.to_str().unwrap(),
+            "--input",
+            logs.to_str().unwrap(),
+            "--output",
+            output.to_str().unwrap(),
+        ]
+        .map(str::to_string);
+        assert!(try_run(&args).unwrap());
+
+        let markdown = std::fs::read_to_string(&output).unwrap();
+        assert_eq!(markdown.matches("### Event").count(), 4);
+        assert_eq!(markdown.matches(duplicate).count(), 2);
+        let first_duplicate = markdown.find(duplicate).unwrap();
+        let second_duplicate = markdown[first_duplicate + duplicate.len()..]
+            .find(duplicate)
+            .map(|position| first_duplicate + duplicate.len() + position)
+            .unwrap();
+        let middle_position = markdown.find(middle).unwrap();
+        let late_position = markdown.find(late).unwrap();
+        assert!(first_duplicate < middle_position);
+        assert!(second_duplicate < middle_position);
+        assert!(middle_position < late_position);
+
+        let no_match_output = directory.join("no-match.md");
+        let no_match_args = [
+            "timeline",
+            "--request-id",
+            "missing",
+            "--input",
+            direct_input.to_str().unwrap(),
+            "--input",
+            logs.to_str().unwrap(),
+            "--output",
+            no_match_output.to_str().unwrap(),
+        ]
+        .map(str::to_string);
+        assert!(try_run(&no_match_args).unwrap());
+        let no_match_markdown = std::fs::read_to_string(no_match_output).unwrap();
+        assert!(no_match_markdown.contains("Request ID: missing"));
+        assert!(no_match_markdown.contains("## Events"));
+        assert!(!no_match_markdown.contains("### Event"));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn error_log_compare_preserves_both_inputs_when_output_aliases_either() {

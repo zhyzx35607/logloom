@@ -1904,28 +1904,48 @@
   function exportRequestTrail() {
     const trail = state.requestTrail;
     if (!trail) return;
-    const lines = [`请求编号：${trail.request_id}`, '', '按可识别时间排列：'];
+    const escapeMarkdown = (value) => String(value ?? '').replace(/([\\`*_{}\[\]()#+\-.!|>])/g, '\\$1');
+    const lines = [`# 请求轨迹：${escapeMarkdown(trail.request_id)}`, '', `- 匹配事件：${asArray(trail.events).length + asArray(trail.undated_events).length}`, ''];
+    const observedSpan = trail.observed_time_span;
+    if (observedSpan) {
+      lines.push('## 可识别时间跨度', '');
+      lines.push(`- 时长：${formatRequestInterval(observedSpan.duration_seconds)}`);
+      lines.push(`- 范围：${formatTimestamp(observedSpan.start)} 至 ${formatTimestamp(observedSpan.end)}`);
+      lines.push('- 说明：仅表示首末可识别日志时间戳之间的范围，并非请求准确耗时。', '');
+    }
+    lines.push('## 按可识别时间排列', '');
     const events = asArray(trail.events);
-    if (!events.length) lines.push('（没有可识别时间的事件）');
-    for (const event of events) {
+    if (!events.length) lines.push('（没有可识别时间的事件）', '');
+    for (const [index, event] of events.entries()) {
       const interval = event.interval_seconds === null || event.interval_seconds === undefined
         ? '首条可识别时间'
         : `距上一事件 ${formatRequestInterval(event.interval_seconds)}`;
-      lines.push(`[${formatTimestamp(event.timestamp)}] ${interval} · ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'} · 服务：${event.service || '未知服务'}`);
-      lines.push(`  ${event.raw || event.message || ''}`);
+      const raw = String(event.raw || event.message || '');
+      const fence = '`'.repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), ([run]) => run.length + 1)));
+      lines.push(`### ${index + 1}. ${escapeMarkdown(formatTimestamp(event.timestamp))}`, '');
+      lines.push(`- 间隔：${escapeMarkdown(interval)}`);
+      lines.push(`- 级别：${escapeMarkdown(event.level || '未知')}`);
+      lines.push(`- 服务：${escapeMarkdown(event.service || '未知服务')}`);
+      lines.push(`- 来源：${escapeMarkdown(event.source || '日志')} · 第 ${escapeMarkdown(event.line_number ?? '—')} 行`, '');
+      lines.push(fence, raw, fence, '');
     }
-    lines.push('', '缺少可识别时间的事件（未参与排序）：');
+    lines.push('## 缺少可识别时间的事件（未参与排序）', '');
     const undated = asArray(trail.undated_events);
-    if (!undated.length) lines.push('（无）');
-    for (const event of undated) {
-      lines.push(`[无时间] ${event.source || '日志'}:${event.line_number ?? '—'} · ${event.level || '未知'} · 服务：${event.service || '未知服务'}`);
-      lines.push(`  ${event.raw || event.message || ''}`);
+    if (!undated.length) lines.push('（无）', '');
+    for (const [index, event] of undated.entries()) {
+      const raw = String(event.raw || event.message || '');
+      const fence = '`'.repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), ([run]) => run.length + 1)));
+      lines.push(`### ${index + 1}. 无时间`, '');
+      lines.push(`- 级别：${escapeMarkdown(event.level || '未知')}`);
+      lines.push(`- 服务：${escapeMarkdown(event.service || '未知服务')}`);
+      lines.push(`- 来源：${escapeMarkdown(event.source || '日志')} · 第 ${escapeMarkdown(event.line_number ?? '—')} 行`, '');
+      lines.push(fence, raw, fence, '');
     }
     const filenameId = String(trail.request_id || '请求').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 80);
-    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' }));
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `请求轨迹-${filenameId || '请求'}.txt`;
+    anchor.download = `请求轨迹-${filenameId || '请求'}.md`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();

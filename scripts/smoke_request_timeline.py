@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUEST_ID = "smoke-req-17"
+FORMAL_REQUEST_ID = "req-42"
 
 
 def arguments():
@@ -120,6 +121,113 @@ def run_cli(binary, paths, raw_lines):
     assert trace_timeline["events"][0]["raw"] == raw_lines[paths[2]][0]
     assert (trace_timeline["events"][0]["service"], trace_timeline["events"][0]["level"]) == ("payments", "INFO"), "CLI trace_id 服务或级别错误"
     print("CLI 通过：字段精确匹配、相似编号隔离、稳定时间顺序、服务/级别、来源行号和原始日志。")
+
+
+def make_formal_logs(directory):
+    directory.mkdir(parents=True)
+    logs = {
+        "api.jsonl": [
+            {"timestamp": "2026-12-15T10:00:04Z", "request_id": FORMAL_REQUEST_ID, "service": "gateway", "message": "FORMAL_API_LATE_MARKER"},
+            {"timestamp": "2026-12-15T10:00:02Z", "request_id": FORMAL_REQUEST_ID, "service": "gateway", "message": "FORMAL_DUPLICATE_MARKER"},
+            {"timestamp": "2026-12-15T10:00:05Z", "request_id": f"{FORMAL_REQUEST_ID}0", "service": "gateway", "message": "FORMAL_NEAR_MATCH_MARKER"},
+        ],
+        "worker.jsonl": [
+            {"timestamp": "2026-12-15T10:00:01Z", "request_id": FORMAL_REQUEST_ID, "service": "orders", "message": "FORMAL_WORKER_EARLY_MARKER"},
+            {"timestamp": "2026-12-15T10:00:02Z", "request_id": FORMAL_REQUEST_ID, "service": "gateway", "message": "FORMAL_DUPLICATE_MARKER"},
+            {"timestamp": "2026-12-15T10:00:03Z", "request_id": FORMAL_REQUEST_ID, "service": "orders", "message": "FORMAL_WORKER_MIDDLE_MARKER"},
+        ],
+    }
+    paths = []
+    raw_lines = {}
+    for filename, entries in logs.items():
+        path = directory / filename
+        lines = [json.dumps(entry, ensure_ascii=False) for entry in entries]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        paths.append(path)
+        raw_lines[path] = lines
+    return paths, raw_lines
+
+
+def run_formal_timeline(binary, input_directory, paths, raw_lines, output_directory):
+    output_directory.mkdir(parents=True)
+    snapshots = {path: path.read_bytes() for path in paths}
+    report_path = output_directory / "req-42.md"
+    subprocess.run(
+        [
+            str(binary),
+            "timeline",
+            "--request-id",
+            FORMAL_REQUEST_ID,
+            "--input",
+            str(input_directory),
+            "--output",
+            str(report_path),
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    markdown = report_path.read_text(encoding="utf-8")
+
+    markers = [
+        "FORMAL_WORKER_EARLY_MARKER",
+        "FORMAL_DUPLICATE_MARKER",
+        "FORMAL_WORKER_MIDDLE_MARKER",
+        "FORMAL_API_LATE_MARKER",
+    ]
+    positions = [markdown.index(marker) for marker in markers]
+    if positions != sorted(positions):
+        raise AssertionError("正式 timeline Markdown 未按跨文件事件时间排序")
+    if markdown.count("FORMAL_DUPLICATE_MARKER") != 2:
+        raise AssertionError("正式 timeline Markdown 未保留两个重复事件")
+    if "FORMAL_NEAR_MATCH_MARKER" in markdown:
+        raise AssertionError("正式 timeline Markdown 混入相似请求编号")
+
+    expected_events = [
+        (paths[1], 1, raw_lines[paths[1]][0], "2026-12-15T10:00:01Z"),
+        (paths[0], 2, raw_lines[paths[0]][1], "2026-12-15T10:00:02Z"),
+        (paths[1], 2, raw_lines[paths[1]][1], "2026-12-15T10:00:02Z"),
+        (paths[1], 3, raw_lines[paths[1]][2], "2026-12-15T10:00:03Z"),
+        (paths[0], 1, raw_lines[paths[0]][0], "2026-12-15T10:00:04Z"),
+    ]
+    for path, line_number, raw, timestamp in expected_events:
+        source_and_line = f"- Source path: {path}\n- Line number: {line_number}\n"
+        if source_and_line not in markdown:
+            raise AssertionError(f"正式 timeline Markdown 缺少来源行号：{path.name}:{line_number}")
+        if raw not in markdown:
+            raise AssertionError(f"正式 timeline Markdown 缺少原始日志：{raw}")
+        if timestamp not in markdown:
+            raise AssertionError(f"正式 timeline Markdown 缺少时间戳：{timestamp}")
+
+    if any(path.read_bytes() != snapshot for path, snapshot in snapshots.items()):
+        raise AssertionError("正式 timeline 命令修改了输入日志")
+
+    no_match_path = output_directory / "no-match.md"
+    subprocess.run(
+        [
+            str(binary),
+            "timeline",
+            "--request-id",
+            "absent-req-42",
+            "--input",
+            str(input_directory),
+            "--output",
+            str(no_match_path),
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    no_match_markdown = no_match_path.read_text(encoding="utf-8")
+    if "absent-req-42" not in no_match_markdown:
+        raise AssertionError("正式 timeline 无匹配 Markdown 未标明查询编号")
+    if any(marker in no_match_markdown for marker in markers) or "FORMAL_NEAR_MATCH_MARKER" in no_match_markdown:
+        raise AssertionError("正式 timeline 无匹配 Markdown 包含日志事件")
+    if any(path.read_bytes() != snapshot for path, snapshot in snapshots.items()):
+        raise AssertionError("正式 timeline 无匹配查询修改了输入日志")
+    print("正式 timeline CLI 通过：跨文件时间排序、重复保留、无匹配、Markdown 来源/行号/原文/时间及输入只读。")
 
 
 def start_server(binary, paths, timeout):
@@ -297,11 +405,20 @@ def main():
     process = None
     with tempfile.TemporaryDirectory(prefix="logloom-request-timeline-") as temporary:
         paths, raw_lines = make_logs(Path(temporary))
+        formal_input_directory = Path(temporary) / "formal-input"
+        formal_paths, formal_raw_lines = make_formal_logs(formal_input_directory)
         try:
             subprocess.run(["cargo", "build", "--locked", "--bin", "logloom"], cwd=ROOT, check=True)
             binary = target_directory() / "debug" / "logloom"
             if not binary.is_file():
                 raise FileNotFoundError(f"构建后未找到二进制：{binary}")
+            run_formal_timeline(
+                binary,
+                formal_input_directory,
+                formal_paths,
+                formal_raw_lines,
+                Path(temporary) / "formal-reports",
+            )
             run_cli(binary, paths, raw_lines)
             process, base_url = start_server(binary, paths, args.timeout)
             check_browser(base_url, paths, raw_lines, args.screenshots_dir, args.timeout)
