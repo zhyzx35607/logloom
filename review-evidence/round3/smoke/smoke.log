@@ -1,0 +1,9 @@
+CLI excerpt passed with three matches and nine unique raw lines across two sources.
+Canceling browser confirmation sent zero export requests and produced zero downloads.
+Browser all-sources download matched the CLI excerpt byte for byte.
+Browser source-filtered download contained two matches and five raw lines from 订单服务.log.
+Browser displayed the pre-download privacy notice: 摘录保留原文，未自动脱敏，分享前请检查敏感信息。
+Browser required this Simplified Chinese confirmation before each download: 下载的诊断摘录保留原始日志（日志原文），未自动脱敏，可能包含敏感信息（密码、令牌、个人信息或内部路径）。请在分享前人工检查并按需脱敏。是否继续下载？
+Browser reported zero console errors, uncaught page errors, or HTTP 4xx/5xx responses.
+Both input logs were preserved byte for byte.
+Log context excerpt smoke test passed.
