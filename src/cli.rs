@@ -4498,6 +4498,17 @@ fn run_filtered_log_export(args: &[String]) -> Result<(), String> {
             "日志导出至少需要一个日志文件；运行 `logloom export --help` 查看用法".to_string(),
         );
     }
+    if options
+        .files
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .any(|path| same_path(&output, Path::new(path)))
+    {
+        return Err(format!(
+            "日志导出不能覆盖输入日志文件：{}",
+            output.display()
+        ));
+    }
 
     let filter = SearchFilter {
         query: options.query,
@@ -4759,6 +4770,13 @@ fn validate_bookmark_export_path(
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
+    #[cfg(unix)]
+    if let (Ok(left), Ok(right)) = (std::fs::metadata(left), std::fs::metadata(right)) {
+        use std::os::unix::fs::MetadataExt;
+        if left.dev() == right.dev() && left.ino() == right.ino() {
+            return true;
+        }
+    }
     if let (Ok(left), Ok(right)) = (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
         return left == right;
     }
@@ -4851,10 +4869,10 @@ mod tests {
         parse_field_stats_options, parse_filtered_log_export_options, parse_incident_brief_options,
         parse_options, parse_saved_search_options, render_bookmark_json,
         render_error_message_ranking, render_error_summary, render_error_timeline_markdown,
-        render_field_stats_csv, render_field_stats_json, validate_bookmark_export_path,
-        validate_error_timeline_output_path, validate_event_timeline_output_path,
-        validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
-        ErrorEventsOptions,
+        render_field_stats_csv, render_field_stats_json, run_filtered_log_export,
+        validate_bookmark_export_path, validate_error_timeline_output_path,
+        validate_event_timeline_output_path, validate_field_stats_output_path,
+        validate_incident_brief_output_path, Bookmark, ErrorEventsOptions,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
@@ -5784,6 +5802,47 @@ mod tests {
         assert!(parse_filtered_log_export_options(&args)
             .unwrap_err()
             .contains("--value 需要同时指定 --field"));
+    }
+
+    #[test]
+    fn filtered_log_export_preserves_input_when_output_aliases_it() {
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "logloom-export-input-protection-{}-{unique_id}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let input = directory.join("input.jsonl");
+        let original = "{\"timestamp\":\"2026-12-16T10:00:00Z\",\"message\":\"keep original\"}\n";
+        std::fs::write(&input, original).unwrap();
+        let mut outputs = vec![input.clone()];
+        outputs.push(directory.join(".").join("input.jsonl"));
+        #[cfg(unix)]
+        {
+            let symbolic_link = directory.join("symbolic-link.jsonl");
+            std::os::unix::fs::symlink(&input, &symbolic_link).unwrap();
+            outputs.push(symbolic_link);
+            let hard_link = directory.join("hard-link.jsonl");
+            std::fs::hard_link(&input, &hard_link).unwrap();
+            outputs.push(hard_link);
+        }
+
+        for output in outputs {
+            let args = vec![
+                input.to_string_lossy().into_owned(),
+                "--format".to_string(),
+                "jsonl".to_string(),
+                "--output".to_string(),
+                output.to_string_lossy().into_owned(),
+            ];
+            let error = run_filtered_log_export(&args).unwrap_err();
+            assert!(error.contains("不能覆盖输入日志文件"), "{error}");
+            assert_eq!(std::fs::read_to_string(&input).unwrap(), original);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
