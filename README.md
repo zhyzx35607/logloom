@@ -1299,6 +1299,21 @@ bash tests/e2e.sh target/release/logloom
 
 `smoke_error_diff.py` 使用临时日志和真实 CLI 验证五类错误组变化、来源行号、JSON 稳定性及输入文件不变。`smoke_stacktrace_grouping.sh` 使用临时日志验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
 
+### 验证日志查询恢复
+
+构建后可运行恢复烟测，确认错误级别筛选能从示例故障日志中找回数据库连接池错误：
+
+```sh
+cargo build --locked
+python3 scripts/smoke_logloom_ci_recovery.py
+```
+
+脚本会自动使用 `target/debug/logloom` 或 `target/release/logloom`，并检查查询结果、来源文件和行号。也可以通过 `LOGLOOM_BIN` 指定可执行文件：
+
+```sh
+LOGLOOM_BIN=/path/to/logloom python3 scripts/smoke_logloom_ci_recovery.py
+```
+
 ### 验证筛选命中上下文
 
 已安装 Python Playwright 和 Chromium 时，从仓库根目录运行以下命令，验证 CLI 和网页中的匹配行及前后文：
