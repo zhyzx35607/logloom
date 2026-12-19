@@ -23,8 +23,8 @@ use logloom::{
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
     request_timeline::{
-        build_request_timeline, build_request_timeline_for,
-        render_request_timeline_markdown, RequestIdentifier, RequestIdentifierKind,
+        build_request_timeline, build_request_timeline_for, render_request_timeline_markdown,
+        RequestIdentifier, RequestIdentifierKind,
     },
     request_trace_html::render_request_trail_html,
     request_trail::build_request_trail,
@@ -1728,7 +1728,9 @@ struct MarkdownRequestTimelineOptions {
 
 fn is_markdown_request_timeline_invocation(args: &[String]) -> bool {
     args.is_empty()
-        || args.first().is_some_and(|argument| matches!(argument.as_str(), "-h" | "--help"))
+        || args
+            .first()
+            .is_some_and(|argument| matches!(argument.as_str(), "-h" | "--help"))
         || args.iter().any(|argument| {
             matches!(
                 argument.as_str(),
@@ -1834,7 +1836,10 @@ fn validate_markdown_request_timeline_output_path(
     files: &[PathBuf],
 ) -> Result<(), String> {
     if output.is_dir() {
-        return Err(format!("请求时间线输出路径不能是目录：{}", output.display()));
+        return Err(format!(
+            "请求时间线输出路径不能是目录：{}",
+            output.display()
+        ));
     }
     if inputs
         .iter()
@@ -5268,20 +5273,19 @@ mod tests {
     use super::{
         error_context_matches, error_events_from_store, error_log_comparison_notice,
         error_log_source_locations, filtered_error_message_ranking_report,
-        format_error_timeline_timestamp, parse_diagnostic_export_options,
-        parse_error_context_options, parse_error_events_options,
+        format_error_timeline_timestamp, is_markdown_request_timeline_invocation,
+        parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
         parse_error_message_ranking_options, parse_error_peaks_options,
         parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
-        is_markdown_request_timeline_invocation, parse_event_timeline_options,
-        parse_field_stats_options, parse_filtered_log_export_options, parse_follow_options,
-        parse_incident_brief_options, parse_markdown_request_timeline_options, parse_options,
-        parse_saved_search_options, render_bookmark_json, render_error_message_ranking,
-        render_error_peaks, render_error_summary, render_error_timeline_markdown,
-        render_field_stats_csv, render_field_stats_json, run_error_log_compare,
-        run_filtered_log_export, run_follow, try_run, validate_bookmark_export_path,
-        validate_error_timeline_output_path, validate_event_timeline_output_path,
-        validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
-        ErrorEventsOptions,
+        parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
+        parse_follow_options, parse_incident_brief_options,
+        parse_markdown_request_timeline_options, parse_options, parse_saved_search_options,
+        render_bookmark_json, render_error_message_ranking, render_error_peaks,
+        render_error_summary, render_error_timeline_markdown, render_field_stats_csv,
+        render_field_stats_json, run_error_log_compare, run_filtered_log_export, run_follow,
+        try_run, validate_bookmark_export_path, validate_error_timeline_output_path,
+        validate_event_timeline_output_path, validate_field_stats_output_path,
+        validate_incident_brief_output_path, Bookmark, ErrorEventsOptions,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
@@ -5320,14 +5324,20 @@ mod tests {
         let options = parse_markdown_request_timeline_options(&args).unwrap();
 
         assert_eq!(options.request_id.as_deref(), Some("req-42"));
-        assert_eq!(options.inputs, [Path::new("api.log"), Path::new("worker-logs")]);
+        assert_eq!(
+            options.inputs,
+            [Path::new("api.log"), Path::new("worker-logs")]
+        );
         assert_eq!(options.output.as_deref(), Some(Path::new("timeline.md")));
         assert!(!options.help);
         assert!(is_markdown_request_timeline_invocation(&args));
-        assert!(is_markdown_request_timeline_invocation(&["--help".to_string()]));
-        assert!(!is_markdown_request_timeline_invocation(
-            &["req-42".to_string(), "api.log".to_string()]
-        ));
+        assert!(is_markdown_request_timeline_invocation(&[
+            "--help".to_string()
+        ]));
+        assert!(!is_markdown_request_timeline_invocation(&[
+            "req-42".to_string(),
+            "api.log".to_string()
+        ]));
 
         for invalid in [
             vec!["--request-id"],
@@ -5352,7 +5362,8 @@ mod tests {
 
         let duplicate = r#"{"timestamp":"2025-01-01T00:00:01Z","request_id":"req-42","message":"duplicate event"}"#;
         let middle = r#"{"timestamp":"2025-01-01T00:00:02Z","request_id":"req-42","message":"middle event"}"#;
-        let late = r#"{"timestamp":"2025-01-01T00:00:03Z","request_id":"req-42","message":"late event"}"#;
+        let late =
+            r#"{"timestamp":"2025-01-01T00:00:03Z","request_id":"req-42","message":"late event"}"#;
         let direct_input = directory.join("direct.jsonl");
         std::fs::write(&direct_input, format!("{duplicate}\n{late}\n")).unwrap();
         std::fs::write(logs.join("duplicate.jsonl"), format!("{duplicate}\n")).unwrap();
