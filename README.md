@@ -53,18 +53,23 @@ logloom --level ERROR ./app.log
 也可以直接按关键词查询。关键词按空格拆分，所有词都必须匹配；输出保留来源路径、原始行号和完整原始记录：
 
 ```sh
-logloom ./app.log --query '数据库 连接失败'
+logloom ./app.log --query '数据库 连接失败' --before-context 2 --after-context 2
 logloom --query timeout --level ERROR ./app.log
 cat ./app.log | logloom - --query '连接超时'
 ```
 
-克隆仓库后，也可以用仓库自带的多文件样例一键构建并启动网页工作台：
+第一条命令会显示每条关键词命中记录及同一来源前后各两行；命中行以 `>` 标记。
+
+在尚未安装 Logloom 的机器上，可复制以下命令克隆仓库、构建程序并启动网页工作台。需要预先安装 Rust 工具链和 Cargo：
 
 ```sh
-cargo run --release -- examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
+git clone https://github.com/zhyzx35607/logloom.git
+cd logloom
+cargo build --release --locked
+./target/release/logloom examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
 ```
 
-在已有 Rust 工具链的前提下，这条命令会编译程序、载入三个样例日志并启动本机工作台。
+程序会载入三个样例日志并启动本机工作台；终端会打印访问地址。
 
 常用启动方式
 
@@ -151,6 +156,14 @@ logloom --check ./app.log
 ```sh
 logloom ./app.jsonl --no-open
 ```
+
+网页关键词上下文操作示例：用自己的日志路径替换 `./api.log`，启动工作台后在“搜索日志内容”框输入 `数据库 连接失败`，再点击命中结果上的“查看前后文”展开原始上下文。
+
+```sh
+logloom ./api.log
+```
+
+关键词按空格拆分，两个词都需出现在记录中；展开后，当前命中行以 `>` 标记，前后行仅作邻近上下文，不一定符合关键词条件。
 
 CLI 也可以按字段和值筛选，并将全部匹配记录导出为 JSONL 或 CSV：
 
@@ -251,17 +264,18 @@ logloom - [选项]
 
 | 参数 | 作用 |
 | --- | --- |
+| `-q`、`--query`、`--关键词 <关键词>` | 按日志内容全文查询；空格分隔的多个词都必须匹配 |
 | `--level <级别>` | 按级别筛选并打印命中的原始日志行，匹配不区分大小写 |
 | `--from <时间>` | 只保留此时间及之后的记录 |
 | `--to <时间>` | 只保留此时间及之前的记录 |
 | `--level-stats` | 输出级别数量和可识别时间范围内的峰值 |
-| `--context-before <N>` | 每条命中记录前显示同一来源的 `N` 条记录 |
-| `--context-after <N>` | 每条命中记录后显示同一来源的 `N` 条记录 |
+| `--before-context <N>`（兼容 `--context-before`） | 每条命中记录前显示同一来源的 `N` 条记录 |
+| `--after-context <N>`（兼容 `--context-after`） | 每条命中记录后显示同一来源的 `N` 条记录 |
 | `--follow` | 让网页打开后自动开始实时追踪；文件追加读取仍由工作台后台处理 |
 | `--no-open` | 启动工作台但不自动打开浏览器 |
 | `--check` | 载入并验证后退出 |
 
-时间参数支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳。上下文参数需要与 `--level`、`--from` 或 `--to` 至少一个筛选条件一起使用。命中行在带上下文的输出中以 `>` 标记。
+时间参数支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳。上下文参数需要与 `--query`、`--level`、`--from` 或 `--to` 至少一个筛选条件一起使用。命中行在带上下文的输出中以 `>` 标记。
 
 示例
 
@@ -269,7 +283,7 @@ logloom - [选项]
 logloom --level ERROR ./app.jsonl
 logloom --level-stats ./app.jsonl
 logloom --from '2026-12-10T09:00:00Z' --to '2026-12-10T09:05:00Z' ./app.jsonl
-logloom --level ERROR --context-before 2 --context-after 3 ./app.jsonl
+logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 ```
 
 ### 其他子命令
@@ -756,7 +770,7 @@ id,source,line_number,timestamp,level,message,raw,fields
 
 网页结果区的排查路径如下
 
-- 先用关键词、级别、来源、时间和 JSON 字段筛选，再点击一条实际匹配结果的“查看上下文”，展开同一来源文件中该行前后的原始日志。标记的当前行是筛选命中；前后行只是邻近上下文，不一定符合筛选条件。收起上下文不会清除筛选条件或结果。结果卡和上下文保留来源及原文件行号，行号表示原始位置，不是筛选后的序号。若原日志已轮转或替换，或来源文件无法读取，前后文可能不完整；请确认载入的是正确且可读取的日志文件。
+- 先用关键词、级别、来源、时间和 JSON 字段筛选，再点击一条实际匹配结果的“查看前后文”，展开同一来源文件中该行前后的原始日志。标记的当前行是筛选命中；前后行只是邻近上下文，不一定符合筛选条件。收起上下文不会清除筛选条件或结果。结果卡和上下文保留来源及原文件行号，行号表示原始位置，不是筛选后的序号。若原日志已轮转或替换，或来源文件无法读取，前后文可能不完整；请确认载入的是正确且可读取的日志文件。
 - “导出 JSONL”“导出 CSV”和“导出诊断片段”都使用当前筛选条件；导出的是全部匹配记录，不受“加载更多结果”分页影响。诊断片段的“前文”和“后文”行数可以在导出窗口中单独设置。
 - 请求标识可以点击“请求上下文”，请求轨迹面板查询成功后可以点击“导出文本”，下载包含时间、服务名、级别、来源、原始行号和原始内容的纯文本轨迹。
 - 错误分组中的“原始日志上下文”和结果卡中的来源、行号可以用来回到输入文件；这些入口查看的是原始日志位置，不是按时间排序后的序号。
@@ -765,7 +779,7 @@ id,source,line_number,timestamp,level,message,raw,fields
 
 ```sh
 # 按级别筛选，并在每条命中行前后各显示上下文
-logloom --level ERROR --context-before 2 --context-after 3 ./api.log
+logloom --level ERROR --before-context 2 --after-context 3 ./api.log
 
 # 直接查看某个来源的第 42 行；--before/--after 默认各为 10
 logloom context --file ./api.log --line 42 --before 10 --after 10

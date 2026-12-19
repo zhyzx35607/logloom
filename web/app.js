@@ -2018,12 +2018,12 @@
     const rawMessage = entry.message || entry.raw || '';
     const range = contextRange(state.contextRanges, number(entry.id));
     return `<article class="log-card${expanded ? ' expanded' : ''}" data-id="${number(entry.id)}">
-      <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="展开 ${escapeHtml(level)} 日志上下文">
+      <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '查看'} ${escapeHtml(level)} 日志前后文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
         <div class="log-content"><div class="log-message">${highlight(rawMessage, elements.query.value.trim())}</div>
           <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields, entry.raw)}${renderRequestContextLinks(entry.fields, entry.raw)}</div>
         </div>
-        <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}上下文"><span>${expanded ? '收起' : '查看上下文'}</span><span class="chevron">⌄</span></button></div>
+        <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起前后文' : '查看前后文'}"><span>${expanded ? '收起前后文' : '查看前后文'}</span><span class="chevron">⌄</span></button></div>
       </div>
       ${expanded ? `<div class="log-details">${renderContextControls(range, 'expand-context', `data-id="${number(entry.id)}"`)}<div class="context-content"><div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div></div>${renderBookmarkNote(bookmarkFor(entry))}${renderFields(entry.fields)}</div>` : ''}
     </article>`;
@@ -2930,9 +2930,10 @@
       cardElement.querySelector('.log-details')?.remove();
       const row = cardElement.querySelector('.log-row');
       row.setAttribute('aria-expanded', 'false');
+      row.setAttribute('aria-label', `查看 ${entry.level || 'LOG'} 日志前后文`);
       const button = cardElement.querySelector('.expand-hint');
-      button.setAttribute('aria-label', '展开上下文');
-      button.querySelector('span').textContent = '查看上下文';
+      button.setAttribute('aria-label', '查看前后文');
+      button.querySelector('span').textContent = '查看前后文';
       return;
     }
     state.expanded.add(id);
