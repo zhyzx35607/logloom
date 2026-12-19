@@ -940,9 +940,15 @@ logloom request-trail trace-17 ./api.log ./jobs.log \
   --pattern 'trace[=: ]+([A-Za-z0-9-]+)'
 ```
 
-默认按编号精确匹配 JSON 的 `request_id`、`trace_id` 字段，以及文本中明确标注的 `request_id=`、`trace_id=`、`request=` 和 `trace=` 等键值。用 `--kind request_id` 或 `--kind trace_id` 可限定标识类型，避免两个类型的同值编号混在一起；`--pattern` 用于从非标准文本中提取编号，有捕获组时取第一个捕获组，否则取完整匹配，且不能与 `--kind` 同用。`--json` 会以 JSON 输出事件及来源行号。
+`request-trail` 按编号精确匹配。默认同时查找请求 ID 和追踪 ID，可以用 `--kind request_id` 或 `--kind trace_id` 限定类型。`--json` 输出包含事件及来源行号的 JSON。
 
-有可识别时间的匹配事件按时间升序排列，每条记录显示距上一条有时间事件的间隔；缺少可识别时间的记录单独列出，不参与排序。观测时间跨度是最早与最晚可识别时间戳之差，并不代表请求的准确耗时；无时间记录也无法据此推断先后关系。网页“导出文本”会导出当前编号的时间线，保留事件时间、服务名、来源行号、级别、原始日志及无时间记录。
+#### 适用的日志格式
+
+- JSONL 每行包含一个 JSON 对象，使用 `request_id` 或 `trace_id` 字段标识请求。嵌套对象中的同名字段也会识别，例如 `context.request_id`。
+- 普通文本用键值标注编号，例如 `request_id=req-42`、`trace_id=trace-17`、`request=req-42`、`trace=trace-17` 或 `req_id: req-42`。
+- 可用 `--pattern` 从原始行提取非标准写法中的编号。正则的第一捕获组有匹配时取其内容，否则取整段匹配。使用此选项时省略 `--kind`。
+
+有可解析时间戳的匹配事件按时间升序排列。同一时间戳的记录按显式输入文件顺序及原始行号排列。从第二条有时间的事件起，每条显示与上一条有时间事件的间隔。缺少可解析时间的记录单独列在“无可识别时间的记录”部分。观测时间跨度只取最早与最晚可识别时间戳之差。解读事件先后或请求耗时时，还需要考虑日志覆盖范围和各来源的时钟差。网页“导出文本”会导出当前编号的时间线，保留事件时间、服务名、来源行号、级别、原始日志及无时间记录。
 
 用真实 CLI 和本机 Chromium 验证跨文件查询、排序及网页下载导出（需安装 Python Playwright，并使用已有 Chromium）：
 
@@ -1015,7 +1021,7 @@ logloom saved-searches delete '连接池错误'
 
 ### 用本地合成日志查询请求时间线
 
-下面的示例只在本机临时目录创建合成日志，不会连接或上传到外部服务：
+将 `logloom` 放在 `PATH` 中即可复制运行下面的代码块。示例在本机临时目录创建 JSONL 日志和普通文本日志，然后用两个命令查询同一个请求编号。
 
 ```sh
 tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-request-demo.XXXXXX")
@@ -1024,24 +1030,30 @@ trap 'rm -rf -- "$tmp_dir"' EXIT
 cat >"$tmp_dir/api.jsonl" <<'LOG'
 {"timestamp":"2026-12-15T10:00:02Z","level":"INFO","request_id":"req-demo-17","message":"API 收到请求"}
 {"timestamp":"2026-12-15T10:00:03Z","level":"INFO","request_id":"req-demo-170","message":"相似编号，不属于本次请求"}
+{"timestamp":"2026-12-15T10:00:04Z","level":"INFO","message":"正文仅提到 req-demo-17"}
 LOG
-cat >"$tmp_dir/worker.jsonl" <<'LOG'
-{"timestamp":"2026-12-15T10:00:01Z","level":"INFO","request_id":"req-demo-17","message":"worker 开始处理"}
-{"level":"WARN","request_id":"req-demo-17","message":"没有时间戳的记录"}
+cat >"$tmp_dir/worker.log" <<'LOG'
+2026-12-15T10:00:01Z level=INFO service=worker request_id=req-demo-17 message="worker 开始处理"
+level=WARN service=worker request_id=req-demo-17 message="没有时间戳的记录"
 LOG
 
-logloom request-timeline req-demo-17 \
-  "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl" --kind request_id
-logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl"
+logloom trace --request-id req-demo-17 --field request_id \
+  "$tmp_dir/api.jsonl" "$tmp_dir/worker.log"
+logloom request-trail req-demo-17 \
+  "$tmp_dir/api.jsonl" "$tmp_dir/worker.log" --kind request_id
 ```
 
-第一条命令会查询这两个已指定文件，按可识别时间排列匹配记录，并把无时间记录另列为“缺少可识别时间”；相似编号不会混入。查询结果保留来源文件、原始行号和原始日志。
+两条命令都先显示 `worker.log:1`，再显示 `api.jsonl:1`，随后单独列出 `worker.log:2` 的无时间记录。每条匹配记录都保留来源、原始行号和原始日志。
 
-第二条命令会在本机打开工作台并载入同一组文件。按以下步骤查看轨迹：
+在同一个 shell 中运行下面的命令，打开本机工作台并载入同一组文件。
+
+```sh
+logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.log"
+```
 
 1. 展开“按请求编号查看跨文件轨迹”面板。
 2. 输入 `req-demo-17`，将编号类型选为“请求 ID”，然后点击“查询轨迹”。
-3. 检查按时间排序的 `api.jsonl` 和 `worker.jsonl` 记录，以及单独列出的无时间记录。`req-demo-170` 不会匹配；JSON 消息正文里仅提到该编号、但没有标识字段的记录也不会匹配。
+3. 检查结果中的来源和行号是否与命令行查询一致。轨迹只匹配标识字段的精确值，`api.jsonl` 中的另外两条记录应被排除。
 4. 在任一结果中展开“原始日志”，或点击“查看原日志上下文”定位到对应来源和行号，并查看该行附近的原始日志。
 
 也可以直接点击 JSON 日志行旁的“上下文”入口，查看当前已载入日志中具有相同 JSON 标识字段和值的记录；“返回搜索结果”会恢复先前的搜索结果和滚动位置。此上下文视图不包含仅在普通文本中出现的键值标识；若要检索这类记录，请使用上面的手动轨迹查询。
