@@ -1,0 +1,475 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index d9bf0fe..ea1ef9f 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -27,6 +27,8 @@ jobs:
+         run: cargo clippy -- -D warnings
+       - name: 发布构建
+         run: cargo build --release
++      - name: 跨文件请求追踪冒烟验证
++        run: python3 scripts/smoke_request_trace.py target/release/logloom
+       - name: 日志事件简报冒烟验证
+         run: python3 scripts/smoke_log_incident_brief.py target/release/logloom
+       - name: 字段筛选网页与导出冒烟验证
+diff --git a/README.md b/README.md
+index bb2dd62..9f4b4f7 100644
+--- a/README.md
++++ b/README.md
+@@ -940,9 +940,15 @@ logloom request-trail trace-17 ./api.log ./jobs.log \
+   --pattern 'trace[=: ]+([A-Za-z0-9-]+)'
+ ```
+ 
+-默认按编号精确匹配 JSON 的 `request_id`、`trace_id` 字段，以及文本中明确标注的 `request_id=`、`trace_id=`、`request=` 和 `trace=` 等键值。用 `--kind request_id` 或 `--kind trace_id` 可限定标识类型，避免两个类型的同值编号混在一起；`--pattern` 用于从非标准文本中提取编号，有捕获组时取第一个捕获组，否则取完整匹配，且不能与 `--kind` 同用。`--json` 会以 JSON 输出事件及来源行号。
++`request-trail` 按编号精确匹配。默认同时查找请求 ID 和追踪 ID，可以用 `--kind request_id` 或 `--kind trace_id` 限定类型。`--json` 输出包含事件及来源行号的 JSON。
+ 
+-有可识别时间的匹配事件按时间升序排列，每条记录显示距上一条有时间事件的间隔；缺少可识别时间的记录单独列出，不参与排序。观测时间跨度是最早与最晚可识别时间戳之差，并不代表请求的准确耗时；无时间记录也无法据此推断先后关系。网页“导出文本”会导出当前编号的时间线，保留事件时间、服务名、来源行号、级别、原始日志及无时间记录。
++#### 适用的日志格式
++
++- JSONL 每行包含一个 JSON 对象，使用 `request_id` 或 `trace_id` 字段标识请求。嵌套对象中的同名字段也会识别，例如 `context.request_id`。
++- 普通文本用键值标注编号，例如 `request_id=req-42`、`trace_id=trace-17`、`request=req-42`、`trace=trace-17` 或 `req_id: req-42`。
++- 可用 `--pattern` 从原始行提取非标准写法中的编号。正则的第一捕获组有匹配时取其内容，否则取整段匹配。使用此选项时省略 `--kind`。
++
++有可解析时间戳的匹配事件按时间升序排列。同一时间戳的记录按显式输入文件顺序及原始行号排列。从第二条有时间的事件起，每条显示与上一条有时间事件的间隔。缺少可解析时间的记录单独列在“无可识别时间的记录”部分。观测时间跨度只取最早与最晚可识别时间戳之差。解读事件先后或请求耗时时，还需要考虑日志覆盖范围和各来源的时钟差。网页“导出文本”会导出当前编号的时间线，保留事件时间、服务名、来源行号、级别、原始日志及无时间记录。
+ 
+ 用真实 CLI 和本机 Chromium 验证跨文件查询、排序及网页下载导出（需安装 Python Playwright，并使用已有 Chromium）：
+ 
+@@ -1015,7 +1021,7 @@ logloom saved-searches delete '连接池错误'
+ 
+ ### 用本地合成日志查询请求时间线
+ 
+-下面的示例只在本机临时目录创建合成日志，不会连接或上传到外部服务：
++将 `logloom` 放在 `PATH` 中即可复制运行下面的代码块。示例在本机临时目录创建 JSONL 日志和普通文本日志，然后用两个命令查询同一个请求编号。
+ 
+ ```sh
+ tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-request-demo.XXXXXX")
+@@ -1024,24 +1030,30 @@ trap 'rm -rf -- "$tmp_dir"' EXIT
+ cat >"$tmp_dir/api.jsonl" <<'LOG'
+ {"timestamp":"2026-12-15T10:00:02Z","level":"INFO","request_id":"req-demo-17","message":"API 收到请求"}
+ {"timestamp":"2026-12-15T10:00:03Z","level":"INFO","request_id":"req-demo-170","message":"相似编号，不属于本次请求"}
++{"timestamp":"2026-12-15T10:00:04Z","level":"INFO","message":"正文仅提到 req-demo-17"}
+ LOG
+-cat >"$tmp_dir/worker.jsonl" <<'LOG'
+-{"timestamp":"2026-12-15T10:00:01Z","level":"INFO","request_id":"req-demo-17","message":"worker 开始处理"}
+-{"level":"WARN","request_id":"req-demo-17","message":"没有时间戳的记录"}
++cat >"$tmp_dir/worker.log" <<'LOG'
++2026-12-15T10:00:01Z level=INFO service=worker request_id=req-demo-17 message="worker 开始处理"
++level=WARN service=worker request_id=req-demo-17 message="没有时间戳的记录"
+ LOG
+ 
+-logloom request-timeline req-demo-17 \
+-  "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl" --kind request_id
+-logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl"
++logloom trace --request-id req-demo-17 --field request_id \
++  "$tmp_dir/api.jsonl" "$tmp_dir/worker.log"
++logloom request-trail req-demo-17 \
++  "$tmp_dir/api.jsonl" "$tmp_dir/worker.log" --kind request_id
+ ```
+ 
+-第一条命令会查询这两个已指定文件，按可识别时间排列匹配记录，并把无时间记录另列为“缺少可识别时间”；相似编号不会混入。查询结果保留来源文件、原始行号和原始日志。
++两条命令都先显示 `worker.log:1`，再显示 `api.jsonl:1`，随后单独列出 `worker.log:2` 的无时间记录。每条匹配记录都保留来源、原始行号和原始日志。
++
++在同一个 shell 中运行下面的命令，打开本机工作台并载入同一组文件。
+ 
+-第二条命令会在本机打开工作台并载入同一组文件。按以下步骤查看轨迹：
++```sh
++logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.log"
++```
+ 
+ 1. 展开“按请求编号查看跨文件轨迹”面板。
+ 2. 输入 `req-demo-17`，将编号类型选为“请求 ID”，然后点击“查询轨迹”。
+-3. 检查按时间排序的 `api.jsonl` 和 `worker.jsonl` 记录，以及单独列出的无时间记录。`req-demo-170` 不会匹配；JSON 消息正文里仅提到该编号、但没有标识字段的记录也不会匹配。
++3. 检查结果中的来源和行号是否与命令行查询一致。轨迹只匹配标识字段的精确值，`api.jsonl` 中的另外两条记录应被排除。
+ 4. 在任一结果中展开“原始日志”，或点击“查看原日志上下文”定位到对应来源和行号，并查看该行附近的原始日志。
+ 
+ 也可以直接点击 JSON 日志行旁的“上下文”入口，查看当前已载入日志中具有相同 JSON 标识字段和值的记录；“返回搜索结果”会恢复先前的搜索结果和滚动位置。此上下文视图不包含仅在普通文本中出现的键值标识；若要检索这类记录，请使用上面的手动轨迹查询。
+diff --git a/scripts/smoke_request_trace.py b/scripts/smoke_request_trace.py
+index 0810828..34e1929 100755
+--- a/scripts/smoke_request_trace.py
++++ b/scripts/smoke_request_trace.py
+@@ -1,9 +1,10 @@
+ #!/usr/bin/env python3
+-"""Run a small end-to-end check for the ``logloom request-trail`` command."""
++"""使用临时日志端到端验证 ``logloom trace`` 命令。"""
+ 
+ from __future__ import annotations
+ 
+ import argparse
++import hashlib
+ import json
+ import os
+ import subprocess
+@@ -14,58 +15,82 @@ from pathlib import Path
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ REQUEST_ID = "req-smoke-100"
++TRACE_REQUEST_ID = "req-trace-smoke"
+ 
+ 
+ def parse_args() -> argparse.Namespace:
+-    parser = argparse.ArgumentParser(description=__doc__)
+-    parser.add_argument(
+-        "binary",
+-        nargs="?",
+-        type=Path,
+-        help="path to the logloom binary (defaults to LOGLOOM_BINARY or target/*/logloom)",
++    parser = argparse.ArgumentParser(
++        description=__doc__,
++        usage="%(prog)s [二进制路径] [--binary 二进制路径]",
+     )
++    parser.add_argument("binary", nargs="?", type=Path, help="logloom 可执行文件路径")
+     parser.add_argument(
+         "--binary",
+         dest="binary_option",
+         type=Path,
+-        help="path to the logloom binary (alternative to the positional argument)",
++        help="指定 logloom 可执行文件路径",
+     )
+     return parser.parse_args()
+ 
+ 
++def cargo_target_directory() -> Path | None:
++    try:
++        result = subprocess.run(
++            ["cargo", "metadata", "--no-deps", "--format-version", "1"],
++            cwd=ROOT,
++            capture_output=True,
++            encoding="utf-8",
++            check=True,
++        )
++        target_directory = json.loads(result.stdout)["target_directory"]
++    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError):
++        return None
++    if isinstance(target_directory, str) and target_directory:
++        return Path(target_directory)
++    return None
++
++
+ def resolve_binary(args: argparse.Namespace) -> Path:
+-    configured = args.binary_option or args.binary
+     if args.binary_option is not None and args.binary is not None:
+         raise SystemExit("只能通过位置参数或 --binary 指定一次二进制路径")
+ 
++    configured = args.binary_option or args.binary
+     if configured is not None:
+         candidates = [configured]
+-    elif os.environ.get("LOGLOOM_BINARY"):
+-        candidates = [Path(os.environ["LOGLOOM_BINARY"])]
+     else:
+-        target_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+-        if not target_dir.is_absolute():
+-            target_dir = ROOT / target_dir
+-        binary_name = "logloom.exe" if os.name == "nt" else "logloom"
+         candidates = [
+-            target_dir / "debug" / binary_name,
+-            target_dir / "release" / binary_name,
++            Path(value)
++            for variable in ("LOGLOOM_BINARY", "LOGLOOM_BIN")
++            if (value := os.environ.get(variable))
+         ]
++        target_directories = [
++            directory
++            for directory in (os.environ.get("CARGO_TARGET_DIR"), cargo_target_directory())
++            if directory
++        ] or ["target"]
++        binary_name = "logloom.exe" if os.name == "nt" else "logloom"
++        candidates.extend(
++            ROOT / directory / profile / binary_name
++            for directory in target_directories
++            for profile in ("debug", "release")
++        )
+ 
++    candidates = [candidate.resolve() for candidate in candidates]
+     for candidate in candidates:
+-        if not candidate.is_absolute():
+-            candidate = Path.cwd() / candidate
+-        candidate = candidate.resolve()
+         if candidate.is_file() and os.access(candidate, os.X_OK):
+             return candidate
+ 
+-    searched = ", ".join(str(candidate) for candidate in candidates)
++    searched = "、".join(str(candidate) for candidate in candidates)
+     raise SystemExit(
+         f"找不到可执行的 logloom 二进制文件（已查找：{searched}）。"
+-        "请先运行 cargo build，或传入二进制路径。"
++        "请传入二进制路径，或先构建 logloom。"
+     )
+ 
+ 
++def log_hashes(logs: tuple[Path, ...]) -> dict[Path, str]:
++    return {log: hashlib.sha256(log.read_bytes()).hexdigest() for log in logs}
++
++
+ def run_request_trail(
+     binary: Path,
+     value: str,
+@@ -79,7 +104,7 @@ def run_request_trail(
+         command,
+         cwd=ROOT,
+         capture_output=True,
+-        text=True,
++        encoding="utf-8",
+         check=False,
+     )
+ 
+@@ -87,19 +112,110 @@ def run_request_trail(
+ def require_success(result: subprocess.CompletedProcess[str], description: str) -> str:
+     if result.returncode != 0:
+         raise AssertionError(
+-            f"{description} failed with exit code {result.returncode}:\n"
+-            f"stdout:\n{result.stdout}\n"
+-            f"stderr:\n{result.stderr}"
++            f"{description} 失败，退出码为 {result.returncode}\n"
++            f"标准输出：\n{result.stdout}\n"
++            f"标准错误：\n{result.stderr}"
+         )
+     return result.stdout
+ 
+ 
+ def assert_in(output: str, expected: str) -> None:
+     if expected not in output:
+-        raise AssertionError(f"expected {expected!r} in output:\n{output}")
++        raise AssertionError(f"输出中缺少 {expected!r}：\n{output}")
++
++
++def run_trace(binary: Path, request_id: str, *logs: Path, json_output: bool = False) -> str:
++    command = [
++        str(binary),
++        "trace",
++        "--request-id",
++        request_id,
++        "--field",
++        "request_id",
++    ]
++    if json_output:
++        command.append("--json")
++    command.extend(str(log) for log in logs)
++
++    before = log_hashes(logs)
++    result = subprocess.run(
++        command, cwd=ROOT, capture_output=True, encoding="utf-8", check=False
++    )
++    if log_hashes(logs) != before:
++        raise AssertionError(f"请求 {request_id!r} 的输入日志 SHA-256 校验值发生变化")
++    if result.returncode != 0:
++        raise AssertionError(
++            f"logloom trace 检查请求 {request_id!r} 失败，退出码为 {result.returncode}\n"
++            f"标准输出：\n{result.stdout}\n"
++            f"标准错误：\n{result.stderr}"
++        )
++    return result.stdout
++
++
++def check_matching_output(output: str, logs: dict[Path, list[str]]) -> None:
++    try:
++        result = json.loads(output)
++    except json.JSONDecodeError as error:
++        raise AssertionError(f"命令输出不是有效 JSON：\n{output}") from error
++    if not isinstance(result, dict) or result.get("request_id") != TRACE_REQUEST_ID:
++        raise AssertionError(f"JSON 结果中的请求编号不正确：\n{output}")
++
++    gateway, application = logs
++    start = "2026-12-14T10:00:01Z"
++    end = "2026-12-14T10:00:05Z"
++    dated = [
++        (gateway, 2, start, "gateway received", None),
++        (application, 2, "2026-12-14T10:00:02Z", None, 1.0),
++        (gateway, 1, "2026-12-14T10:00:03Z", "gateway response", 1.0),
++        (application, 5, "2026-12-14T10:00:03Z", None, 0.0),
++        (application, 1, end, None, 2.0),
++    ]
++    undated = [(application, 4, None, None, None)]
++    fields = (
++        "source",
++        "line_number",
++        "timestamp",
++        "message",
++        "raw",
++        "interval_seconds",
++    )
++    for group, rows in (("events", dated), ("undated_events", undated)):
++        expected = []
++        for path, line_number, timestamp, message, interval in rows:
++            raw = logs[path][line_number - 1]
++            expected.append(
++                (str(path), line_number, timestamp, message or raw, raw, interval)
++            )
++        try:
++            actual = [tuple(event[field] for field in fields) for event in result[group]]
++        except (KeyError, TypeError) as error:
++            raise AssertionError(f"{group} 中的事件结构不正确：\n{output}") from error
++        if actual != expected:
++            raise AssertionError(
++                f"{group} 与预期记录不符\n预期 {expected}\n实际 {actual}"
++            )
++
++    if result.get("observed_time_span") != {
++        "start": start,
++        "end": end,
++        "duration_seconds": 4.0,
++    }:
++        raise AssertionError(f"观测时间跨度不正确：\n{output}")
++
++
++def check_missing_output(output: str, missing_request_id: str) -> None:
++    expected_lines = [
++        f"请求字段：request_id = {missing_request_id}",
++        "匹配记录：0 条",
++        "没有找到字段和值都精确匹配的记录",
++    ]
++    for line in expected_lines:
++        if line not in output:
++            raise AssertionError(f"无匹配输出缺少预期内容 {line!r}：\n{output}")
+ 
+ 
+-def write_logs(directory: Path) -> tuple[Path, Path]:
++def write_request_trail_logs(directory: Path) -> tuple[Path, Path]:
++    directory.mkdir(parents=True, exist_ok=True)
+     api_log = directory / "api.jsonl"
+     worker_log = directory / "worker.log"
+     api_log.write_text(
+@@ -129,16 +245,18 @@ def write_logs(directory: Path) -> tuple[Path, Path]:
+     return api_log, worker_log
+ 
+ 
+-def check_matching_output(output: str, api_log: Path, worker_log: Path) -> None:
++def check_request_trail_matching_output(
++    output: str, api_log: Path, worker_log: Path
++) -> None:
+     result = json.loads(output)
+     if result.get("request_id") != REQUEST_ID:
+-        raise AssertionError(f"unexpected request ID in JSON output:\n{output}")
++        raise AssertionError(f"request-trail JSON 中的请求编号不正确：\n{output}")
+ 
+     events = result.get("events")
+     if not isinstance(events, list) or len(events) != 4:
+-        raise AssertionError(f"expected four dated events:\n{output}")
++        raise AssertionError(f"request-trail 应返回四条有时间记录：\n{output}")
+     if result.get("undated_events") != []:
+-        raise AssertionError(f"unexpected undated events:\n{output}")
++        raise AssertionError(f"request-trail 不应返回无时间记录：\n{output}")
+ 
+     expected_times = [
+         "2026-12-14T10:00:01Z",
+@@ -149,8 +267,8 @@ def check_matching_output(output: str, api_log: Path, worker_log: Path) -> None:
+     actual_times = [event.get("timestamp") for event in events]
+     if actual_times != expected_times:
+         raise AssertionError(
+-            f"request events were not chronological:\nexpected {expected_times}\n"
+-            f"actual {actual_times}\n{output}"
++            f"request-trail 时间线顺序不正确：\n预期 {expected_times}\n"
++            f"实际 {actual_times}\n{output}"
+         )
+ 
+     expected_sources = [
+@@ -162,47 +280,94 @@ def check_matching_output(output: str, api_log: Path, worker_log: Path) -> None:
+     actual_sources = [(event.get("source"), event.get("line_number")) for event in events]
+     if actual_sources != expected_sources:
+         raise AssertionError(
+-            f"request event sources were unexpected:\nexpected {expected_sources}\n"
+-            f"actual {actual_sources}\n{output}"
++            f"request-trail 来源行号不正确：\n预期 {expected_sources}\n"
++            f"实际 {actual_sources}\n{output}"
+         )
+ 
+     if any(f"{REQUEST_ID}0" in event.get("raw", "") for event in events):
+-        raise AssertionError(f"near-miss request ID was included:\n{output}")
++        raise AssertionError(f"request-trail 混入了相似请求编号：\n{output}")
+ 
+     for event in events:
+         if not event.get("raw"):
+-            raise AssertionError(f"matched event is missing raw log text:\n{output}")
++            raise AssertionError(f"request-trail 记录缺少原始日志内容：\n{output}")
+ 
+ 
+-def check_missing_output(output: str) -> None:
++def check_request_trail_missing_output(output: str) -> None:
+     assert_in(output, f"请求编号：{REQUEST_ID}-missing")
+     assert_in(output, "没有找到匹配日志")
+ 
+ 
++def write_trace_logs(directory: Path) -> dict[Path, list[str]]:
++    directory.mkdir(parents=True, exist_ok=True)
++    logs = {
++        directory / "gateway.log": [
++            '{"timestamp":"2026-12-14T10:00:03Z","level":"INFO",'
++            f'"request_id":"{TRACE_REQUEST_ID}","msg":"gateway response"}}',
++            '{"timestamp":"2026-12-14T10:00:01Z","level":"INFO",'
++            f'"request_id":"{TRACE_REQUEST_ID}","msg":"gateway received"}}',
++            '{"timestamp":"2026-12-14T10:00:04Z","level":"INFO",'
++            f'"request_id":"other","msg":"mentions request_id={TRACE_REQUEST_ID}"}}',
++        ],
++        directory / "application.log": [
++            f"2026-12-14T10:00:05Z INFO request_id={TRACE_REQUEST_ID} application finished",
++            f"2026-12-14T10:00:02Z WARN request_id={TRACE_REQUEST_ID} application accepted",
++            f"2026-12-14T10:00:04Z INFO request_id={TRACE_REQUEST_ID}-0 near miss",
++            f"level=WARN request_id={TRACE_REQUEST_ID} application event without timestamp",
++            f"2026-12-14T10:00:03Z INFO request_id={TRACE_REQUEST_ID} application processing",
++        ],
++    }
++    for path, lines in logs.items():
++        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
++    return logs
++
++
+ def main() -> int:
+     args = parse_args()
+     binary = resolve_binary(args)
+ 
+-    with tempfile.TemporaryDirectory(prefix="logloom-request-smoke-") as temporary_dir:
+-        api_log, worker_log = write_logs(Path(temporary_dir))
+-
++    with tempfile.TemporaryDirectory(prefix="logloom-trace-smoke-") as temporary_dir:
++        temporary_path = Path(temporary_dir)
++        legacy_api_log, legacy_worker_log = write_request_trail_logs(
++            temporary_path / "request-trail"
++        )
+         matching_result = run_request_trail(
+-            binary, REQUEST_ID, worker_log, api_log, json_output=True
++            binary,
++            REQUEST_ID,
++            legacy_worker_log,
++            legacy_api_log,
++            json_output=True,
+         )
+-        matching_output = require_success(matching_result, "matching request-trail smoke check")
+-        check_matching_output(matching_output, api_log, worker_log)
++        matching_output = require_success(
++            matching_result, "request-trail 匹配检查"
++        )
++        check_request_trail_matching_output(
++            matching_output, legacy_api_log, legacy_worker_log
++        )
++
++        missing_result = run_request_trail(
++            binary,
++            f"{REQUEST_ID}-missing",
++            legacy_worker_log,
++            legacy_api_log,
++        )
++        missing_output = require_success(missing_result, "request-trail 无匹配检查")
++        check_request_trail_missing_output(missing_output)
++
++        logs = write_trace_logs(temporary_path / "trace")
++        matching_output = run_trace(binary, TRACE_REQUEST_ID, *logs, json_output=True)
++        check_matching_output(matching_output, logs)
+ 
+-        missing_result = run_request_trail(binary, f"{REQUEST_ID}-missing", worker_log, api_log)
+-        missing_output = require_success(missing_result, "missing request-trail smoke check")
+-        check_missing_output(missing_output)
++        missing_request_id = f"{TRACE_REQUEST_ID}-missing"
++        missing_output = run_trace(binary, missing_request_id, *logs)
++        check_missing_output(missing_output, missing_request_id)
+ 
+-    print("request-trail smoke check passed")
++    print("请求追踪烟测通过")
+     return 0
+ 
+ 
+ if __name__ == "__main__":
+     try:
+         raise SystemExit(main())
+-    except AssertionError as error:
+-        print(f"request smoke check failed: {error}", file=sys.stderr)
++    except (AssertionError, OSError) as error:
++        print(f"请求追踪烟测失败：{error}", file=sys.stderr)
+         raise SystemExit(1)

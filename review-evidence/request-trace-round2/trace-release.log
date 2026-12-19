@@ -1,0 +1,136 @@
+HEAD_SHA=1f0df1f79fe0f2ad9186be6337cfa047a31dac61
+BINARY=target/release/logloom (cargo build --release; exit 0 in CI log)
+=== trace --help ===
+logloom trace — 按请求编号汇总跨文件日志轨迹
+
+用法：
+  logloom trace --request-id <编号> [--field <字段>] [--json | --html <路径>] <日志文件或目录...>
+  logloom 追踪 --请求编号 <编号> [--请求字段 <字段>] [--json | --html <路径>] <日志文件或目录...>
+
+选项：
+  --request-id <编号>   要查找的请求编号（必填）
+  --field <字段>        要匹配的 JSON 或文本字段，默认 request_id
+  --json                以 JSON 输出事件及来源行号
+  --html <路径>         导出可离线查看的单文件 HTML 报告（与 --json 互斥）
+  -h, --help            显示此帮助
+
+说明：
+  递归读取日志文件，按字段和值精确匹配 JSON 字段或文本键值。可用点号指定嵌套字段，例如 context.tenant。带时间的记录按时间升序展示并计算时间跨度；没有可识别时间的记录单独列出。HTML 报告保留来源文件名、原始行号及相邻的完整错误堆栈，可在无网络环境中搜索和筛选。报告可能包含原始日志中的敏感内容，请妥善保管。
+
+示例：
+  logloom trace --request-id req-42 ./logs
+  logloom trace --request-id trace-17 --field trace_id ./api.log ./worker.log --json
+  logloom trace --request-id acme --field context.tenant ./app.log --html ./acme.html
+=== help example with two actual files ===
+$ target/release/logloom trace --request-id trace-17 --field trace_id <TMP>/api.log <TMP>/worker.log --json
+=== input hashes before query ===
+d3f774f5dbb856358fb83be80ec740069ccfd1f69d5d361cd92b257b4ca60b5c  <TMP>/api.log
+01b1418dac8f6406aefeea0c7fbf589ca804da5ca02593812517bcf39d44ff99  <TMP>/worker.log
+{
+  "request_id": "trace-17",
+  "events": [
+    {
+      "id": 1,
+      "source": "<TMP>/api.log",
+      "line_number": 2,
+      "timestamp": "2026-12-15T10:00:01Z",
+      "level": "INFO",
+      "message": "API received",
+      "raw": "{\"timestamp\":\"2026-12-15T10:00:01Z\",\"level\":\"INFO\",\"trace_id\":\"trace-17\",\"message\":\"API received\"}",
+      "fields": {
+        "level": "INFO",
+        "message": "API received",
+        "timestamp": "2026-12-15T10:00:01Z",
+        "trace_id": "trace-17"
+      },
+      "service": null,
+      "interval_seconds": null
+    },
+    {
+      "id": 4,
+      "source": "<TMP>/worker.log",
+      "line_number": 1,
+      "timestamp": "2026-12-15T10:00:02Z",
+      "level": "INFO",
+      "message": "2026-12-15T10:00:02Z level=INFO trace_id=trace-17 message=\"worker accepted\"",
+      "raw": "2026-12-15T10:00:02Z level=INFO trace_id=trace-17 message=\"worker accepted\"",
+      "fields": {
+        "level": "INFO",
+        "message": "worker accepted",
+        "trace_id": "trace-17"
+      },
+      "service": null,
+      "interval_seconds": 1.0
+    },
+    {
+      "id": 0,
+      "source": "<TMP>/api.log",
+      "line_number": 1,
+      "timestamp": "2026-12-15T10:00:03Z",
+      "level": "INFO",
+      "message": "API response",
+      "raw": "{\"timestamp\":\"2026-12-15T10:00:03Z\",\"level\":\"INFO\",\"trace_id\":\"trace-17\",\"message\":\"API response\"}",
+      "fields": {
+        "level": "INFO",
+        "message": "API response",
+        "timestamp": "2026-12-15T10:00:03Z",
+        "trace_id": "trace-17"
+      },
+      "service": null,
+      "interval_seconds": 1.0
+    },
+    {
+      "id": 5,
+      "source": "<TMP>/worker.log",
+      "line_number": 2,
+      "timestamp": "2026-12-15T10:00:03Z",
+      "level": "INFO",
+      "message": "2026-12-15T10:00:03Z level=INFO trace_id=trace-17 message=\"worker processing\"",
+      "raw": "2026-12-15T10:00:03Z level=INFO trace_id=trace-17 message=\"worker processing\"",
+      "fields": {
+        "level": "INFO",
+        "message": "worker processing",
+        "trace_id": "trace-17"
+      },
+      "service": null,
+      "interval_seconds": 0.0
+    }
+  ],
+  "undated_events": [
+    {
+      "id": 6,
+      "source": "<TMP>/worker.log",
+      "line_number": 3,
+      "timestamp": null,
+      "level": "WARN",
+      "message": "level=WARN trace_id=trace-17 message=\"worker event without timestamp\"",
+      "raw": "level=WARN trace_id=trace-17 message=\"worker event without timestamp\"",
+      "fields": {
+        "level": "WARN",
+        "message": "worker event without timestamp",
+        "trace_id": "trace-17"
+      },
+      "service": null,
+      "interval_seconds": null
+    }
+  ],
+  "observed_time_span": {
+    "start": "2026-12-15T10:00:01Z",
+    "end": "2026-12-15T10:00:03Z",
+    "duration_seconds": 2.0
+  }
+}
+=== input hashes after matching query ===
+d3f774f5dbb856358fb83be80ec740069ccfd1f69d5d361cd92b257b4ca60b5c  <TMP>/api.log
+01b1418dac8f6406aefeea0c7fbf589ca804da5ca02593812517bcf39d44ff99  <TMP>/worker.log
+=== empty result example ===
+$ target/release/logloom trace --request-id missing-17 --field trace_id <TMP>/api.log <TMP>/worker.log
+请求字段：trace_id = missing-17
+观测时间跨度：不可用（匹配记录不足或没有可识别时间）
+匹配记录：0 条
+没有找到字段和值都精确匹配的记录
+=== input hashes after empty query ===
+d3f774f5dbb856358fb83be80ec740069ccfd1f69d5d361cd92b257b4ca60b5c  <TMP>/api.log
+01b1418dac8f6406aefeea0c7fbf589ca804da5ca02593812517bcf39d44ff99  <TMP>/worker.log
+=== smoke script direct run against release binary ===
+请求追踪烟测通过
