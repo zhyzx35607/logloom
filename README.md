@@ -145,8 +145,7 @@ logloom --check ./app.log
 - 级别筛选不区分大小写。
 - 字段筛选要求字段存在；字段可以来自 JSON 对象（嵌套字段使用点号路径）或普通文本中的 `key=value`，可继续按字段值做不区分大小写的包含匹配。
 - 来源筛选按来源名称精确匹配。
-- 时间范围筛选支持日期、ISO 8601 时间和 Unix 时间戳，开始和结束边界均包含。设置范围后，没有可识别时间的记录不会命中。
-- 网页和 CLI 均可按起止时间筛选并导出命中结果；JSONL、CSV 是便于分享和后续处理的文本格式，保留来源和原始行号。
+- “开始时间”和“结束时间”按浏览器本地时区填写，查询和下载时会转换为 UTC。两端可分别设置，均包含边界。结束时间只填到分钟时，边界为该分钟的第 `59.999` 秒。设置任一边界后，仅匹配时间戳可解析的记录。
 
 ### 按字段筛选并导出
 
@@ -173,7 +172,7 @@ logloom export ./app.jsonl --format jsonl --output ./payments.jsonl --field serv
 logloom export ./app.jsonl --format csv --output ./request.csv --field request.id --value req-42
 ```
 
-网页中的 JSONL、CSV 下载按钮以及 CLI 导出都会应用当前指定的筛选条件；网页导出包含全部命中记录，不限于当前分页。JSONL 每行是一条完整记录，包含 `id`、`source`、`line_number`、时间、级别、消息、原始日志和解析字段；CSV 使用对应列标题，`fields` 列以 JSON 保存解析字段，并按 CSV 规则转义逗号、引号和换行。无匹配记录时，JSONL 为空文件，CSV 仍保留标题行。
+网页中的 JSONL、CSV 下载按钮以及 CLI 导出都会应用当前指定的筛选条件；网页导出包含全部命中记录，不限于当前分页。JSONL 每行是一条完整记录，包含 `id`、`source`、`line_number`、时间、级别、消息、原始日志和解析字段；CSV 使用对应列标题，`fields` 列以 JSON 保存解析字段，并按 CSV 规则转义逗号、引号和换行。
 
 点击结果可以查看同一来源的原始行及前后文。实时跟随时可以暂停页面更新，工作台仍会接收并缓存新日志，恢复后可以继续查看新增记录。
 
@@ -276,7 +275,9 @@ logloom - [选项]
 | `--no-open` | 启动工作台但不自动打开浏览器 |
 | `--check` | 载入并验证后退出 |
 
-时间参数支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳。上下文参数需要与 `--query`、`--level`、`--from` 或 `--to` 至少一个筛选条件一起使用。命中行在带上下文的输出中以 `>` 标记。
+`--from` 和 `--to` 可分别使用，支持 `YYYY-MM-DD`、ISO 8601 时间和 Unix 时间戳。未注明时区的日期和时间按 UTC 解释。`--to` 只填日期时覆盖当天，只填到分钟时覆盖该分钟。设置任一边界后，仅匹配时间戳可解析的记录。
+
+上下文参数需要与 `--query`、`--level`、`--from` 或 `--to` 至少一个筛选条件一起使用。命中行在带上下文的输出中以 `>` 标记。
 
 示例
 
@@ -743,19 +744,22 @@ cat "$excerpt_dir/logloom-diagnostic.md"
 
 ## JSONL 和 CSV 导出
 
-`export` 必须同时提供 `--format jsonl|csv` 和 `--output` 或 `-o`。它支持关键词、级别、来源、时间、字段和值筛选
+`export` 必须同时提供 `--format jsonl|csv` 和 `--output`（或 `-o`）。输出路径指向任一输入日志时会报错，包括通过符号链接或 Unix 上的硬链接指向输入日志的情况。以下命令使用仓库中的样例日志按时间和级别筛选，第二条另加字段值条件。
 
 ```sh
-logloom export ./api.jsonl ./worker.log \
+logloom export examples/request_timeline/gateway.jsonl \
+  examples/request_timeline/orders.log examples/request_timeline/payments.jsonl \
   --format jsonl --output ./errors.jsonl \
-  --query '连接超时' --level ERROR \
-  --from '2026-12-10T09:00:00Z' --to '2026-12-10T10:00:00Z'
+  --level ERROR --from '2026-12-10T10:16:00Z' --to '2026-12-10T10:16:00.250Z'
 
-logloom export ./api.jsonl ./worker.log \
+logloom export examples/request_timeline/gateway.jsonl \
+  examples/request_timeline/orders.log examples/request_timeline/payments.jsonl \
   --format csv --output ./payments.csv \
-  --source ./worker.log --field service --value payments \
-  --from '2026-12-10T09:00:00Z' --to '2026-12-10T10:00:00Z'
+  --level ERROR --from '2026-12-10T10:16:00Z' --to '2026-12-10T10:16:00.250Z' \
+  --field error_code --value DEMO_TIMEOUT
 ```
+
+JSONL 导出包含 `gateway.jsonl` 第 5 行和 `payments.jsonl` 第 2 行。CSV 导出只包含后者及表头。
 
 筛选参数
 
@@ -764,7 +768,7 @@ logloom export ./api.jsonl ./worker.log \
 | `--query <关键词>`、`-q` | 原始日志和消息的全文匹配，空格分隔的词需要全部出现 |
 | `--level <级别>` | 不区分大小写的级别匹配 |
 | `--source <文件>`、`--file` | 精确匹配来源 |
-| `--from <时间>`、`--to <时间>` | 按可识别时间戳筛选，起止边界均包含 |
+| `--from <时间>`、`--to <时间>` | 沿用普通 CLI 筛选的时间格式和包含边界规则，结束边界须等于或晚于开始边界 |
 | `--field <字段>` | 要求字段存在；支持 JSON 字段（嵌套字段使用点号路径）和普通文本中的 `key=value` 字段 |
 | `--value <值>` | 在字段值中做不区分大小写的包含匹配，需要同时提供 `--field` |
 
@@ -784,8 +788,7 @@ CSV 使用以上固定列名；`fields` 列保存 JSON 字段对象。包含逗�
 id,source,line_number,timestamp,level,message,raw,fields
 ```
 
-网页中的 JSONL 和 CSV 下载使用当前关键词、级别、来源、时间和字段筛选，并导出全部匹配记录。
-在网页结果区设置开始/结束时间及其他筛选条件，再点击“导出 JSONL”或“导出 CSV”，即可下载当前筛选结果；文件保留来源路径、原始行号、时间、级别和原始日志内容，不会导出未匹配记录。没有命中时，结果区显示“没有找到匹配的日志”，JSONL 和 CSV 导出按钮不可用。
+在网页结果区设置“开始时间”“结束时间”及其他筛选条件，再点击“导出 JSONL”或“导出 CSV”。文件会保留全部命中记录的来源路径、原始行号、时间、级别和原始日志内容。
 
 ## 从网页结果回到 CLI 和原始日志
 
@@ -823,7 +826,7 @@ CLI 普通筛选和上下文输出采用 `来源:行号: 原始内容` 的形式
 - `request-trail --json` 会返回空的 `events` 和 `undated_events` 数组。
 - `export` 无命中时会提示“没有匹配的日志；已写入空导出文件：<路径>”；JSONL 文件为空，CSV 文件仍保留表头。
 - `diagnostic-export` 仍然生成 Markdown 文件，并记录命中数量为 0。
-- 网页结果区显示无匹配状态，原有筛选条件仍可继续调整。
+- 已载入日志且筛选无命中时，网页结果区显示“没有找到匹配的日志”，并禁用“导出 JSONL”和“导出 CSV”按钮。可继续调整当前筛选条件。
 
 ## 请求、堆栈和上下文排查
 
