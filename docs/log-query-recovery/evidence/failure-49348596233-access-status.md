@@ -20,10 +20,13 @@
 - `GET /repos/zhyzx35607/logloom/actions/runs/49348596233/jobs`：HTTP `403`，`x-ratelimit-remaining: 0`
 - 本轮服务端响应时间分别为 `2026-12-19T05:16:50Z`、`2026-12-19T05:16:51Z`，速率限制资源为 `core`。请求只读并丢弃正文，避免把含请求端地址的错误正文写入证据。
 - 最近一轮两个 API 请求仍均返回 HTTP `403`，响应时间为 `2026-12-19T05:23:01Z`、`2026-12-19T05:23:02Z`，`x-ratelimit-remaining: 0`、资源为 `core`；响应正文同样未保存。
+- `2026-12-19T05:34:45Z` 未认证查询 run 元数据和 jobs API 均成功（HTTP `200`）：再次确认 run `49348596233` 是 `push` 触发的 run #56，失败 SHA 为 `52e4cbb9c89225fb107337fa0d488e59a87cf242`，Job `151863270821` 的 `测试` 步骤失败，其后 Clippy、发布构建及冒烟步骤均跳过。
+- `2026-12-19T05:35:21Z` 获取 run 和 job 日志的 API 分别返回 HTTP `403`，响应正文明确为 `Must have admin rights to Repository.`。该响应不是日志压缩包，未作为日志保存；当前环境的 `gh auth status` 仍显示未登录。此时 API 剩余请求配额大于零，因此本次拒绝不是速率限制所致。
+- 同轮公开 check-run annotations API 只返回两条注释：一个 Node.js 20 弃用警告，另一个仅为 `Process completed with exit code 101.`；没有编译器输出、测试名称、诊断内容或可据以确定根因的细节。注释不能替代失败步骤完整日志。
 - `gh auth status`：`You are not logged into any GitHub hosts.`
 - 本地缺少失败提交对象；此前获取该 SHA 的 `git fetch` 等待约 65 秒后手动中止，退出码 `130`
 
-API 返回中包含请求端网络地址，因此此证据仅保留 HTTP 状态、限额状态和时间，不复制该地址或任何认证/会话信息。未将公开 Job 页面快照伪装成步骤日志；未保存任何非原始或推测性的编译输出。
+API 返回中包含请求端网络地址，因此此证据仅保留 HTTP 状态、权限拒绝原因和时间，不复制该地址或任何认证/会话信息。未将公开 Job 页面或 check-run annotation 伪装成步骤日志；未保存任何非原始或推测性的编译输出。
 
 ## 根因与解阻条件
 
