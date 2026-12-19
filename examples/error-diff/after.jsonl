@@ -1,0 +1,8 @@
+{"timestamp":"2026-12-18T10:00:00Z","level":"INFO","service":"api","message":"服务启动"}
+{"timestamp":"2026-12-18T10:01:00Z","level":"ERROR","service":"api","message":"DatabaseError: 数据库连接超时 request_id=after-101"}
+{"timestamp":"2026-12-18T10:02:00Z","level":"FATAL","service":"worker","message":"QueueError: 队列写入失败 trace_id=after-201"}
+{"timestamp":"2026-12-18T10:03:00Z","level":"FATAL","service":"worker","message":"QueueError: 队列写入失败 trace_id=after-202"}
+{"timestamp":"2026-12-18T10:04:00Z","level":"FATAL","service":"worker","message":"QueueError: 队列写入失败 trace_id=after-203"}
+{"timestamp":"2026-12-18T10:05:00Z","level":"CRITICAL","service":"api","message":"ConfigError: 配置项缺失"}
+{"timestamp":"2026-12-18T10:06:00Z","level":"ERROR","service":"payments","message":"PaymentError: 支付通道不可用"}
+{"timestamp":"2026-12-18T10:07:00Z","level":"NOTICE","service":"api","message":"辅助探针状态正常"}

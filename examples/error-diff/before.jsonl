@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-18T09:00:00Z","level":"INFO","service":"api","message":"服务启动"}
+{"timestamp":"2026-12-18T09:01:00Z","level":"ERROR","service":"api","message":"DatabaseError: 数据库连接超时 request_id=before-101"}
+{"timestamp":"2026-12-18T09:02:00Z","level":"ERROR","service":"api","message":"DatabaseError: 数据库连接超时 request_id=before-102"}
+{"timestamp":"2026-12-18T09:03:00Z","level":"ERROR","service":"api","message":"LegacyError: 旧版库存接口不可用"}
+{"timestamp":"2026-12-18T09:04:00Z","level":"FATAL","service":"worker","message":"QueueError: 队列写入失败 trace_id=before-201"}
+{"timestamp":"2026-12-18T09:05:00Z","level":"CRITICAL","service":"api","message":"ConfigError: 配置项缺失"}
+{"timestamp":"2026-12-18T09:06:00Z","level":"NOTICE","service":"api","message":"辅助探针状态正常"}

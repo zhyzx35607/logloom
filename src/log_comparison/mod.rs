@@ -339,7 +339,24 @@ fn error_log_comparison_side(
     entries: &[LogEntry],
     error_record_count: usize,
 ) -> ErrorLogComparisonSide {
-    let unrecognized_records = entries.iter().filter(|entry| entry.level.is_none()).count();
+    let unrecognized_records = entries
+        .iter()
+        .filter(|entry| {
+            entry.level.as_deref().is_none_or(|level| {
+                !matches!(
+                    level.trim().to_ascii_uppercase().as_str(),
+                    "TRACE"
+                        | "DEBUG"
+                        | "INFO"
+                        | "WARN"
+                        | "WARNING"
+                        | "ERROR"
+                        | "FATAL"
+                        | "CRITICAL"
+                )
+            })
+        })
+        .count();
     let timestamps = entries.iter().filter_map(|entry| {
         entry
             .timestamp
@@ -1100,6 +1117,20 @@ mod tests {
             .rows
             .windows(2)
             .all(|rows| rows[0].delta.unsigned_abs() >= rows[1].delta.unsigned_abs()));
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .map(|row| row.normalized_key.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "removed request <request_id> gone",
+                "added request <request_id> created",
+                "decreased request <request_id> timeout",
+                "increased request <request_id> failed",
+                "unchanged request <request_id> stable",
+            ]
+        );
 
         let removed = error_log_row_with_message(&result, "removed request");
         assert_eq!(removed.kind, ErrorLogChangeKind::Removed);
@@ -1135,6 +1166,196 @@ mod tests {
         let unchanged = error_log_row_with_message(&result, "unchanged request");
         assert_eq!(unchanged.kind, ErrorLogChangeKind::Unchanged);
         assert_eq!(unchanged.delta, 0);
+    }
+
+    #[test]
+    fn error_log_comparison_defaults_to_all_error_levels_only() {
+        let mut before = LogStore::new();
+        let mut after = LogStore::new();
+        for (index, level) in [
+            "error", "fatal", "critical", "WARN", "INFO", "DEBUG", "TRACE",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            append_error(
+                &mut before,
+                "before.log",
+                index + 1,
+                None,
+                level,
+                "same failure",
+            );
+            append_error(
+                &mut after,
+                "after.log",
+                index + 1,
+                None,
+                &level.to_ascii_uppercase(),
+                "same failure",
+            );
+        }
+
+        let result = compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+
+        assert_eq!(result.before.record_count, 7);
+        assert_eq!(result.after.record_count, 7);
+        assert_eq!(result.before.error_record_count, 3);
+        assert_eq!(result.after.error_record_count, 3);
+        assert_eq!(result.counts.unchanged, 3);
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .map(|row| row.level.as_str())
+                .collect::<Vec<_>>(),
+            ["CRITICAL", "ERROR", "FATAL"]
+        );
+        assert!(result.rows.iter().all(|row| {
+            row.kind == ErrorLogChangeKind::Unchanged
+                && row.before_count == 1
+                && row.after_count == 1
+        }));
+    }
+
+    #[test]
+    fn error_log_comparison_counts_missing_blank_and_unknown_levels_as_unrecognized() {
+        let mut before = LogStore::new();
+        let mut after = LogStore::new();
+        for (store, source) in [(&mut before, "before.log"), (&mut after, "after.log")] {
+            for (index, level) in [
+                "TRACE", "debug", "INFO", " warn ", "WARNING", "ERROR", "fatal", "CRITICAL", "",
+                "   ", "BOGUS",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                append_error(store, source, index + 1, None, level, "same message");
+            }
+            store.append_line(source, 12, r#"{"message":"unclassified"}"#);
+        }
+
+        let result = compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+
+        for side in [&result.before, &result.after] {
+            assert_eq!(side.record_count, 12);
+            assert_eq!(side.error_record_count, 3);
+            assert_eq!(side.unrecognized_records, 4);
+        }
+        assert_eq!(result.counts.unchanged, 3);
+        assert_eq!(result.rows.len(), 3);
+    }
+
+    #[test]
+    fn error_log_comparison_merges_timestamp_changes_and_preserves_every_location() {
+        let mut before = LogStore::new();
+        let mut after = LogStore::new();
+        for (store, side, date) in [
+            (&mut before, "before", "2026-12-17"),
+            (&mut after, "after", "2026-12-18"),
+        ] {
+            for (source, line_number, time) in [
+                ("api.log", 40, "00:03:00"),
+                ("worker.log", 3, "00:01:00"),
+                ("api.log", 2, "00:04:00"),
+                ("worker.log", 99, "00:02:00"),
+            ] {
+                let timestamp = format!("{date}T{time}Z");
+                append_error(
+                    store,
+                    &format!("{side}/{source}"),
+                    line_number,
+                    Some(&timestamp),
+                    "ERROR",
+                    &format!("TimeoutError: operation failed at {timestamp}"),
+                );
+            }
+        }
+
+        let result = compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+
+        assert_eq!(result.rows.len(), 1);
+        let row = &result.rows[0];
+        assert_eq!(row.kind, ErrorLogChangeKind::Unchanged);
+        assert_eq!(row.before_count, 4);
+        assert_eq!(row.after_count, 4);
+        assert_eq!(
+            row.normalized_key,
+            "timeouterror: operation failed at <timestamp>"
+        );
+        for (group, store, date) in [
+            (row.before.as_ref().unwrap(), &before, "2026-12-17"),
+            (row.after.as_ref().unwrap(), &after, "2026-12-18"),
+        ] {
+            assert_eq!(group.count, 4);
+            assert_eq!(group.first_timestamp, Some(format!("{date}T00:01:00Z")));
+            assert_eq!(group.last_timestamp, Some(format!("{date}T00:04:00Z")));
+            assert_eq!(
+                serde_json::to_value(&group.entries).unwrap(),
+                serde_json::to_value(&store.entries).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn error_log_comparison_keeps_distinct_types_bodies_and_colliding_display_keys() {
+        let mut before = LogStore::new();
+        let mut after = LogStore::new();
+        for (index, raw) in [
+            r#"{"level":"ERROR","error_type":"DatabaseError","message":"connection timeout"}"#,
+            r#"{"level":"ERROR","error_type":"DatabaseError","message":"query timeout"}"#,
+            r#"{"level":"ERROR","error_type":"NetworkError","message":"connection timeout"}"#,
+            r#"{"level":"ERROR","error_type":"Thing: SubError","message":"detail"}"#,
+            r#"{"level":"ERROR","message":"Thing: SubError: detail"}"#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            before.append_line("before.log", index + 11, raw);
+            after.append_line("after.log", index + 21, raw);
+        }
+
+        let result = compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+
+        assert_eq!(result.rows.len(), 5);
+        assert_eq!(result.counts.unchanged, 5);
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .map(|row| {
+                    let group = row.before.as_ref().unwrap();
+                    (
+                        group.normalized_type.as_str(),
+                        group.normalized_body.as_str(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            [
+                ("", "thing: suberror: detail"),
+                ("databaseerror", "connection timeout"),
+                ("databaseerror", "query timeout"),
+                ("networkerror", "connection timeout"),
+                ("thing: suberror", "detail"),
+            ]
+        );
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .filter(|row| row.normalized_key == "thing: suberror: detail")
+                .count(),
+            2
+        );
+
+        before.entries.reverse();
+        after.entries.rotate_left(2);
+        let reordered =
+            compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+        assert_eq!(
+            serde_json::to_value(&reordered).unwrap(),
+            serde_json::to_value(&result).unwrap()
+        );
     }
 
     #[test]

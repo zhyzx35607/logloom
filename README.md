@@ -1,11 +1,19 @@
 # Logloom
 
-Logloom 是一个本地优先的日志排查工作台。它从命令行读取普通文本或 JSONL 日志，在本机启动网页界面，提供搜索、筛选、上下文查看、请求追踪和结果导出。日志内容在本机读取和处理，不需要上传到云端。
+Logloom 是一个本地优先的日志排查工作台，帮助开发者在发布后先检查是否出现新错误、哪些错误变多，再回到原始记录定位问题。它读取普通文本或 JSONL 日志，提供命令行对比，也可在本机启动网页界面进行搜索、筛选、上下文查看和请求追踪。日志在本机读取和处理，不会主动上传；程序构建或安装完成后，发布前后对比可完全离线运行，只读输入日志。
+
+| 你要回答的问题 | 从哪里开始 |
+| --- | --- |
+| 发布后的错误相较发布前有什么变化？ | [`error-log-compare`：比较两份日志](#发布前后错误日志对比) |
+| 同一批日志中，两个时间段的错误有什么变化？ | [`error-window-compare`：比较两个时间窗口](#错误日志时间段比较) |
+| 一份或多份日志中有哪些重复错误？ | [`error-summary`：错误分组摘要](#错误分组摘要) |
+| 某条错误或某个请求究竟发生了什么？ | [`trace`、`context`：请求、堆栈和上下文排查](#请求堆栈和上下文排查) |
 
 ## 功能概览
 
 - 按关键词、级别、来源、时间范围和 JSON 字段组合筛选日志。
 - 查看级别统计、时间分布、错误分组和异常堆栈。
+- 离线比较发布前后的错误组，区分新增、消失、次数增加、次数减少和未变化，并保留两侧来源行号。
 - 按时间窗口生成事件时间线，支持筛选、收藏线索以及 Markdown 或 JSON 导出。
 - 按完整错误消息精确排行，保留消息中的数字等动态内容，并可跳转查看原始上下文。
 - 展开命中行的前后文，并保留来源文件和原始行号。
@@ -23,7 +31,7 @@ Logloom 是一个本地优先的日志排查工作台。它从命令行读取普
 ```sh
 git clone https://github.com/zhyzx35607/logloom.git
 cd logloom
-cargo install --path .
+cargo install --path . --locked
 ```
 
 安装完成后，一条命令即可打开日志
@@ -61,16 +69,21 @@ cat ./app.log | logloom - --query '连接超时'
 
 第一条命令会显示每条关键词命中记录及同一来源前后各两行；命中行以 `>` 标记。
 
-在尚未安装 Logloom 的机器上，可复制以下命令克隆仓库、构建程序并启动网页工作台。需要预先安装 Rust 工具链和 Cargo：
+要先体验发布前后对比，可在克隆后的仓库根目录构建程序并运行自带的合成样例，无需准备自己的日志，也不会启动网页服务：
 
 ```sh
-git clone https://github.com/zhyzx35607/logloom.git
-cd logloom
 cargo build --release --locked
-./target/release/logloom examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
+./target/release/logloom error-log-compare \
+  examples/error-diff/before.jsonl examples/error-diff/after.jsonl
 ```
 
-程序会载入三个样例日志并启动本机工作台；终端会打印访问地址。
+结果应包含“新增 1，消失 1，次数增加 1，次数减少 1，未变化 1”。[发布前后错误日志对比](#发布前后错误日志对比)说明了分组规则、完整预期结果和 JSON 报告导出方式。首次构建可能需要下载依赖，后续运行对比不需要网络。
+
+若要打开网页工作台，可继续运行以下命令；程序会载入三个样例日志并在终端打印本机访问地址：
+
+```sh
+./target/release/logloom examples/request_timeline/gateway.jsonl examples/request_timeline/orders.log examples/request_timeline/payments.jsonl
+```
 
 常用启动方式
 
@@ -442,7 +455,7 @@ logloom follow --file ./app.log --file ./worker.log --query timeout --level ERRO
 
 ## 错误分组摘要
 
-`error-summary` 合并多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按错误类型和规范化消息分组。请求编号等易变化的值会归一化。未加 `--share` 的 JSON 保留原有结构、完整 `entries` 和原文，Markdown 也保留原始记录；需要分享时，使用 `--format json --share` 或始终脱敏的 `--format html`。
+`error-summary` 合并多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按级别、规范化错误类型和规范化消息正文分组，即 `(level, normalized_type, normalized_body)`；不同级别不会合并。请求编号等易变化的值会归一化。未加 `--share` 的 JSON 保留原有结构、完整 `entries` 和原文，Markdown 也保留原始记录；需要分享时，使用 `--format json --share` 或始终脱敏的 `--format html`。
 
 ```sh
 logloom error-summary examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
@@ -531,51 +544,76 @@ logloom error-window-compare /tmp/error-windows.jsonl \
 
 ## 发布前后错误日志对比
 
-`error-log-compare` 对比发布前、发布后的两份日志，展示两侧可识别的时间范围和记录数、错误分组变化、两侧原始样例及其来源行号，以及未识别级别的记录数。分组详情保留原始日志内容，方便复核差异；`--output` 写入可复核的 JSON 对比报告，`--json` 则以 JSON 格式输出。
+`error-log-compare` 用两份日志检查发布后是否出现新错误、哪些错误出现次数增加。第一个文件是发布前，第二个是发布后；支持普通文本和 JSONL，运行时离线、只读输入，不启动网页服务，也不上传日志。
 
 ```text
-logloom error-log-compare <发布前日志> <发布后日志> [--json] [--output <报告路径>]
+logloom error-log-compare <发布前日志> <发布后日志> [--json | --output <报告路径>]
 ```
 
-以下两份脱敏的合成日志可直接复制运行。样例包含两侧共有的数据库错误、发布后新增和发布前消失的错误，也包含重复错误及 Python 堆栈；时间戳为 UTC。
+在仓库根目录使用已构建的程序运行以下命令。`examples/error-diff/` 中的两份小型合成日志覆盖全部五类变化，时间戳使用 UTC：
 
 ```sh
-cat > /tmp/logloom-release-before.log <<'EOF'
-2026-12-18T09:00:00Z INFO 服务启动
-2026-12-18T09:01:00Z ERROR 数据库连接超时
-2026-12-18T09:02:00Z ERROR 数据库连接超时
-2026-12-18T09:03:00Z ERROR 旧版库存接口暂不可用
-2026-12-18T09:04:00Z ERROR ValueError: 订单编号格式无效
-Traceback (most recent call last):
-  File "/app/order.py", line 10, in parse
-    raise ValueError("订单编号格式无效")
-ValueError: 订单编号格式无效
-2026-12-18T09:05:00Z ERROR ValueError: 订单编号格式无效
-Traceback (most recent call last):
-  File "/app/order.py", line 10, in parse
-    raise ValueError("订单编号格式无效")
-ValueError: 订单编号格式无效
-2026-12-18T09:06:00Z NOTICE 辅助探针状态正常
-EOF
-
-cat > /tmp/logloom-release-after.log <<'EOF'
-2026-12-18T10:00:00Z INFO 服务启动
-2026-12-18T10:01:00Z ERROR 数据库连接超时
-2026-12-18T10:02:00Z ERROR 配置文件格式无效
-2026-12-18T10:03:00Z ERROR ValueError: 订单编号格式无效
-Traceback (most recent call last):
-  File "/app/order.py", line 10, in parse
-    raise ValueError("订单编号格式无效")
-ValueError: 订单编号格式无效
-2026-12-18T10:04:00Z NOTICE 辅助探针状态正常
-EOF
-
-logloom error-log-compare /tmp/logloom-release-before.log /tmp/logloom-release-after.log
-logloom error-log-compare /tmp/logloom-release-before.log /tmp/logloom-release-after.log \
-  --output /tmp/logloom-release-comparison.json
+./target/release/logloom error-log-compare \
+  examples/error-diff/before.jsonl examples/error-diff/after.jsonl
 ```
 
-命令比较的是两份输入日志中观察到的记录差异，不据此计算错误率变化，也不把差异归因于发布因果。报告可能包含原始日志样例；公开分享前应检查并脱敏日志内容及报告。
+终端预期包含：
+
+```text
+错误组变化：新增 1，消失 1，次数增加 1，次数减少 1，未变化 1
+```
+
+| 错误组 | 发布前次数 | 发布后次数 | 差值（后 − 前） | 分类 |
+| --- | --- | --- | --- | --- |
+| `FATAL / QueueError` | 1 | 3 | +2 | 次数增加 |
+| `ERROR / DatabaseError` | 2 | 1 | −1 | 次数减少 |
+| `ERROR / LegacyError` | 1 | 0 | −1 | 消失 |
+| `ERROR / PaymentError` | 0 | 1 | +1 | 新增 |
+| `CRITICAL / ConfigError` | 1 | 1 | 0 | 未变化 |
+
+新增指发布前为 0、发布后大于 0；消失则相反。两侧均有记录时，按出现次数比较增加、减少或未变化。这里统计的是**错误组数量**；例如队列错误增加了 2 条记录，但只计为 1 个“次数增加”的组。
+
+### 如何理解分组和来源
+
+- 只比较 `ERROR`、`FATAL` 和 `CRITICAL`，复用 `error-summary` 的 `(level, normalized_type, normalized_body)` 分组规则。错误类型来自结构化异常字段或消息开头的异常名称；同一正文的不同错误级别仍是不同组，来源文件和服务名不属于分组键。
+- 规范化会替换常见日期、时间及 `request_id`、`trace_id` 等编号形式，并统一正文大小写、折叠空白。样例中不同请求编号的数据库错误因此归为一组；这不是逐字匹配，也不是模糊相似度聚类，不会抹去所有数字，例如 `item 41` 与 `item 42` 仍不同。
+- 结果按次数差值的绝对值降序排列；相同差值按完整分组键 `(level, normalized_type, normalized_body)` 升序排列，重复运行排序稳定。
+- 终端每组每侧最多展示 3 条原文，同时列出该组在两侧的**全部来源文件和原始行号**，行号从 1 开始。例如队列错误来自 `examples/error-diff/before.jsonl:5` 和 `examples/error-diff/after.jsonl:3, 4, 5`。JSON 中的 `rows[].before.entries`、`rows[].after.entries` 保留存在一侧的全部原始记录和位置，不受终端样例数限制。
+
+两侧摘要分别列出总记录数、错误记录数、其他已识别级别记录数和未识别级别记录数。本例发布前共 7 条、错误 5 条，发布后共 8 条、错误 6 条；两侧各有 1 条 `INFO` 和 1 条未识别的 `NOTICE`，都不参与错误分组。时间范围覆盖该文件中**所有可识别的时间戳**，不只看错误；没有时间戳的错误仍参与文件对比，没有有效时间时显示“无可识别时间戳”。
+
+### JSON 与报告文件
+
+`--json` 将完整 JSON 输出到标准输出；`--output` 将同样结构的 JSON 写入报告文件，两者互斥。JSON 包含 `before`、`after` 两侧摘要、分类统计 `counts` 和变化列表 `rows`：
+
+```sh
+./target/release/logloom error-log-compare \
+  examples/error-diff/before.jsonl examples/error-diff/after.jsonl --json
+
+report_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-release.XXXXXX")
+./target/release/logloom error-log-compare \
+  examples/error-diff/before.jsonl examples/error-diff/after.jsonl \
+  --output "$report_dir/comparison.json"
+printf '报告位置：%s\n' "$report_dir/comparison.json"
+```
+
+只有显式指定 `--output` 才会写入报告；程序会拒绝将报告写回任一输入日志。请使用新的报告路径，已有的其他报告文件可能被覆盖；也不要用 shell 的 `>` 将标准输出重定向到输入日志，因为 shell 会在程序运行前截断该文件。报告含完整原文、来源路径和请求编号，不会自动脱敏；公开分享前应人工检查和脱敏。
+
+### 无变化与无错误
+
+以下命令分别演示两种正常结束的情况：
+
+```sh
+./target/release/logloom error-log-compare \
+  examples/error-diff/before.jsonl examples/error-diff/before.jsonl
+./target/release/logloom error-log-compare \
+  examples/error_groups/quiet.jsonl examples/error_groups/quiet.jsonl
+```
+
+- **有错误但无分组变化**：第一条命令的新增、消失、增加、减少均为 0，未变化为 4，并提示“两侧错误分组及次数一致，未发现错误分组变化（无差异）。”分组及次数相同并不保证原文逐字相同。
+- **两侧均无可识别错误**：第二条命令全部分类计数为 0，JSON 的 `rows` 为空，并提示“两侧日志均无可识别的错误记录，暂无错误分组可对比。”空文件同样不会凭空产生差异；只有一侧无错误时，另一侧的组会按方向列为新增或消失。
+
+这些结果只说明输入日志中观察到的错误分组及次数，不是健康检查结论。原始次数不是错误率，对比也不能证明发布造成了故障；应结合采样时长、流量、采集规则和监控复核。若要在同一批日志中限定两个时间窗口，请用 `error-window-compare`（只纳入带有效时间的记录）；通用 `compare` / `diff` 比较所有级别的日志，不能替代这里的错误分组对比。
 
 ## 错误时间线
 
@@ -1173,204 +1211,40 @@ bash scripts/smoke_time_spike_navigation.sh
 
 Logloom 在本机读取日志，并通过回环地址提供网页工作台，不会主动将日志发送到远程服务。书签和已保存搜索是本地 JSON 文件，可以使用环境变量指定存储位置。导出的报告和数据文件由命令调用方写入指定路径。
 
-## 历史 CI 失败取证与恢复
-
-以下记录对应提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242` 的历史失败，不代表当前提交的 CI 结果：
-
-- 失败工作流：[CI run 49348596233](https://github.com/zhyzx35607/logloom/actions/runs/49348596233)，失败 Job：[rust 151863270821](https://github.com/zhyzx35607/logloom/actions/runs/49348596233/job/151863270821)。
-- 失败步骤和命令：`测试` 步骤执行 `cargo test`；格式检查成功，后续 Clippy、发布构建和冒烟检查因前置失败而跳过。
-- 认证 GitHub REST API 下载了该 Job 的完整日志。关键编译输出为：
-
-  ```text
-  error[E0425]: cannot find type `ErrorGroup` in this scope at src/main.rs:1520:84
-  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1484:34
-  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1511:46
-  error[E0425]: cannot find function `error_groups` in this scope at src/main.rs:1525:5
-  error: could not compile `logloom` (bin "logloom" test) due to 4 previous errors
-  error: could not compile `logloom` (bin "logloom") due to 4 previous errors
-  ##[error]Process completed with exit code 101.
-  ```
-
-当时的根因是 `src/error_groups.rs` 已提交，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。当前 `main` 已包含 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；本次修改不再改动这些接线，也不删除测试、断言或 CI 门禁。
-
-要在不切换当前工作区的情况下复现历史编译失败，可把该提交导出到临时目录（本地需已取得此提交对象，并具备 Rust 工具链及依赖）：
-
-```sh
-repro_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-ci-failure.XXXXXX")
-git archive 52e4cbb9c89225fb107337fa0d488e59a87cf242 | tar -x -C "$repro_dir"
-(cd "$repro_dir" && cargo test) > "$repro_dir/cargo-test.log" 2>&1 || printf 'cargo test 退出码：%s\n' "$?"
-cat "$repro_dir/cargo-test.log"
-```
-
-历史失败的预期退出码为 `101`，应核对上述 `E0425`，而不是将依赖下载失败等其他错误视为复现成功。
-
-### 日志查询恢复冒烟失败复现与修复对照
-
-官方失败运行的原始取证保存在 [`docs/log-query-recovery/evidence/official-failure.log`](docs/log-query-recovery/evidence/official-failure.log)。该证据对应官方 CI run [#126](https://github.com/zhyzx35607/logloom/actions/runs/50234431826)、job `154931898752` 和提交 `b5d7d2a07d17026451cf67aee40467bfd99d4178`。官方 job 页面 HTML 中可直接看到以下原始片段：
-
-```html
-<strong>格式检查</strong>
-<div>Process completed with exit code 1.</div>
-<check-step data-name="测试" data-conclusion="skipped" ...>
-<check-step data-name="Clippy" data-conclusion="skipped" ...>
-```
-
-取证时匿名 REST API 下载官方日志返回 `HTTP/2 403`（`x-ratelimit-remaining: 0`），直接日志页返回 `HTTP/2 404 Not Found`；因此不能把本地输出冒充官方正文。官方页面片段、请求状态和未包含 Cookie、会话头、真实 IP 的说明均原样记录在上述证据文件中。
-
-本次日志查询红灯的真实复现与修复后对照分别保存在 [`pre-fix-reproduction.log`](docs/log-query-recovery/evidence/pre-fix-reproduction.log) 和 [`post-fix-reproduction.log`](docs/log-query-recovery/evidence/post-fix-reproduction.log)：
-
-- 修复前基线 `ebccf72f5bb995df51276034e7e6b503f980720b` 使用同一命令 `python3 scripts/smoke_log_query_recovery.py target/release/logloom`，退出码为 `1`，在 `check_cli_query` 报 `AssertionError: 命令行帮助未说明关键词查询`；这是真实 CLI 的帮助输出缺少 `--query` 接线，而非伪造的单元测试失败。
-- 修复后提交 `0872908c77d1e83e6abdd344238ba1c9654728fa` 先执行 `CARGO_BUILD_JOBS=2 cargo build --release`，再执行同一冒烟脚本，构建和冒烟均退出码为 `0`，并输出“日志查询恢复冒烟验证通过：文件与标准输入查询、错误事件和 JSONL 导出均保留预期原文及行号。”
-
-异常对应正式入口 [`.github/workflows/ci.yml:34-35`](.github/workflows/ci.yml#L34-L35) 的“日志查询恢复冒烟验证”：工作流在发布构建后直接运行 `python3 scripts/smoke_log_query_recovery.py target/release/logloom`。根因是正式 CLI 顶层入口没有把解析出的 `Options.query` 传给筛选输出，也没有调用已有的 `SearchFilter.query` 搜索路径；底层 `SearchFilter.query`、索引搜索、文件/标准输入加载和导出能力原本已经存在。本次修复只补齐顶层查询参数接线、帮助文本和上下文错误提示，保留现有测试、断言、冒烟检查及 CI 门禁，未删除或弱化任何验证。
-
-### 一键恢复验证
-
-先构建真实 CLI，再运行仓库提供的恢复脚本。脚本使用 `tests/fixtures/release-failure.jsonl`，把标准输出和错误输出完整保存到 `${TMPDIR}`，并断言筛选结果数量、原始行号和错误消息：
-
-```sh
-cargo build --release
-LOGLOOM_BIN="${CARGO_TARGET_DIR:-target}/release/logloom" bash scripts/smoke_ci_recovery.sh
-```
-
-也可以显式指定二进制和临时目录：
-
-```sh
-LOGLOOM_BIN="${CARGO_TARGET_DIR:-target}/release/logloom" \
-TMPDIR="${TMPDIR:-/tmp}" bash scripts/smoke_ci_recovery.sh
-```
-
-成功时脚本输出结果文件路径，例如 `logloom-ci-recovery.<随机后缀>.log`；使用 `cat` 查看完整 CLI 输出。预期命中 1 条 `ERROR` 记录，即样例第 6 行“数据库连接池耗尽，等待连接超时 30 秒”。
-
-### 2026-12-18 格式检查失败取证
-
-官方 CI run [#126](https://github.com/zhyzx35607/logloom/actions/runs/50234431826) 对提交 `b5d7d2a07d17026451cf67aee40467bfd99d4178` 执行工作流命令 `cargo fmt --check` 时失败；后续测试、Clippy、发布构建和冒烟步骤因前置格式检查失败而未执行。匿名 REST API 无法下载该次官方日志（返回 403），所以以下是导出失败提交后本地原样运行该命令的完整输出，不是官方日志：
-
-```text
-Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/lib.rs:20:
- pub mod log_level_insights;
- pub mod multiline_events;
- pub mod request_threads;
--pub mod request_trace_html;
- pub mod request_timeline;
-+pub mod request_trace_html;
- pub mod request_trail;
- pub mod run_comparison;
- pub mod saved_searches;
-Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/request_trace_html.rs:1:
--use crate::request_trail::{RequestEvent, RequestTrail};
- use crate::multiline_events::MultilineEvent;
-+use crate::request_trail::{RequestEvent, RequestTrail};
- use std::collections::HashSet;
-
--pub fn render_request_trail_html(
--    trail: &RequestTrail,
--    stacktraces: &[MultilineEvent],
--) -> String {
-+pub fn render_request_trail_html(trail: &RequestTrail, stacktraces: &[MultilineEvent]) -> String {
-     let sources = source_names(trail);
-     let mut html = String::from(
-         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>请求轨迹离线报告</title><style>",
-Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/request_trace_html.rs:114:
-         stacktrace.source == event.source
-             && event.line_number.checked_add(1) == Some(stacktrace.start_line)
-             && event.level.as_deref().is_some_and(|level| {
--                matches!(level.to_ascii_uppercase().as_str(), "ERROR" | "FATAL" | "CRITICAL")
-+                matches!(
-+                    level.to_ascii_uppercase().as_str(),
-+                    "ERROR" | "FATAL" | "CRITICAL"
-+                )
-             })
-     });
-     output.push_str("<article class=\"request-event\" data-source=\"");
-Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/request_trace_html.rs:283:
-         assert!(html.contains("id=\"source-filter\""));
-         assert!(html.contains("id=\"dated-events\""));
-         assert!(html.contains("id=\"undated-events\""));
--        assert!(html.contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
-+        assert!(html
-+            .contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
-         assert!(html.contains("const matchesSource = !source || card.dataset.source === source;"));
-         assert!(html.contains("card.hidden = !(matchesText && matchesSource);"));
-     }
-Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/cli.rs:17:
-     live_tail::LiveTail,
-     multiline_events::{detect_numbered_events, MultilineEvent},
-     request_threads::build_request_thread,
--    request_trace_html::render_request_trail_html,
-     request_timeline::{
-         build_request_timeline, build_request_timeline_for, RequestIdentifier,
-         RequestIdentifierKind,
-Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/cli.rs:24:
-     },
-+    request_trace_html::render_request_trail_html,
-     request_trail::build_request_trail,
-     run_comparison::{
-         compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
-Diff in /tmp/logloom-fmt-repro-b5d7d2a/src/cli.rs:1167:
-         }
-         let stacktraces = events_from_store(&store);
-         let report = render_request_trail_html(&trail, &stacktraces);
--        fs::write(report_path, report).map_err(|error| {
--            format!("写入 HTML 报告 {} 失败：{error}", report_path.display())
--        })?;
-+        fs::write(report_path, report)
-+            .map_err(|error| format!("写入 HTML 报告 {} 失败：{error}", report_path.display()))?;
-         println!("已导出离线请求追踪报告：{}", report_path.display());
-         println!("注意：报告可能包含原始日志中的敏感内容，请妥善保管。");
-     } else if options.json {
-```
-
-根因及修复对照：`src/lib.rs` 模块顺序、`src/request_trace_html.rs` 的导入/签名/宏断言换行、`src/cli.rs` 的导入位置和 `map_err` 换行均未符合 rustfmt。修复提交 `875879c`（PR 分支）改正这些差异；它合并到主线的提交 `aee58f9` 在这三个 Rust 文件上的内容与其完全一致（`git diff 875879c aee58f9 -- src/lib.rs src/request_trace_html.rs src/cli.rs` 无差异）。`cargo fmt --check` 在 `875879c`、`aee58f9`、`90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c` 和任务提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4` 均以退出码 `0` 通过。因此格式红灯已由 `aee58f9` 引入主线时修复，本次无需再改 Rust。失败提交中的本地复现退出码为 `1`，完整输出共 72 行；它只能解释格式失败原因，不能替代官方失败运行日志。
-
-### 堆栈冒烟复验
-
-CI 工作流先执行 `cargo build --release`，再用真实发布产物运行现有脚本：
-
-```sh
-bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
-```
-
-本轮该命令退出码为 `0`。脚本对文件与标准输入两条路径均验证堆栈多行原文完整呈现，源行号保留为 `7-13`，相邻独立错误不合并、普通 `INFO` 不纳入错误、关键词/级别/时间筛选仍生效，且无匹配时给出可读提示。成功输出为“错误事件冒烟测试通过：堆栈分组、相邻独立错误、普通 INFO 排除、命令行筛选、标准输入、完整原文及顺序缩进定位、可读空结果。”
-
-### 官方 CI run 核验
-
-较早的官方 [CI run #127](https://github.com/zhyzx35607/logloom/actions/runs/50245826101) 整体结论为成功，Rust job 为 [154969119390](https://github.com/zhyzx35607/logloom/actions/runs/50245826101/job/154969119390)，对应完整 SHA `90b3ad87af7b5e22ba96fa4f2bdcef1aa946070c`；它是历史记录，不代表后续提交的 CI 结果。
-
-任务提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4` 的官方 [CI run #130](https://github.com/zhyzx35607/logloom/actions/runs/50254573546)（run ID `50254573546`）整体结论为成功，Rust job 为 [154997850668](https://github.com/zhyzx35607/logloom/actions/runs/50254573546/job/154997850668)。job 页列出的 25 个步骤结论全部为 `success`，没有跳过步骤；每个步骤日志 URL 都绑定到完整 SHA `0b107cc01a7bf57dcc39f5c62b276484050f94e4`，与该提交执行 `git rev-parse HEAD` 的结果一致。匿名 REST API 查询受 403 rate limit 限制，因此依据 GitHub 官方 run/job 页面及其逐步日志链接核验，而不是声称读到了 API `head_sha` 字段。该运行验证的是上述任务提交；此段文档变更需要由后续官方 CI 运行单独验证。
-
-上述 run #130 是历史运行，仅验证其对应的提交 `0b107cc01a7bf57dcc39f5c62b276484050f94e4`；它不包含本次新增的日志查询恢复检查，也不代表当前版本已通过 CI。当前提交的 CI 结果须以 GitHub Actions 中与完整提交 SHA 对应的实际运行及全部必需作业为准。
-
 ## 开发与验证
 
-以下命令逐项对应 `.github/workflows/ci.yml` 中的 `run:` 步骤（本地复验设置与工作流相同的两个 Cargo 并行任务）：
+以下命令可在本地逐项运行，覆盖格式检查、测试、Clippy、发布构建和主要冒烟检查：
 
 ```sh
-CARGO_BUILD_JOBS=2 cargo fmt --check
-CARGO_BUILD_JOBS=2 cargo test
-CARGO_BUILD_JOBS=2 cargo clippy -- -D warnings
-CARGO_BUILD_JOBS=2 cargo build --release
-CARGO_BUILD_JOBS=2 bash scripts/smoke_error_context_view.sh target/release/logloom
-CARGO_BUILD_JOBS=2 bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
-CARGO_BUILD_JOBS=2 python3 scripts/smoke_log_query_recovery.py target/release/logloom
-CARGO_BUILD_JOBS=2 sh scripts/smoke_error_timeline.sh target/release/logloom
-CARGO_BUILD_JOBS=2 bash scripts/smoke_field_stats.sh target/release/logloom
-CARGO_BUILD_JOBS=2 python3 scripts/smoke_live_log_follow.py target/release/logloom
-CARGO_BUILD_JOBS=2 bash scripts/smoke_log_bookmarks.sh
-CARGO_BUILD_JOBS=2 bash scripts/smoke_request_timeline.sh
-CARGO_BUILD_JOBS=2 bash scripts/smoke_event_timeline.sh
-CARGO_BUILD_JOBS=2 python3 scripts/smoke_log_context.py target/release/logloom
-CARGO_BUILD_JOBS=2 bash scripts/smoke_result_context.sh
-CARGO_BUILD_JOBS=2 bash scripts/smoke_filtered_log_export.sh
-CARGO_BUILD_JOBS=2 bash scripts/smoke_log_range_export.sh
-CARGO_BUILD_JOBS=2 python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
-CARGO_BUILD_JOBS=2 python3 scripts/smoke_error_summary.py target/release/logloom
-CARGO_BUILD_JOBS=2 bash scripts/smoke_log_filter_report.sh target/release/logloom
-CARGO_BUILD_JOBS=2 bash scripts/smoke_error_trend_report.sh target/release/logloom
-CARGO_BUILD_JOBS=2 bash tests/e2e.sh target/release/logloom
+cargo fmt --check
+cargo test
+cargo clippy -- -D warnings
+cargo build --release
+python3 scripts/smoke_error_diff.py --bin target/release/logloom
+python3 scripts/smoke_request_trace.py target/release/logloom
+python3 scripts/smoke_log_incident_brief.py target/release/logloom
+python3 scripts/smoke_log_field_filter.py target/release/logloom
+bash scripts/smoke_error_context_view.sh target/release/logloom
+bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+python3 scripts/smoke_log_query_recovery.py target/release/logloom
+sh scripts/smoke_error_timeline.sh target/release/logloom
+bash scripts/smoke_field_stats.sh target/release/logloom
+python3 scripts/smoke_live_log_follow.py target/release/logloom
+bash scripts/smoke_log_bookmarks.sh
+bash scripts/smoke_request_timeline.sh
+bash scripts/smoke_event_timeline.sh
+python3 scripts/smoke_log_context.py target/release/logloom
+bash scripts/smoke_result_context.sh
+bash scripts/smoke_filtered_log_export.sh
+bash scripts/smoke_log_range_export.sh target/release/logloom
+python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
+python3 scripts/smoke_error_summary.py target/release/logloom
+bash scripts/smoke_log_filter_report.sh target/release/logloom
+bash scripts/smoke_error_trend_report.sh target/release/logloom
+bash tests/e2e.sh target/release/logloom
 ```
 
-`smoke_stacktrace_grouping.sh` 使用临时日志对工作流构建出的 `target/release/logloom` 实跑 CLI，验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_error_diff.py` 使用临时日志和真实 CLI 验证五类错误组变化、来源行号、JSON 稳定性及输入文件不变。`smoke_stacktrace_grouping.sh` 使用临时日志验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
 
 ### 验证筛选命中上下文
 
