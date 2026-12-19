@@ -1,0 +1,36 @@
+{
+  "argv": [
+    "target/release/logloom",
+    "--query",
+    "BOUNDARY_HIT",
+    "--before-context",
+    "1",
+    "--after-context",
+    "1",
+    "--level",
+    "ERROR",
+    "service.log",
+    "worker.log"
+  ],
+  "cwd": "runtime",
+  "exit_code": 0,
+  "stdout": "日志筛选结果（2 条）：\nservice.log:6:   2026-12-16T10:00:06Z INFO SERVICE_TAIL_CONTEXT\nservice.log:7: > 2026-12-16T10:00:07Z ERROR BOUNDARY_HIT\nworker.log:2:   2026-12-16T10:00:09Z INFO BROWSER_TARGET WORKER_CONTEXT_BEFORE\nworker.log:3: > 2026-12-16T10:00:10Z ERROR BOUNDARY_HIT\nworker.log:4:   2026-12-16T10:00:11Z INFO WORKER_TAIL_MATCH\n",
+  "stderr": "",
+  "comparison": {
+    "expected": [
+      "service.log:6:   2026-12-16T10:00:06Z INFO SERVICE_TAIL_CONTEXT",
+      "service.log:7: > 2026-12-16T10:00:07Z ERROR BOUNDARY_HIT",
+      "worker.log:2:   2026-12-16T10:00:09Z INFO BROWSER_TARGET WORKER_CONTEXT_BEFORE",
+      "worker.log:3: > 2026-12-16T10:00:10Z ERROR BOUNDARY_HIT",
+      "worker.log:4:   2026-12-16T10:00:11Z INFO WORKER_TAIL_MATCH"
+    ],
+    "actual": [
+      "service.log:6:   2026-12-16T10:00:06Z INFO SERVICE_TAIL_CONTEXT",
+      "service.log:7: > 2026-12-16T10:00:07Z ERROR BOUNDARY_HIT",
+      "worker.log:2:   2026-12-16T10:00:09Z INFO BROWSER_TARGET WORKER_CONTEXT_BEFORE",
+      "worker.log:3: > 2026-12-16T10:00:10Z ERROR BOUNDARY_HIT",
+      "worker.log:4:   2026-12-16T10:00:11Z INFO WORKER_TAIL_MATCH"
+    ],
+    "passed": true
+  }
+}

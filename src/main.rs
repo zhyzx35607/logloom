@@ -103,6 +103,7 @@ fn run() -> Result<(), String> {
     let mut file_tailers = Vec::new();
     let mut tailers = Vec::new();
     let mut loaded_files = HashSet::new();
+    let stdin_source = unique_stdin_source(&options.paths);
     let mut stdin_seen = false;
     for source in &options.paths {
         if source == "-" {
@@ -110,8 +111,8 @@ fn run() -> Result<(), String> {
                 continue;
             }
             stdin_seen = true;
-            sources.push("stdin".to_string());
-            source_generations.insert("stdin".to_string(), 0);
+            sources.push(stdin_source.clone());
+            source_generations.insert(stdin_source.clone(), 0);
             if options.check
                 || options.has_time_range()
                 || options.query.is_some()
@@ -119,7 +120,7 @@ fn run() -> Result<(), String> {
                 || options.level_stats
             {
                 store
-                    .load_reader(BufReader::new(io::stdin().lock()), "stdin")
+                    .load_reader(BufReader::new(io::stdin().lock()), stdin_source.clone())
                     .map_err(|error| format!("读取标准输入失败：{error}"))?;
             }
         } else {
@@ -212,7 +213,7 @@ fn run() -> Result<(), String> {
 
     start_file_tailers(file_tailers, Arc::clone(&state));
     if stdin_seen {
-        start_stdin_reader(Arc::clone(&state));
+        start_stdin_reader(Arc::clone(&state), stdin_source);
     }
 
     println!("本地日志工作台已启动：{url}");
@@ -227,6 +228,21 @@ fn run() -> Result<(), String> {
 
 fn parse_options() -> Result<Options, String> {
     parse_options_from(env::args().skip(1).collect())
+}
+
+fn unique_stdin_source(paths: &[String]) -> String {
+    let used_sources = paths
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .map(|path| PathBuf::from(path).display().to_string())
+        .collect::<HashSet<_>>();
+    let mut source = "stdin".to_string();
+    let mut suffix = 1;
+    while used_sources.contains(&source) {
+        source = format!("stdin#{suffix}");
+        suffix += 1;
+    }
+    source
 }
 
 fn parse_options_from(arguments: Vec<String>) -> Result<Options, String> {
@@ -641,7 +657,7 @@ fn tail_page(store: &LogStore, after: isize, limit: usize) -> (Vec<&LogEntry>, i
     (results, next_after, has_more)
 }
 
-fn start_stdin_reader(state: SharedState) {
+fn start_stdin_reader(state: SharedState, source: String) {
     thread::spawn(move || {
         let stdin = io::stdin();
         let mut input = stdin.lock();
@@ -663,7 +679,7 @@ fn start_stdin_reader(state: SharedState) {
                         .write()
                         .unwrap()
                         .store
-                        .append_line("stdin", line_number, line.clone());
+                        .append_line(&source, line_number, line.clone());
                 }
             }
         }
@@ -2421,6 +2437,19 @@ mod tests {
         .unwrap();
         assert_eq!(legacy_names.context_before, 4);
         assert_eq!(legacy_names.context_after, 5);
+    }
+
+    #[test]
+    fn standard_input_source_avoids_file_source_labels() {
+        assert_eq!(super::unique_stdin_source(&[]), "stdin");
+        assert_eq!(
+            super::unique_stdin_source(&["stdin".to_string()]),
+            "stdin#1"
+        );
+        assert_eq!(
+            super::unique_stdin_source(&["stdin".to_string(), "stdin#1".to_string()]),
+            "stdin#2"
+        );
     }
 
     #[test]

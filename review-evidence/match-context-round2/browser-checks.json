@@ -1,0 +1,26 @@
+{
+  "expanded": {
+    "source": "service.log",
+    "match_line": "#3",
+    "aria_expanded": "true",
+    "context_line_count": 7,
+    "screenshot": "screenshots/error-match-context.png"
+  },
+  "collapsed": {
+    "source": "service.log",
+    "match_line": "#3",
+    "aria_expanded": "false",
+    "context_heading_count": 0,
+    "query": "BROWSER_TARGET",
+    "level": "ERROR",
+    "result_count": 2,
+    "screenshot": "screenshots/error-match-context-collapsed.png"
+  },
+  "exception_stack": {
+    "summary": "ValueError: synthetic context smoke",
+    "aria_expanded": "true",
+    "stack_line_count": 4,
+    "screenshot": "screenshots/exception-stack-context.png"
+  },
+  "status": "passed"
+}

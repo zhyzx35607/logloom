@@ -1,0 +1,36 @@
+{
+  "argv": [
+    "target/release/logloom",
+    "--query",
+    "COLLISION_TARGET",
+    "--before-context",
+    "1",
+    "--after-context",
+    "1",
+    "stdin",
+    "-"
+  ],
+  "cwd": "runtime",
+  "exit_code": 0,
+  "stdout": "关键词查询结果（2 条）：\nstdin:1:   2026-12-16T10:04:00Z INFO FILE_CONTEXT_BEFORE\nstdin:2: > 2026-12-16T10:04:01Z ERROR COLLISION_TARGET FILE_HIT\nstdin:3:   2026-12-16T10:04:02Z INFO FILE_CONTEXT_AFTER\nstdin#1:1:   2026-12-16T10:05:00Z INFO PIPE_CONTEXT_BEFORE\nstdin#1:2: > 2026-12-16T10:05:01Z ERROR COLLISION_TARGET PIPE_HIT\nstdin#1:3:   2026-12-16T10:05:02Z INFO PIPE_CONTEXT_AFTER\n",
+  "stderr": "",
+  "comparison": {
+    "expected": [
+      "stdin:1:   2026-12-16T10:04:00Z INFO FILE_CONTEXT_BEFORE",
+      "stdin:2: > 2026-12-16T10:04:01Z ERROR COLLISION_TARGET FILE_HIT",
+      "stdin:3:   2026-12-16T10:04:02Z INFO FILE_CONTEXT_AFTER",
+      "stdin#1:1:   2026-12-16T10:05:00Z INFO PIPE_CONTEXT_BEFORE",
+      "stdin#1:2: > 2026-12-16T10:05:01Z ERROR COLLISION_TARGET PIPE_HIT",
+      "stdin#1:3:   2026-12-16T10:05:02Z INFO PIPE_CONTEXT_AFTER"
+    ],
+    "actual": [
+      "stdin:1:   2026-12-16T10:04:00Z INFO FILE_CONTEXT_BEFORE",
+      "stdin:2: > 2026-12-16T10:04:01Z ERROR COLLISION_TARGET FILE_HIT",
+      "stdin:3:   2026-12-16T10:04:02Z INFO FILE_CONTEXT_AFTER",
+      "stdin#1:1:   2026-12-16T10:05:00Z INFO PIPE_CONTEXT_BEFORE",
+      "stdin#1:2: > 2026-12-16T10:05:01Z ERROR COLLISION_TARGET PIPE_HIT",
+      "stdin#1:3:   2026-12-16T10:05:02Z INFO PIPE_CONTEXT_AFTER"
+    ],
+    "passed": true
+  }
+}

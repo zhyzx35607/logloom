@@ -1,0 +1,33 @@
+{
+  "argv": [
+    "target/release/logloom",
+    "--query",
+    "ValueError",
+    "--before-context",
+    "2",
+    "--after-context",
+    "1",
+    "exception.log"
+  ],
+  "cwd": "runtime",
+  "exit_code": 0,
+  "stdout": "关键词查询结果（2 条）：\nexception.log:2:   Traceback (most recent call last):\nexception.log:3:     File \"worker.py\", line 41, in process\nexception.log:4: >     raise ValueError(\"synthetic context smoke\")\nexception.log:5: > ValueError: synthetic context smoke\nexception.log:6:   2026-12-16T10:01:02Z INFO request_id=smoke-request EXCEPTION_CONTEXT_AFTER\n",
+  "stderr": "",
+  "comparison": {
+    "expected": [
+      "exception.log:2:   Traceback (most recent call last):",
+      "exception.log:3:     File \"worker.py\", line 41, in process",
+      "exception.log:4: >     raise ValueError(\"synthetic context smoke\")",
+      "exception.log:5: > ValueError: synthetic context smoke",
+      "exception.log:6:   2026-12-16T10:01:02Z INFO request_id=smoke-request EXCEPTION_CONTEXT_AFTER"
+    ],
+    "actual": [
+      "exception.log:2:   Traceback (most recent call last):",
+      "exception.log:3:     File \"worker.py\", line 41, in process",
+      "exception.log:4: >     raise ValueError(\"synthetic context smoke\")",
+      "exception.log:5: > ValueError: synthetic context smoke",
+      "exception.log:6:   2026-12-16T10:01:02Z INFO request_id=smoke-request EXCEPTION_CONTEXT_AFTER"
+    ],
+    "passed": true
+  }
+}

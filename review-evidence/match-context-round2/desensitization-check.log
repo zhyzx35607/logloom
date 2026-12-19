@@ -1,0 +1,5 @@
+desensitization scan (literal sensitive values only)
+[workspace paths]
+[runtime URLs with numeric ports]
+[private keys and common tokens]
+result: no literal sensitive values matched (documented generic /tmp examples excluded)

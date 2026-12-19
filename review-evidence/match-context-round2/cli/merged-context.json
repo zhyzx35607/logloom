@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "target/release/logloom",
+    "--query",
+    "OVERLAP_HIT",
+    "--before-context",
+    "1",
+    "--after-context",
+    "1",
+    "service.log",
+    "worker.log"
+  ],
+  "cwd": "runtime",
+  "exit_code": 0,
+  "stdout": "关键词查询结果（2 条）：\nservice.log:2:   2026-12-16T10:00:02Z INFO SERVICE_CONTEXT_BEFORE\nservice.log:3: > 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha\nservice.log:4: > 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta\nservice.log:5:   2026-12-16T10:00:05Z INFO SERVICE_CONTEXT_AFTER\n",
+  "stderr": "",
+  "comparison": {
+    "expected": [
+      "service.log:2:   2026-12-16T10:00:02Z INFO SERVICE_CONTEXT_BEFORE",
+      "service.log:3: > 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha",
+      "service.log:4: > 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta",
+      "service.log:5:   2026-12-16T10:00:05Z INFO SERVICE_CONTEXT_AFTER"
+    ],
+    "actual": [
+      "service.log:2:   2026-12-16T10:00:02Z INFO SERVICE_CONTEXT_BEFORE",
+      "service.log:3: > 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha",
+      "service.log:4: > 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta",
+      "service.log:5:   2026-12-16T10:00:05Z INFO SERVICE_CONTEXT_AFTER"
+    ],
+    "passed": true
+  }
+}

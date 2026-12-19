@@ -1,0 +1,40 @@
+{
+  "argv": [
+    "target/release/logloom",
+    "--query",
+    "REPEATED_TOKEN",
+    "--before-context",
+    "1",
+    "--after-context",
+    "1",
+    "duplicates.log",
+    "mirror.log"
+  ],
+  "cwd": "runtime",
+  "exit_code": 0,
+  "stdout": "关键词查询结果（3 条）：\nduplicates.log:1:   2026-12-16T10:02:00Z INFO DUPLICATE_CONTEXT_BEFORE\nduplicates.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text\nduplicates.log:3:   \nduplicates.log:4: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text\nduplicates.log:5:   2026-12-16T10:02:04Z INFO DUPLICATE_CONTEXT_AFTER\nmirror.log:1:   2026-12-16T10:03:00Z INFO MIRROR_CONTEXT_BEFORE\nmirror.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text\nmirror.log:3:   2026-12-16T10:03:02Z INFO MIRROR_CONTEXT_AFTER\n",
+  "stderr": "",
+  "comparison": {
+    "expected": [
+      "duplicates.log:1:   2026-12-16T10:02:00Z INFO DUPLICATE_CONTEXT_BEFORE",
+      "duplicates.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text",
+      "duplicates.log:3:   ",
+      "duplicates.log:4: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text",
+      "duplicates.log:5:   2026-12-16T10:02:04Z INFO DUPLICATE_CONTEXT_AFTER",
+      "mirror.log:1:   2026-12-16T10:03:00Z INFO MIRROR_CONTEXT_BEFORE",
+      "mirror.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text",
+      "mirror.log:3:   2026-12-16T10:03:02Z INFO MIRROR_CONTEXT_AFTER"
+    ],
+    "actual": [
+      "duplicates.log:1:   2026-12-16T10:02:00Z INFO DUPLICATE_CONTEXT_BEFORE",
+      "duplicates.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text",
+      "duplicates.log:3:   ",
+      "duplicates.log:4: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text",
+      "duplicates.log:5:   2026-12-16T10:02:04Z INFO DUPLICATE_CONTEXT_AFTER",
+      "mirror.log:1:   2026-12-16T10:03:00Z INFO MIRROR_CONTEXT_BEFORE",
+      "mirror.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text",
+      "mirror.log:3:   2026-12-16T10:03:02Z INFO MIRROR_CONTEXT_AFTER"
+    ],
+    "passed": true
+  }
+}

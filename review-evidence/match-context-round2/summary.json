@@ -1,0 +1,54 @@
+{
+  "status": "passed",
+  "checks": {
+    "cli": true,
+    "browser": true
+  },
+  "input_integrity": {
+    "before": {
+      "service.log": "d83c2ed4f9c99467032d8bc9ca0583ea493e0f9c022a54a60c0e1eb247721b68",
+      "worker.log": "3344e865c0f8eba697acde24003e1394837e4f9cc29c578be1b052d51ad5a72b",
+      "exception.log": "a9f790ad833c2aae7d5fe3f4c9f52770789f3c0dbea34bce736882a3a546c589",
+      "duplicates.log": "8392d8ce7074274f05b474e92d1bff498e4f090844df4adf7a40219991af7d6b",
+      "mirror.log": "bfe75d138f1384012fc76a12a45cddf87590d0aa73bda6e8a60b6031920b27ba",
+      "stdin": "807659301c0ce1f758dbd115ac3c7e3e02c882f40201e840bda630d63c5a72f0"
+    },
+    "after_cli": {
+      "service.log": "d83c2ed4f9c99467032d8bc9ca0583ea493e0f9c022a54a60c0e1eb247721b68",
+      "worker.log": "3344e865c0f8eba697acde24003e1394837e4f9cc29c578be1b052d51ad5a72b",
+      "exception.log": "a9f790ad833c2aae7d5fe3f4c9f52770789f3c0dbea34bce736882a3a546c589",
+      "duplicates.log": "8392d8ce7074274f05b474e92d1bff498e4f090844df4adf7a40219991af7d6b",
+      "mirror.log": "bfe75d138f1384012fc76a12a45cddf87590d0aa73bda6e8a60b6031920b27ba",
+      "stdin": "807659301c0ce1f758dbd115ac3c7e3e02c882f40201e840bda630d63c5a72f0"
+    },
+    "unchanged_after_cli": true,
+    "after_run": {
+      "service.log": "d83c2ed4f9c99467032d8bc9ca0583ea493e0f9c022a54a60c0e1eb247721b68",
+      "worker.log": "3344e865c0f8eba697acde24003e1394837e4f9cc29c578be1b052d51ad5a72b",
+      "exception.log": "a9f790ad833c2aae7d5fe3f4c9f52770789f3c0dbea34bce736882a3a546c589",
+      "duplicates.log": "8392d8ce7074274f05b474e92d1bff498e4f090844df4adf7a40219991af7d6b",
+      "mirror.log": "bfe75d138f1384012fc76a12a45cddf87590d0aa73bda6e8a60b6031920b27ba",
+      "stdin": "807659301c0ce1f758dbd115ac3c7e3e02c882f40201e840bda630d63c5a72f0"
+    },
+    "unchanged_after_run": true
+  },
+  "artifacts": [
+    "browser-checks.json",
+    "browser-errors.json",
+    "cli/default-matches.json",
+    "cli/exception-stack-context.json",
+    "cli/head-boundary.json",
+    "cli/merged-context.json",
+    "cli/repeated-positions-and-blank-line.json",
+    "cli/source-isolation.json",
+    "cli/stdin-source-isolation.json",
+    "cli/tail-boundary.json",
+    "screenshots/error-match-context-collapsed.png",
+    "screenshots/error-match-context.png",
+    "screenshots/exception-stack-context.png",
+    "server-output.txt",
+    "server-startup.json",
+    "summary.json"
+  ],
+  "binary": "target/release/logloom"
+}

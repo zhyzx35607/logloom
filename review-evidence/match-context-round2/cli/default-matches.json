@@ -1,0 +1,24 @@
+{
+  "argv": [
+    "target/release/logloom",
+    "--query",
+    "OVERLAP_HIT",
+    "service.log",
+    "worker.log"
+  ],
+  "cwd": "runtime",
+  "exit_code": 0,
+  "stdout": "关键词查询结果（2 条）：\nservice.log:3: 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha\nservice.log:4: 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta\n",
+  "stderr": "",
+  "comparison": {
+    "expected": [
+      "service.log:3: 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha",
+      "service.log:4: 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta"
+    ],
+    "actual": [
+      "service.log:3: 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha",
+      "service.log:4: 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta"
+    ],
+    "passed": true
+  }
+}
