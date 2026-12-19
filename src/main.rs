@@ -225,6 +225,10 @@ fn run() -> Result<(), String> {
 }
 
 fn parse_options() -> Result<Options, String> {
+    parse_options_from(env::args().skip(1).collect())
+}
+
+fn parse_options_from(arguments: Vec<String>) -> Result<Options, String> {
     let mut options = Options {
         paths: Vec::new(),
         no_open: false,
@@ -238,7 +242,6 @@ fn parse_options() -> Result<Options, String> {
         context_before: 0,
         context_after: 0,
     };
-    let arguments = env::args().skip(1).collect::<Vec<_>>();
     let mut index = 0;
     while index < arguments.len() {
         let argument = arguments[index].as_str();
@@ -271,10 +274,10 @@ fn parse_options() -> Result<Options, String> {
             "--结束时间" | "--to" => {
                 options.to = Some(next_option_value(&arguments, &mut index, argument)?);
             }
-            "--context-before" => {
+            "--before-context" | "--context-before" => {
                 options.context_before = next_context_count(&arguments, &mut index, argument)?;
             }
-            "--context-after" => {
+            "--after-context" | "--context-after" => {
                 options.context_after = next_context_count(&arguments, &mut index, argument)?;
             }
             "-" => options.paths.push(argument.to_string()),
@@ -323,7 +326,7 @@ fn next_context_count(args: &[String], index: &mut usize, option: &str) -> Resul
 fn print_help() {
     println!("离线 HTML 导出：logloom trace --request-id <编号> --html <路径> <日志文件或目录...>");
     println!(
-        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  trace            按请求编号汇总跨文件日志轨迹（兼容“追踪”）\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  -q, --query <关键词>  按日志内容全文查询（兼容 --关键词；多个词均需匹配）\n  --级别 <级别>         按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计            输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>     筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>     筛选此时间及之前的日志（兼容 --to）\n                       可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --context-before <数量>  每条命中日志前显示同一来源的上下文行\n  --context-after <数量>   每条命中日志后显示同一来源的上下文行\n                       上下文仅与查询、级别或时间筛选搭配使用；命中行以 > 标记\n  --follow              启动后自动进入实时跟随模式\n  --no-open             启动本地工作台但不自动打开浏览器\n  --check               加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help            显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --query '数据库 连接失败'\n  logloom --query timeout --level ERROR ./app.log\n  cat app.log | logloom - --query '连接超时'\n  logloom app.log --level ERROR --context-before 2 --context-after 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom trace --request-id req-42 ./logs\n  logloom 追踪 --请求编号 trace-42 --请求字段 trace_id ./api.log ./worker.log --json\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+        "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  trace            按请求编号汇总跨文件日志轨迹（兼容“追踪”）\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  -q, --query <关键词>  按日志内容全文查询（兼容 --关键词；多个词均需匹配）\n  --级别 <级别>         按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计            输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>     筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>     筛选此时间及之前的日志（兼容 --to）\n                       可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --before-context <数量>  每条命中日志前显示同一来源的上下文行（兼容 --context-before）\n  --after-context <数量>   每条命中日志后显示同一来源的上下文行（兼容 --context-after）\n                       上下文仅与查询、级别或时间筛选搭配使用；命中行以 > 标记\n  --follow              启动后自动进入实时跟随模式\n  --no-open             启动本地工作台但不自动打开浏览器\n  --check               加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help            显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --query '数据库 连接失败'\n  logloom --query timeout --level ERROR ./app.log\n  cat app.log | logloom - --query '连接超时'\n  logloom app.log --level ERROR --before-context 2 --after-context 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom trace --request-id req-42 ./logs\n  logloom 追踪 --请求编号 trace-42 --请求字段 trace_id ./api.log ./worker.log --json\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
     println!("\nJSON 字段筛选命令：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 ./logs --字段 context.service --值 payments\n  逐行筛选 JSON，并显示匹配记录的来源、原始行号和内容；运行 `logloom json-filter --help` 查看详情。");
     println!("\n事件时间线命令：\n  logloom event-timeline <日志文件...> [选项]\n  logloom 事件时间线 <日志文件...> [选项]\n  使用 `logloom event-timeline --help` 查看详情。");
@@ -379,8 +382,23 @@ fn print_filtered_results(
     }
 
     let matched_ids = ids.into_iter().collect::<HashSet<_>>();
+    for (entry, is_match) in context_results(store, &matched_ids, context_before, context_after) {
+        let marker = if is_match { ">" } else { " " };
+        println!(
+            "{}:{}: {marker} {}",
+            entry.source, entry.line_number, entry.raw
+        );
+    }
+}
+
+fn context_results<'a>(
+    store: &'a LogStore,
+    matched_ids: &HashSet<usize>,
+    context_before: usize,
+    context_after: usize,
+) -> Vec<(&'a LogEntry, bool)> {
     let mut displayed_ids = matched_ids.clone();
-    for id in &matched_ids {
+    for id in matched_ids {
         displayed_ids.extend(
             store
                 .context(*id, context_before, context_after)
@@ -388,19 +406,32 @@ fn print_filtered_results(
                 .map(|entry| entry.id),
         );
     }
+
+    let mut source_order = HashMap::new();
     for entry in &store.entries {
-        if displayed_ids.contains(&entry.id) {
-            let marker = if matched_ids.contains(&entry.id) {
-                ">"
-            } else {
-                " "
-            };
-            println!(
-                "{}:{}: {marker} {}",
-                entry.source, entry.line_number, entry.raw
-            );
-        }
+        let next_order = source_order.len();
+        source_order
+            .entry(entry.source.as_str())
+            .or_insert(next_order);
     }
+
+    let mut entries = store
+        .entries
+        .iter()
+        .filter(|entry| displayed_ids.contains(&entry.id))
+        .collect::<Vec<_>>();
+    entries.sort_by_key(|entry| {
+        (
+            source_order[entry.source.as_str()],
+            entry.file_generation,
+            entry.line_number,
+            entry.id,
+        )
+    });
+    entries
+        .into_iter()
+        .map(|entry| (entry, matched_ids.contains(&entry.id)))
+        .collect()
 }
 
 fn print_level_insights(store: &LogStore, from: Option<&str>, to: Option<&str>) {
@@ -2330,8 +2361,9 @@ fn open_browser(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::{
-        acknowledge_tailer_events, event_aware_search, filtered_error_groups,
-        search_result_matches_ids, tail_page, update_tailer_status, LogStore, TailerStatus,
+        acknowledge_tailer_events, context_results, event_aware_search, filtered_error_groups,
+        parse_options_from, search_result_matches_ids, tail_page, update_tailer_status, LogStore,
+        TailerStatus,
     };
     use logloom::{live_tail::TailStatus, SearchFilter};
     use std::collections::{HashMap, HashSet};
@@ -2341,6 +2373,116 @@ mod tests {
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn context_options_keep_zero_defaults_and_accept_both_spellings() {
+        let defaults = parse_options_from(Vec::new()).unwrap();
+        assert_eq!(defaults.context_before, 0);
+        assert_eq!(defaults.context_after, 0);
+
+        let current_names = parse_options_from(vec![
+            "--query".to_string(),
+            "needle".to_string(),
+            "--before-context".to_string(),
+            "2".to_string(),
+            "--after-context".to_string(),
+            "3".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(current_names.context_before, 2);
+        assert_eq!(current_names.context_after, 3);
+
+        let legacy_names = parse_options_from(vec![
+            "--query".to_string(),
+            "needle".to_string(),
+            "--context-before".to_string(),
+            "4".to_string(),
+            "--context-after".to_string(),
+            "5".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(legacy_names.context_before, 4);
+        assert_eq!(legacy_names.context_after, 5);
+    }
+
+    #[test]
+    fn context_results_deduplicate_matches_and_sort_by_source_lines() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 6, "after first hit");
+        store.append_line("api.log", 5, "hit second");
+        store.append_line("api.log", 3, "hit first");
+        store.append_line("api.log", 4, "between");
+        store.append_line("api.log", 1, "before first");
+        store.append_line("worker.log", 8, "hit worker");
+        store.append_line("worker.log", 7, "before worker");
+
+        let matched_ids = store
+            .search(&SearchFilter {
+                query: "hit".to_string(),
+                ..SearchFilter::default()
+            })
+            .into_iter()
+            .collect::<HashSet<_>>();
+        let results = context_results(&store, &matched_ids, 1, 1);
+
+        assert_eq!(
+            results
+                .iter()
+                .map(|(entry, is_match)| { (entry.source.as_str(), entry.line_number, *is_match) })
+                .collect::<Vec<_>>(),
+            [
+                ("api.log", 1, false),
+                ("api.log", 3, true),
+                ("api.log", 4, false),
+                ("api.log", 5, true),
+                ("api.log", 6, false),
+                ("worker.log", 7, false),
+                ("worker.log", 8, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn context_results_keep_sources_and_file_generations_separate() {
+        let mut store = LogStore::new();
+        store.append_line_in_generation("api.log", 12, 0, "old hit");
+        store.append_line("worker.log", 2, "worker hit");
+        store.append_line_in_generation("api.log", 10, 0, "old before");
+        store.append_line_in_generation("api.log", 3, 1, "new hit");
+        store.append_line_in_generation("api.log", 1, 1, "new before");
+        store.append_line("worker.log", 1, "worker before");
+
+        let matched_ids = store
+            .search(&SearchFilter {
+                query: "hit".to_string(),
+                ..SearchFilter::default()
+            })
+            .into_iter()
+            .collect::<HashSet<_>>();
+        let results = context_results(&store, &matched_ids, 1, 0);
+
+        assert_eq!(
+            results
+                .iter()
+                .map(|(entry, is_match)| {
+                    (
+                        entry.source.as_str(),
+                        entry.file_generation,
+                        entry.line_number,
+                        *is_match,
+                    )
+                })
+                .collect::<Vec<_>>(),
+            [
+                ("api.log", 0, 10, false),
+                ("api.log", 0, 12, true),
+                ("api.log", 1, 1, false),
+                ("api.log", 1, 3, true),
+                ("worker.log", 0, 1, false),
+                ("worker.log", 0, 2, true),
+            ]
+        );
     }
 
     fn error_store() -> LogStore {

@@ -17,6 +17,7 @@ from urllib.parse import urlsplit, urlunsplit
 ROOT = Path(__file__).resolve().parents[1]
 TARGET_MARKER = "RESULT_CONTEXT_TARGET_7F3A"
 LATE_WORKER_MARKER = "WORKER_LATE_ISOLATION_9C2D"
+LATE_WORKER_LINE = f"2026-12-16T10:00:04Z INFO {LATE_WORKER_MARKER}"
 SERVICE_LINES = [
     "2026-12-16T10:00:01Z INFO SERVICE_CONTEXT_BEFORE",
     f"2026-12-16T10:00:02Z INFO {TARGET_MARKER}",
@@ -148,11 +149,16 @@ def run_browser_checks(base_url, directory, screenshot_path, timeout):
             expect(card.locator(".log-message")).to_contain_text(TARGET_MARKER)
             expect(card.locator(".log-source")).to_have_text("service.log")
             expect(card.locator(".log-line")).to_have_text("#2")
+            expect(card.locator(".expand-hint")).to_have_text("查看前后文")
+            expect(card.locator(".expand-hint")).to_have_accessible_name("查看前后文")
 
             card.locator(".expand-hint").click()
             expect(card.locator(".log-row")).to_have_attribute("aria-expanded", "true")
+            expect(card.locator(".log-row")).to_have_accessible_name("收起 INFO 日志前后文")
+            expect(card.locator(".expand-hint")).to_have_text("收起前后文")
+            expect(card.locator(".expand-hint")).to_have_accessible_name("收起前后文")
             expect(card.locator(".result-context-heading")).to_be_visible()
-            expect(card.locator(".result-context-heading")).to_contain_text("service.log")
+            expect(card.locator(".result-context-heading > div > span")).to_have_text("来源文件：service.log")
             expect(card.locator(".result-context-heading")).to_contain_text("匹配行：第 2 行")
             expect(card.locator(".result-context-number")).to_have_text(["第 1 行", "第 2 行", "第 3 行"])
             expect(card.locator(".result-context-raw")).to_have_text(SERVICE_LINES)
@@ -161,6 +167,9 @@ def run_browser_checks(base_url, directory, screenshot_path, timeout):
 
             card.locator(".expand-hint").click()
             expect(card.locator(".log-row")).to_have_attribute("aria-expanded", "false")
+            expect(card.locator(".log-row")).to_have_accessible_name("查看 INFO 日志前后文")
+            expect(card.locator(".expand-hint")).to_have_text("查看前后文")
+            expect(card.locator(".expand-hint")).to_have_accessible_name("查看前后文")
             expect(card.locator(".result-context-heading")).to_have_count(0)
             expect(query).to_have_value(TARGET_MARKER)
             expect(page.locator("#results-list .log-card")).to_have_count(1)
@@ -172,13 +181,20 @@ def run_browser_checks(base_url, directory, screenshot_path, timeout):
             expect(card.locator(".log-message")).to_contain_text(LATE_WORKER_MARKER)
             expect(card.locator(".log-source")).to_have_text("worker.log")
             expect(card.locator(".log-line")).to_have_text("#4")
+            card.locator(".expand-hint").click()
+            expect(card.locator(".result-context-heading > div > span")).to_have_text("来源文件：worker.log")
+            expect(card.locator(".result-context-heading")).to_contain_text("匹配行：第 4 行")
+            expect(card.locator(".result-context-number")).to_have_text(["第 1 行", "第 2 行", "第 3 行", "第 4 行"])
+            expect(card.locator(".result-context-raw")).to_have_text(WORKER_LINES + [LATE_WORKER_LINE])
+            expect(card.locator(".result-context-line.is-match .result-context-raw")).to_have_text(LATE_WORKER_LINE)
 
             query.fill(TARGET_MARKER)
             expect(page.locator("#results-list .log-card")).to_have_count(1)
             expect(card.locator(".log-source")).to_have_text("service.log")
             expect(card.locator(".log-line")).to_have_text("#2")
             card.locator(".expand-hint").click()
-            expect(card.locator(".result-context-heading")).to_be_visible()
+            expect(card.locator(".result-context-heading > div > span")).to_have_text("来源文件：service.log")
+            expect(card.locator(".result-context-number")).to_have_text(["第 1 行", "第 2 行", "第 3 行"])
             expect(card.locator(".result-context-raw")).to_have_text(SERVICE_LINES)
             context_text = " ".join(card.locator(".result-context-raw").all_text_contents())
             assert LATE_WORKER_MARKER not in context_text
@@ -192,7 +208,7 @@ def run_browser_checks(base_url, directory, screenshot_path, timeout):
 def append_worker_marker(directory):
     worker_path = directory / "worker.log"
     with worker_path.open("a", encoding="utf-8") as output:
-        output.write(f"2026-12-16T10:00:04Z INFO {LATE_WORKER_MARKER}\n")
+        output.write(f"{LATE_WORKER_LINE}\n")
 
 
 def run_test(binary, artifact_dir, timeout):
