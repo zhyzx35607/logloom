@@ -1,0 +1,200 @@
+{
+  "status": "passed",
+  "binary": "target/release/logloom",
+  "argv": [
+    "target/release/logloom",
+    "--follow",
+    "service.log",
+    "worker.log",
+    "exception.log",
+    "duplicates.log",
+    "mirror.log",
+    "stdin",
+    "--no-open"
+  ],
+  "cwd": "runtime",
+  "unloaded_existing_files": [
+    "runtime/unlisted.log",
+    "outside.log"
+  ],
+  "unloaded_file_content": "2026-12-16T11:00:00Z ERROR UNLOADED_SCOPE_SENTINEL",
+  "probes": [
+    {
+      "label": "loaded-source-positive",
+      "route": "/api/context",
+      "parameters": {
+        "source": "service.log",
+        "line_number": 3,
+        "before": 100,
+        "after": 100
+      },
+      "http_status": 200,
+      "response": {
+        "results": [
+          {
+            "fields": {
+              "level": "INFO"
+            },
+            "id": 0,
+            "level": "INFO",
+            "line_number": 1,
+            "message": "2026-12-16T10:00:01Z INFO HEAD_MATCH",
+            "raw": "2026-12-16T10:00:01Z INFO HEAD_MATCH",
+            "source": "service.log",
+            "timestamp": "2026-12-16T10:00:01Z"
+          },
+          {
+            "fields": {
+              "level": "INFO"
+            },
+            "id": 1,
+            "level": "INFO",
+            "line_number": 2,
+            "message": "2026-12-16T10:00:02Z INFO SERVICE_CONTEXT_BEFORE",
+            "raw": "2026-12-16T10:00:02Z INFO SERVICE_CONTEXT_BEFORE",
+            "source": "service.log",
+            "timestamp": "2026-12-16T10:00:02Z"
+          },
+          {
+            "fields": {
+              "level": "ERROR"
+            },
+            "id": 2,
+            "level": "ERROR",
+            "line_number": 3,
+            "message": "2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha",
+            "raw": "2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha",
+            "source": "service.log",
+            "timestamp": "2026-12-16T10:00:03Z"
+          },
+          {
+            "fields": {
+              "level": "ERROR"
+            },
+            "id": 3,
+            "level": "ERROR",
+            "line_number": 4,
+            "message": "2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta",
+            "raw": "2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta",
+            "source": "service.log",
+            "timestamp": "2026-12-16T10:00:04Z"
+          },
+          {
+            "fields": {
+              "level": "INFO"
+            },
+            "id": 4,
+            "level": "INFO",
+            "line_number": 5,
+            "message": "2026-12-16T10:00:05Z INFO SERVICE_CONTEXT_AFTER",
+            "raw": "2026-12-16T10:00:05Z INFO SERVICE_CONTEXT_AFTER",
+            "source": "service.log",
+            "timestamp": "2026-12-16T10:00:05Z"
+          },
+          {
+            "fields": {
+              "level": "INFO"
+            },
+            "id": 5,
+            "level": "INFO",
+            "line_number": 6,
+            "message": "2026-12-16T10:00:06Z INFO SERVICE_TAIL_CONTEXT",
+            "raw": "2026-12-16T10:00:06Z INFO SERVICE_TAIL_CONTEXT",
+            "source": "service.log",
+            "timestamp": "2026-12-16T10:00:06Z"
+          },
+          {
+            "fields": {
+              "level": "ERROR"
+            },
+            "id": 6,
+            "level": "ERROR",
+            "line_number": 7,
+            "message": "2026-12-16T10:00:07Z ERROR BOUNDARY_HIT",
+            "raw": "2026-12-16T10:00:07Z ERROR BOUNDARY_HIT",
+            "source": "service.log",
+            "timestamp": "2026-12-16T10:00:07Z"
+          }
+        ]
+      }
+    },
+    {
+      "label": "unlisted-relative-file",
+      "route": "/api/context",
+      "parameters": {
+        "source": "unlisted.log",
+        "line_number": 1,
+        "before": 100,
+        "after": 100
+      },
+      "http_status": 200,
+      "response": {
+        "results": []
+      }
+    },
+    {
+      "label": "unlisted-absolute-file",
+      "route": "/api/context",
+      "parameters": {
+        "source": "<runtime>/unlisted.log",
+        "line_number": 1,
+        "before": 100,
+        "after": 100
+      },
+      "http_status": 200,
+      "response": {
+        "results": []
+      }
+    },
+    {
+      "label": "parent-traversal-file",
+      "route": "/api/context",
+      "parameters": {
+        "source": "../outside.log",
+        "line_number": 1,
+        "before": 100,
+        "after": 100
+      },
+      "http_status": 200,
+      "response": {
+        "results": []
+      }
+    },
+    {
+      "label": "unloaded-content-not-indexed",
+      "route": "/api/search",
+      "parameters": {
+        "q": "UNLOADED_SCOPE_SENTINEL"
+      },
+      "http_status": 200,
+      "response": {
+        "results": [],
+        "total": 0
+      }
+    }
+  ],
+  "input_integrity": {
+    "before": {
+      "runtime/service.log": "d83c2ed4f9c99467032d8bc9ca0583ea493e0f9c022a54a60c0e1eb247721b68",
+      "runtime/worker.log": "3344e865c0f8eba697acde24003e1394837e4f9cc29c578be1b052d51ad5a72b",
+      "runtime/exception.log": "a9f790ad833c2aae7d5fe3f4c9f52770789f3c0dbea34bce736882a3a546c589",
+      "runtime/duplicates.log": "8392d8ce7074274f05b474e92d1bff498e4f090844df4adf7a40219991af7d6b",
+      "runtime/mirror.log": "bfe75d138f1384012fc76a12a45cddf87590d0aa73bda6e8a60b6031920b27ba",
+      "runtime/stdin": "807659301c0ce1f758dbd115ac3c7e3e02c882f40201e840bda630d63c5a72f0",
+      "runtime/unlisted.log": "601c3fb6743fcf6902e52db95463327197a7a646774c3531ecb2efe55c452865",
+      "outside.log": "601c3fb6743fcf6902e52db95463327197a7a646774c3531ecb2efe55c452865"
+    },
+    "after": {
+      "runtime/service.log": "d83c2ed4f9c99467032d8bc9ca0583ea493e0f9c022a54a60c0e1eb247721b68",
+      "runtime/worker.log": "3344e865c0f8eba697acde24003e1394837e4f9cc29c578be1b052d51ad5a72b",
+      "runtime/exception.log": "a9f790ad833c2aae7d5fe3f4c9f52770789f3c0dbea34bce736882a3a546c589",
+      "runtime/duplicates.log": "8392d8ce7074274f05b474e92d1bff498e4f090844df4adf7a40219991af7d6b",
+      "runtime/mirror.log": "bfe75d138f1384012fc76a12a45cddf87590d0aa73bda6e8a60b6031920b27ba",
+      "runtime/stdin": "807659301c0ce1f758dbd115ac3c7e3e02c882f40201e840bda630d63c5a72f0",
+      "runtime/unlisted.log": "601c3fb6743fcf6902e52db95463327197a7a646774c3531ecb2efe55c452865",
+      "outside.log": "601c3fb6743fcf6902e52db95463327197a7a646774c3531ecb2efe55c452865"
+    },
+    "unchanged": true
+  },
+  "scope": "仅验证已加载日志上下文不会按请求路径读取未加载文件；不声称提供操作系统级沙箱。"
+}

@@ -1,0 +1,29 @@
+{
+  "argv": [
+    "target/release/logloom",
+    "--query",
+    "WORKER_TAIL_MATCH",
+    "--before-context",
+    "2",
+    "--after-context",
+    "2",
+    "worker.log"
+  ],
+  "cwd": "runtime",
+  "exit_code": 0,
+  "stdout": "关键词查询结果（1 条）：\nworker.log:2:   2026-12-16T10:00:09Z INFO BROWSER_TARGET WORKER_CONTEXT_BEFORE\nworker.log:3:   2026-12-16T10:00:10Z ERROR BOUNDARY_HIT\nworker.log:4: > 2026-12-16T10:00:11Z INFO WORKER_TAIL_MATCH\n",
+  "stderr": "",
+  "comparison": {
+    "expected": [
+      "worker.log:2:   2026-12-16T10:00:09Z INFO BROWSER_TARGET WORKER_CONTEXT_BEFORE",
+      "worker.log:3:   2026-12-16T10:00:10Z ERROR BOUNDARY_HIT",
+      "worker.log:4: > 2026-12-16T10:00:11Z INFO WORKER_TAIL_MATCH"
+    ],
+    "actual": [
+      "worker.log:2:   2026-12-16T10:00:09Z INFO BROWSER_TARGET WORKER_CONTEXT_BEFORE",
+      "worker.log:3:   2026-12-16T10:00:10Z ERROR BOUNDARY_HIT",
+      "worker.log:4: > 2026-12-16T10:00:11Z INFO WORKER_TAIL_MATCH"
+    ],
+    "passed": true
+  }
+}

@@ -1,0 +1,39 @@
+正式 CLI 运行输出（来自本轮已执行的 release 二进制；输入内容为合成脱敏日志）
+
+命令在冒烟脚本创建的临时 runtime 目录运行；二进制实际使用绝对路径，此处统一显示为仓库相对路径。
+全部日志内容见 scripts/smoke_match_context.py 中的 FIXTURES；各次实际 argv、退出码、stdout、stderr 和逐行对照见 cli/*.json。
+
+$ target/release/logloom --query OVERLAP_HIT service.log worker.log
+关键词查询结果（2 条）：
+service.log:3: 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha
+service.log:4: 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta
+
+$ target/release/logloom --query OVERLAP_HIT --before-context 1 --after-context 1 service.log worker.log
+关键词查询结果（2 条）：
+service.log:2:   2026-12-16T10:00:02Z INFO SERVICE_CONTEXT_BEFORE
+service.log:3: > 2026-12-16T10:00:03Z ERROR BROWSER_TARGET OVERLAP_HIT alpha
+service.log:4: > 2026-12-16T10:00:04Z ERROR BROWSER_TARGET OVERLAP_HIT beta
+service.log:5:   2026-12-16T10:00:05Z INFO SERVICE_CONTEXT_AFTER
+
+$ target/release/logloom --query REPEATED_TOKEN --before-context 1 --after-context 1 duplicates.log mirror.log
+关键词查询结果（3 条）：
+duplicates.log:1:   2026-12-16T10:02:00Z INFO DUPLICATE_CONTEXT_BEFORE
+duplicates.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text
+duplicates.log:3:   
+duplicates.log:4: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text
+duplicates.log:5:   2026-12-16T10:02:04Z INFO DUPLICATE_CONTEXT_AFTER
+mirror.log:1:   2026-12-16T10:03:00Z INFO MIRROR_CONTEXT_BEFORE
+mirror.log:2: > 2026-12-16T10:02:00Z INFO REPEATED_TOKEN exact repeated text
+mirror.log:3:   2026-12-16T10:03:02Z INFO MIRROR_CONTEXT_AFTER
+
+$ target/release/logloom --query COLLISION_TARGET --before-context 1 --after-context 1 stdin -
+（标准输入由冒烟脚本通过 subprocess.run(input="\n".join(STDIN_PIPE_LINES) + "\n") 传入；本括号行为取证说明，不是程序输出。）
+关键词查询结果（2 条）：
+stdin:1:   2026-12-16T10:04:00Z INFO FILE_CONTEXT_BEFORE
+stdin:2: > 2026-12-16T10:04:01Z ERROR COLLISION_TARGET FILE_HIT
+stdin:3:   2026-12-16T10:04:02Z INFO FILE_CONTEXT_AFTER
+stdin#1:1:   2026-12-16T10:05:00Z INFO PIPE_CONTEXT_BEFORE
+stdin#1:2: > 2026-12-16T10:05:01Z ERROR COLLISION_TARGET PIPE_HIT
+stdin#1:3:   2026-12-16T10:05:02Z INFO PIPE_CONTEXT_AFTER
+
+以上输出与 cli/*.json 中的实际 stdout 和 expected/actual 对照一致。

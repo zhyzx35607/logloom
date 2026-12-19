@@ -354,6 +354,8 @@ def run_browser(base_url: str, artifact_dir: Path, timeout: float, binary: Path,
         raise SmokeFailure("browser.playwright_available") from None
 
     browser_errors = {"console": [], "page": [], "http_5xx": []}
+    browser_checks: dict[str, object] = {}
+    browser_status = "running"
     timeout_ms = int(timeout * 1000)
     browser_executable = os.environ.get("BROWSER")
     try:
@@ -413,6 +415,13 @@ def run_browser(base_url: str, artifact_dir: Path, timeout: float, binary: Path,
                 screenshot_dir = artifact_dir / "screenshots"
                 screenshot_dir.mkdir(parents=True, exist_ok=True)
                 first_card.screenshot(path=screenshot_dir / "error-match-context.png")
+                browser_checks["expanded"] = {
+                    "source": first_card.locator(".log-source").inner_text(),
+                    "match_line": first_card.locator(".log-line").inner_text(),
+                    "aria_expanded": first_card.locator(".log-row").get_attribute("aria-expanded"),
+                    "context_line_count": first_card.locator(".result-context-line").count(),
+                    "screenshot": "screenshots/error-match-context.png",
+                }
 
                 first_card.locator(".expand-hint").click()
                 expect(first_card.locator(".log-row")).to_have_attribute("aria-expanded", "false")
@@ -420,6 +429,17 @@ def run_browser(base_url: str, artifact_dir: Path, timeout: float, binary: Path,
                 expect(query).to_have_value("BROWSER_TARGET")
                 expect(level).to_have_value("ERROR")
                 expect(cards).to_have_count(2)
+                first_card.screenshot(path=screenshot_dir / "error-match-context-collapsed.png")
+                browser_checks["collapsed"] = {
+                    "source": first_card.locator(".log-source").inner_text(),
+                    "match_line": first_card.locator(".log-line").inner_text(),
+                    "aria_expanded": first_card.locator(".log-row").get_attribute("aria-expanded"),
+                    "context_heading_count": first_card.locator(".result-context-heading").count(),
+                    "query": query.input_value(),
+                    "level": level.input_value(),
+                    "result_count": cards.count(),
+                    "screenshot": "screenshots/error-match-context-collapsed.png",
+                }
 
                 query.fill("")
                 level.select_option("")
@@ -442,17 +462,27 @@ def run_browser(base_url: str, artifact_dir: Path, timeout: float, binary: Path,
                     "EXCEPTION_CONTEXT_AFTER"
                 )
                 event_card.screenshot(path=screenshot_dir / "exception-stack-context.png")
+                browser_checks["exception_stack"] = {
+                    "summary": EXCEPTION_SUMMARY,
+                    "aria_expanded": event_card.locator(".log-row").get_attribute("aria-expanded"),
+                    "stack_line_count": event_card.locator(".event-stack-line").count(),
+                    "screenshot": "screenshots/exception-stack-context.png",
+                }
+                if any(browser_errors.values()):
+                    raise SmokeFailure("browser.no_errors")
+                browser_status = "passed"
             finally:
                 browser.close()
     except SmokeFailure:
+        browser_status = "failed"
         raise
     except Exception:
+        browser_status = "failed"
         raise SmokeFailure("browser.interaction") from None
     finally:
+        browser_checks["status"] = browser_status
+        save_json(artifact_dir / "browser-checks.json", browser_checks)
         save_json(artifact_dir / "browser-errors.json", browser_errors)
-
-    if any(browser_errors.values()):
-        raise SmokeFailure("browser.no_errors")
 
 
 def main() -> int:
