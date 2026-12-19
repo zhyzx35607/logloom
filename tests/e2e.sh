@@ -124,21 +124,31 @@ diagnostic_result="$("$binary" diagnostic-export "$diagnostic_json_log" "$diagno
   --output "$diagnostic_export" --query '诊断故障' --level ERROR \
   --from 2026-12-12T10:00:00Z --to 2026-12-12T10:00:03Z --before 1 --after 1 2>&1)"
 grep -Fq '命中 2 条' <<< "$diagnostic_result"
+grep -Fq '日志可能含敏感信息，未自动脱敏，请在分享前检查。' <<< "$diagnostic_result"
 python3 - "$diagnostic_export" "$diagnostic_json_log" "$diagnostic_text_log" <<'PY'
+import os
 import sys
 
 report_path, json_log, text_log = sys.argv[1:]
 with open(report_path, encoding='utf-8') as report_file:
     report = report_file.read()
-assert '- Query: `诊断故障`' in report, report
-assert '- Level: `ERROR`' in report, report
-assert '- From: `2026-12-12T10:00:00Z`' in report, report
-assert '- To: `2026-12-12T10:00:03Z`' in report, report
-assert '- Matched lines: 2' in report, report
-assert '- Context window: 1 before, 1 after' in report, report
-assert f'`{json_log}`' in report and f'`{text_log}`' in report, report
-assert report.count('### MATCH —') == 2, report
-assert report.count('### CONTEXT —') == 4, report
+assert report.startswith('# 日志诊断片段\n'), report
+assert '日志可能含敏感信息，未自动脱敏，请在分享前检查。' in report, report
+assert '- 查询 `诊断故障`' in report, report
+assert '- 级别 `ERROR`' in report, report
+assert '- 起始时间 `2026-12-12T10:00:00Z`' in report, report
+assert '- 结束时间 `2026-12-12T10:00:03Z`' in report, report
+assert '- 命中行数 2' in report, report
+assert '- 上下文窗口 前 1 行，后 1 行' in report, report
+json_name, text_name = map(os.path.basename, (json_log, text_log))
+assert f'- 来源文件 `{json_name}`、`{text_name}`\n' in report, report
+assert json_log not in report and text_log not in report, report
+assert report.count('\n#### 命中 —') == 2, report
+assert report.count('\n#### 上下文 —') == 4, report
+for source in (json_name, text_name):
+    assert f'### 来源 `{source}`\n' in report, report
+    for number, kind in enumerate(('上下文', '命中', '上下文'), start=1):
+        assert f'#### {kind} — `{source}`:{number}\n' in report, report
 for entry in ('json 命中', 'json 上下文前', 'json 上下文后',
               'text 命中', 'text 上下文前', 'text 上下文后'):
     assert entry in report, (entry, report)
@@ -154,7 +164,7 @@ cmp "$diagnostic_export" "$diagnostic_export_repeat"
 reloaded_export="$("$binary" "$diagnostic_export" --check 2>&1)"
 grep -Fq '检查通过：读取' <<< "$reloaded_export"
 reloaded_context="$("$binary" context --file "$diagnostic_export" --line 1 --before 0 --after 100 2>&1)"
-for expected in 'Matched lines: 2' '### MATCH —' '### CONTEXT —' \
+for expected in '命中行数 2' '#### 命中 —' '#### 上下文 —' \
   'json 命中' 'json 上下文前' 'json 上下文后' 'text 命中' 'text 上下文前' 'text 上下文后'; do
   grep -Fq "$expected" <<< "$reloaded_context"
 done
@@ -650,12 +660,16 @@ try:
         assert response.headers.get_content_type() == 'text/markdown', response.headers
         assert 'attachment' in response.headers.get('Content-Disposition', '').lower(), response.headers
         http_export = response.read().decode('utf-8')
-    assert http_export.startswith('# Diagnostic Export\n'), http_export
-    assert '- Query: `诊断故障`' in http_export, http_export
-    assert '- Matched lines: 2' in http_export, http_export
-    assert '- Context window: 1 before, 1 after' in http_export, http_export
-    assert http_export.count('### MATCH —') == 2, http_export
-    assert http_export.count('### CONTEXT —') == 4, http_export
+    assert http_export.startswith('# 日志诊断片段\n'), http_export
+    assert '日志可能含敏感信息，未自动脱敏，请在分享前检查。' in http_export, http_export
+    assert '- 查询 `诊断故障`' in http_export, http_export
+    assert '- 命中行数 2' in http_export, http_export
+    assert '- 上下文窗口 前 1 行，后 1 行' in http_export, http_export
+    assert http_export.count('\n#### 命中 —') == 2, http_export
+    assert http_export.count('\n#### 上下文 —') == 4, http_export
+    for path in (diagnostic_json_log, diagnostic_text_log):
+        assert f'#### 命中 — `{os.path.basename(path)}`:2\n' in http_export, http_export
+        assert path not in http_export, http_export
     for expected in ('json 命中', 'json 上下文前', 'json 上下文后',
                      'text 命中', 'text 上下文前', 'text 上下文后'):
         assert expected in http_export, (expected, http_export)

@@ -1,0 +1,454 @@
+$ cargo fmt --check
+
+$ cargo test
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running unittests src/lib.rs (<TEMP>/debug/build/logloom/034e35a894e29df8/out/logloom-034e35a894e29df8)
+
+running 124 tests
+test context_window::tests::returns_requested_source_lines_and_requires_a_target ... ok
+test diagnostic_exports::tests::merges_overlapping_windows_per_source_without_crossing_boundaries ... ok
+test diagnostic_exports::tests::keeps_file_generations_separate_when_building_context ... ok
+test diagnostic_exports::tests::includes_context_when_entries_from_a_source_are_interleaved ... ok
+test diagnostic_exports::tests::export_entries_include_timestamp_and_service_metadata ... ok
+test diagnostic_exports::tests::markdown_reports_filters_windows_sources_and_raw_lines ... ok
+test diagnostic_exports::tests::ignores_duplicate_and_unknown_matching_ids ... ok
+test diagnostic_exports::tests::export_context_preserves_original_line_numbers ... ok
+test error_timeline::tests::aligns_negative_and_boundary_timestamps_to_epoch ... ok
+test diagnostic_exports::tests::renders_safe_source_names_and_empty_reports ... ok
+test error_timeline::tests::applies_service_filter_case_insensitively ... ok
+test error_timeline::tests::buckets_error_levels_and_preserves_chronological_records ... ok
+test error_timeline::tests::applies_source_level_and_inclusive_time_bounds ... ok
+test error_timeline::tests::rejects_a_zero_second_window ... ok
+test error_timeline::tests::keeps_unparseable_timestamps_separate_and_excludes_them_with_time_bounds ... ok
+test error_trend::tests::applies_level_and_inclusive_time_bounds ... ok
+test error_groups::tests::aggregate_timestamps_follow_chronology_not_input_order ... ok
+test error_groups::tests::group_match_is_exact_on_level_type_and_normalized_message ... ok
+test error_groups::tests::structured_exception_type_is_part_of_the_group_signature ... ok
+test error_trend::tests::builds_custom_epoch_buckets_and_ranks_normalized_errors ... ok
+test error_groups::tests::normalizes_explicit_request_numbers_but_preserves_business_numbers ... ok
+test event_timeline::tests::parses_window_units_and_rejects_invalid_windows ... ok
+test event_timeline::tests::applies_query_level_and_inclusive_time_filters_and_marks_bookmarks ... ok
+test event_timeline::tests::aggregates_out_of_order_entries_into_epoch_aligned_buckets ... ok
+test error_groups::tests::groups_only_error_levels_and_normalizes_identifiable_dynamic_values ... ok
+test error_trend::tests::retains_unparseable_timestamp_text_and_source_location ... ok
+test event_timeline::tests::preserves_all_bookmarks_that_cannot_be_bucketed ... ok
+test event_timeline::tests::reports_timestamped_entries_that_cannot_fit_an_epoch_bucket ... ok
+test event_timeline::tests::returns_an_empty_serializable_timeline_and_markdown_for_no_matches ... ok
+test event_timeline::tests::reports_missing_and_invalid_timestamps_only_without_time_bounds ... ok
+test event_timeline::tests::preserves_nonrepresentative_bookmarks_in_deterministic_time_order ... ok
+test error_trend::tests::handles_empty_results_and_rejects_zero_width ... ok
+test field_stats::tests::field_names_include_json_nested_and_text_key_value_fields ... ok
+test field_stats::tests::field_value_filter_preserves_recognition_when_no_values_match ... ok
+test field_stats::tests::field_stats_apply_source_and_inclusive_time_filters_before_grouping ... ok
+test field_stats::tests::field_values_are_grouped_with_counts_and_source_locations ... ok
+test filtered_log_export::tests::csv_has_header_when_empty ... ok
+test incident_brief::tests::reports_empty_and_all_untimestamped_results_in_chinese ... ok
+test filtered_log_export::tests::jsonl_serializes_full_entries_in_input_order ... ok
+test incident_brief::tests::renders_summary_and_time_sorted_records_with_safe_fences ... ok
+test filtered_log_export::tests::csv_escapes_delimiters_quotes_and_line_breaks ... ok
+test live_tail::tests::filtered_poll_returns_only_matching_new_records ... ok
+test live_tail::tests::emits_only_newline_terminated_lines_across_split_appends ... ok
+test log_bookmarks::tests::in_memory_store_does_not_require_a_path ... ok
+test log_bookmarks::tests::filters_bookmarks_by_level_case_insensitively ... ok
+test live_tail::tests::status_tracks_the_latest_poll_and_read_errors_preserve_cursor ... ok
+test live_tail::tests::detects_same_or_larger_replacement_by_file_identity ... ok
+test live_tail::tests::missing_path_is_transient_and_recovers_from_original_offset ... ok
+test log_bookmarks::tests::persists_and_filters_bookmark_context ... ok
+test error_groups::tests::representative_exception_type_uses_the_lowest_entry_id ... ok
+test log_bookmarks::tests::query_still_matches_note_content_and_source ... ok
+test log_bookmarks::tests::reads_legacy_array_and_fills_missing_fields ... ok
+test log_bookmarks::tests::upsert_and_remove_use_source_and_line_identity ... ok
+test log_comparison::tests::disabling_normalization_preserves_timestamp_number_and_case_differences ... ok
+test log_comparison::tests::occurrence_count_differences_are_added_or_removed_rows ... ok
+test log_comparison::tests::matches_same_timestamp_content_before_pairing_changes ... ok
+test log_comparison::tests::rejects_the_same_file_even_when_paths_use_different_spelling ... ok
+test log_comparison::tests::normalizes_timestamps_numbers_and_case ... ok
+test log_comparison::tests::error_window_comparison_rejects_invalid_and_reversed_windows ... ok
+test log_diff::tests::groups_variable_timestamp_case_whitespace_and_numbers ... ok
+test log_diff::tests::treats_a_level_change_as_distinct_patterns ... ok
+test log_comparison::tests::reports_all_row_kinds_and_locations ... ok
+test log_diff::tests::reports_added_removed_and_only_material_count_changes ... ok
+test log_comparison::tests::compares_error_fingerprints_inclusive_windows_and_preserves_locations ... ok
+test log_comparison::tests::error_window_comparison_keeps_distinct_fingerprints_with_delimiter_collisions ... ok
+test live_tail::tests::resets_offset_and_partial_data_after_truncation_without_reusing_line_numbers ... ok
+test log_level_insights::tests::applies_inclusive_time_bounds_and_keeps_peak_ids_navigable ... ok
+test log_level_insights::tests::counts_normalized_levels_for_the_selected_source ... ok
+test log_comparison::tests::compares_error_log_fingerprints_counts_and_timestamp_ranges ... ok
+test request_threads::tests::matches_exact_json_and_text_field_values_without_substrings ... ok
+test request_threads::tests::supports_colon_pairs_and_uses_only_parseable_timestamps_for_span ... ok
+test multiline_events::tests::python_chained_exceptions_remain_one_event ... ok
+test multiline_events::tests::separate_java_stacks_are_not_merged ... ok
+test request_timeline::tests::request_context_matches_exact_json_identifiers_and_sorts_by_time_then_source_line ... ok
+test request_timeline::tests::request_context_only_matches_exact_json_fields_not_aliases_or_text ... ok
+test request_timeline::tests::request_context_sorts_undated_entries_by_source_and_line ... ok
+test request_timeline::tests::request_context_matches_numeric_json_values_without_trimming_strings ... ok
+test request_trace_html::tests::attaches_adjacent_error_stack_and_escapes_its_full_text ... ok
+test request_trace_html::tests::renders_sorted_groups_raw_multiline_text_and_safe_controls ... ok
+test request_trace_html::tests::source_filename_handles_both_path_separators_and_empty_sources ... ok
+test request_trail::tests::extracts_a_custom_text_identifier ... ok
+test request_trail::tests::preserves_input_order_for_equal_and_unparseable_timestamps ... ok
+test request_trail::tests::serializes_service_names_for_events_from_multiple_sources ... ok
+test request_trail::tests::sorts_matching_json_events_and_keeps_undated_entries_separate ... ok
+test multiline_events::tests::java_exception_includes_causes_and_original_numbers ... ok
+test multiline_events::tests::python_traceback_keeps_lines_and_uses_final_summary ... ok
+test run_comparison::tests::groups_non_ascii_case_variants_together ... ok
+test saved_searches::tests::reads_legacy_searches_with_missing_conditions_and_q_alias ... ok
+test saved_searches::tests::rejects_empty_and_duplicate_names ... ok
+test saved_searches::tests::rejects_empty_filter_conditions_and_reports_legacy_empty_searches ... ok
+test saved_searches::tests::saved_search_runs_keyword_level_and_source_filters ... ok
+test saved_searches::tests::saves_and_replays_every_search_filter_condition ... ok
+test multiline_events::tests::timestamped_log_containing_exception_name_is_not_a_java_stack ... ok
+test run_comparison::tests::classifies_count_changes_and_keeps_locations ... ok
+test request_timeline::tests::explicit_identifier_kind_avoids_cross_kind_value_collisions ... ok
+test tests::context_stays_with_source_and_follows_source_line_order ... ok
+test tests::duplicate_source_lines_use_insertion_order_for_stable_windows ... ok
+test saved_searches::tests::saves_search_conditions_and_reopens_renamed_search ... ok
+test saved_searches::tests::treats_missing_and_empty_files_as_empty_stores ... ok
+test tests::plain_text_level_uses_the_first_level_marker ... ok
+test tests::search_filters_by_field_and_combines_search_conditions ... ok
+test tests::search_filters_by_source ... ok
+test tests::source_line_context_rejects_locations_reused_after_rotation ... ok
+test request_timeline::tests::sorts_events_calculates_known_intervals_and_separates_undated_records ... ok
+test tests::ordinary_text_does_not_block_key_value_parsing ... ok
+test time_navigation::tests::date_bounds_include_the_full_day_and_timestamp_edges ... ok
+test time_navigation::tests::rejects_non_finite_timestamps_and_signed_iso_components ... ok
+test time_navigation::tests::parses_iso_offsets_and_epoch_units ... ok
+test request_timeline::tests::extracts_nested_json_aliases_and_common_text_key_values ... ok
+test time_navigation::tests::search_excludes_json_entries_with_invalid_timestamps ... ok
+test tests::time_filters_exclude_undated_stack_frames_and_message_counts ... ok
+test time_navigation::tests::search_parses_split_date_and_time_timestamps ... ok
+test tests::context_counts_records_for_non_contiguous_lines_and_handles_boundaries ... ok
+test time_navigation::tests::search_uses_minute_bounds_and_parses_plain_epoch_timestamps ... ok
+test time_navigation::tests::timeline_uses_one_bucket_when_all_timestamps_match ... ok
+test time_navigation::tests::timeline_buckets_count_errors_and_keep_log_ids ... ok
+test time_navigation::tests::volume_timeline_uses_half_open_utc_edges_and_counts_each_error_record ... ok
+test time_navigation::tests::volume_timeline_reports_invalid_timestamps_separately_from_bucket_totals ... ok
+test volume_timeline::tests::distinguishes_missing_and_invalid_timestamps_with_and_without_buckets ... ok
+test request_timeline::tests::matches_exact_values_by_identifier_kind_without_scanning_json_messages ... ok
+test volume_timeline::tests::groups_by_minute_and_counts_levels_and_errors ... ok
+test volume_timeline::tests::parses_timestamp_values_with_existing_parser_rules ... ok
+test volume_timeline::tests::keeps_empty_hours_and_can_recommend_hour_for_long_ranges ... ok
+test run_comparison::tests::dynamic_fields_are_optional_and_other_numbers_stay_distinct ... ok
+
+test result: ok. 124 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running unittests src/main.rs (<TEMP>/debug/build/logloom/0a6a4e83060cbd56/out/logloom-0a6a4e83060cbd56)
+
+running 47 tests
+test cli::tests::bookmark_export_cannot_overwrite_store_or_source_log ... ok
+test cli::tests::bookmark_json_preserves_source_line_and_raw_log ... ok
+test cli::tests::error_summary_rejects_markdown_share ... ok
+test cli::tests::diagnostic_export_parser_rejects_invalid_ranges_and_context_counts ... ok
+test cli::tests::error_timeline_markdown_and_json_preserve_record_location_and_raw_log ... ok
+test cli::tests::error_context_matches_only_error_levels_and_applies_query ... ok
+test cli::tests::error_timeline_output_cannot_overwrite_an_input_log ... ok
+test cli::tests::error_timeline_timestamps_are_readable_utc ... ok
+test cli::tests::error_timeline_parser_rejects_invalid_options ... ok
+test cli::tests::error_trend_top_defaults_to_five_and_accepts_an_override ... ok
+test cli::tests::event_timeline_output_cannot_overwrite_an_input_log ... ok
+test cli::tests::event_timeline_output_cannot_overwrite_bookmark_store ... ok
+test cli::tests::event_timeline_parser_rejects_invalid_options ... ok
+test cli::tests::field_stats_output_cannot_overwrite_an_input_log ... ok
+test cli::tests::field_stats_parser_rejects_missing_fields_and_invalid_filters ... ok
+test cli::tests::field_stats_json_and_csv_export_counts_shares_and_source_locations ... ok
+test cli::tests::filtered_log_export_help_does_not_require_format ... ok
+test cli::tests::filtered_log_export_rejects_value_without_field ... ok
+test cli::tests::parses_bookmark_level_options_in_english_and_chinese ... ok
+test cli::tests::incident_brief_validates_filter_dependencies_and_time_range ... ok
+test cli::tests::incident_brief_output_cannot_replace_an_input_file ... ok
+test cli::tests::parses_bookmark_output_path_in_english_and_chinese ... ok
+test cli::tests::parses_diagnostic_export_filters_and_context_window ... ok
+test cli::tests::parses_error_context_options_and_defaults ... ok
+test cli::tests::parses_error_events_options_and_validates_time_bounds ... ok
+test cli::tests::parses_error_summary_share_as_an_explicit_option ... ok
+test cli::tests::parses_error_timeline_options_and_defaults ... ok
+test cli::tests::parses_event_timeline_options_and_defaults ... ok
+test cli::tests::parses_field_stats_options_and_defaults_to_json_stdout ... ok
+test cli::tests::parses_saved_search_chinese_filter_aliases ... ok
+test cli::tests::parses_filtered_log_export_field_filter_with_other_filters ... ok
+test cli::tests::parses_incident_brief_filters_and_aliases ... ok
+test cli::tests::parses_saved_search_filter_options ... ok
+test cli::tests::saved_search_parser_rejects_missing_values_and_unknown_options ... ok
+test tests::context_options_keep_zero_defaults_and_accept_both_spellings ... ok
+test tests::context_results_deduplicate_matches_and_sort_by_source_lines ... ok
+test tests::context_results_keep_sources_and_file_generations_separate ... ok
+test tests::tail_page_advances_cursor_without_skipping_rows ... ok
+test tests::tail_page_caps_results_at_one_thousand_and_reports_more_rows ... ok
+test tests::tailer_events_persist_until_matching_generation_is_acknowledged ... ok
+test tests::event_search_matches_selected_ids_from_non_root_event_lines ... ok
+test cli::tests::error_events_group_stacks_and_filter_standalone_errors ... ok
+test cli::tests::error_summary_markdown_keeps_raw_entries_without_share ... ok
+test cli::tests::error_summary_default_json_preserves_complete_report_and_raw_entries ... ok
+test tests::error_groups_are_aggregated_after_search_filters ... ok
+test cli::tests::error_summary_share_json_redacts_and_limits_samples ... ok
+test cli::tests::error_summary_html_is_always_sanitized ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/context_api.rs (<TEMP>/debug/build/logloom/15496ac5a7db59ac/out/context_api-15496ac5a7db59ac)
+
+running 4 tests
+test context_api_keeps_id_and_source_line_windows_with_their_source ... ok
+test diagnostic_export_intersects_selected_ids_with_query_and_source ... ok
+test error_group_query_filters_entries_before_aggregation_and_context_returns_original_lines ... ok
+test error_group_api_filters_and_exports_sanitized_json_and_html_reports ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/error_groups.rs (<TEMP>/debug/build/logloom/44bd0de3b10f6ce3/out/error_groups-44bd0de3b10f6ce3)
+
+running 5 tests
+test report_has_no_groups_when_there_are_no_error_level_entries ... ok
+test export_html_explains_when_no_entries_match_filters ... ok
+test groups_repeated_errors_with_counts_locations_and_original_entries ... ok
+test export_html_escapes_untrusted_text_and_is_a_static_chinese_report ... ok
+test export_keeps_aggregates_and_filters_but_redacts_secrets_and_raw_paths ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/request_trail_smoke.rs (<TEMP>/debug/build/logloom/3c1a5da5d397ac5f/out/request_trail_smoke-3c1a5da5d397ac5f)
+
+running 1 test
+test cli_builds_exact_request_trail_across_files_and_identifier_kinds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/run_comparison_smoke.rs (<TEMP>/debug/build/logloom/ed04090f7ce3be72/out/run_comparison_smoke-ed04090f7ce3be72)
+
+running 1 test
+test cli_compares_real_logs_and_can_disable_dynamic_field_normalization ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/trace_smoke.rs (<TEMP>/debug/build/logloom/08d1de088f2419c4/out/trace_smoke-08d1de088f2419c4)
+
+running 4 tests
+test trace_requires_request_id ... ok
+test trace_field_matches_nested_json_and_text_fields ... ok
+test trace_defaults_to_request_id_and_preserves_exact_matches ... ok
+test trace_supports_aliases_and_text_output ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests logloom
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+$ cargo clippy -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.27s
+
+$ cargo build --release
+    Finished `release` profile [optimized] target(s) in 0.26s
+
+$ python3 scripts/smoke_log_incident_brief.py target/release/logloom
+incident-brief 冒烟验证通过：数量、时间范围、级别统计、错误内容、位置、时间顺序及空结果提示均符合预期。
+
+$ python3 scripts/smoke_log_field_filter.py target/release/logloom
+字段筛选实跑验证通过：网页控件齐全，API 命中 1 条，JSONL 仅含匹配完整原始行。
+
+$ bash scripts/smoke_error_context_view.sh target/release/logloom
+Error context view smoke test passed.
+
+$ bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+--- 输入日志（原始行号）---
+     1	2026-12-17T10:00:00Z INFO ordinary-info-before-smoke: service started
+     2	2026-12-17T10:00:01Z ERROR standalone-error-smoke: database unavailable
+     3	2026-12-17T10:00:01Z ERROR adjacent-error-one-smoke: cache unavailable
+     4	2026-12-17T10:00:01Z ERROR adjacent-error-two-smoke: queue unavailable
+     5	2026-12-17T10:00:01Z INFO ordinary-info-separator-smoke: separating errors and traceback
+     6	2026-12-17T10:00:01Z ERROR early-time-filter-control-smoke: traceback-smoke-invalid-value
+     7	2026-12-17T10:00:02Z ERROR traceback-header-smoke: request failed
+     8	Traceback (most recent call last):
+     9	  File "/srv/worker.py", line 17, in parse
+    10	    return int(value)
+    11	  File "/srv/worker.py", line 8, in load
+    12	    return payload.strip()
+    13	ValueError: traceback-smoke-invalid-value
+    14	2026-12-17T10:00:02Z ERROR query-filter-control-smoke: unrelated failure
+    15	2026-12-17T10:00:02Z FATAL level-filter-control-smoke: traceback-smoke-invalid-value
+    16	2026-12-17T10:00:04Z ERROR time-filter-control-smoke: traceback-smoke-invalid-value
+    17	2026-12-17T10:00:03Z INFO ordinary-info-after-smoke: request completed
+--- 文件输入事件 ---
+错误事件（8 条）：
+
+<TEMP>/service.log:2 [ERROR] 2026-12-17T10:00:01Z ERROR standalone-error-smoke: database unavailable
+2026-12-17T10:00:01Z ERROR standalone-error-smoke: database unavailable
+
+<TEMP>/service.log:3 [ERROR] 2026-12-17T10:00:01Z ERROR adjacent-error-one-smoke: cache unavailable
+2026-12-17T10:00:01Z ERROR adjacent-error-one-smoke: cache unavailable
+
+<TEMP>/service.log:4 [ERROR] 2026-12-17T10:00:01Z ERROR adjacent-error-two-smoke: queue unavailable
+2026-12-17T10:00:01Z ERROR adjacent-error-two-smoke: queue unavailable
+
+<TEMP>/service.log:6 [ERROR] 2026-12-17T10:00:01Z ERROR early-time-filter-control-smoke: traceback-smoke-invalid-value
+2026-12-17T10:00:01Z ERROR early-time-filter-control-smoke: traceback-smoke-invalid-value
+
+<TEMP>/service.log:7-13 [ERROR] ValueError: traceback-smoke-invalid-value
+2026-12-17T10:00:02Z ERROR traceback-header-smoke: request failed
+Traceback (most recent call last):
+  File "/srv/worker.py", line 17, in parse
+    return int(value)
+  File "/srv/worker.py", line 8, in load
+    return payload.strip()
+ValueError: traceback-smoke-invalid-value
+
+<TEMP>/service.log:14 [ERROR] 2026-12-17T10:00:02Z ERROR query-filter-control-smoke: unrelated failure
+2026-12-17T10:00:02Z ERROR query-filter-control-smoke: unrelated failure
+
+<TEMP>/service.log:15 [FATAL] 2026-12-17T10:00:02Z FATAL level-filter-control-smoke: traceback-smoke-invalid-value
+2026-12-17T10:00:02Z FATAL level-filter-control-smoke: traceback-smoke-invalid-value
+
+<TEMP>/service.log:16 [ERROR] 2026-12-17T10:00:04Z ERROR time-filter-control-smoke: traceback-smoke-invalid-value
+2026-12-17T10:00:04Z ERROR time-filter-control-smoke: traceback-smoke-invalid-value
+--- 标准输入事件 ---
+错误事件（8 条）：
+
+stdin:2 [ERROR] 2026-12-17T10:00:01Z ERROR standalone-error-smoke: database unavailable
+2026-12-17T10:00:01Z ERROR standalone-error-smoke: database unavailable
+
+stdin:3 [ERROR] 2026-12-17T10:00:01Z ERROR adjacent-error-one-smoke: cache unavailable
+2026-12-17T10:00:01Z ERROR adjacent-error-one-smoke: cache unavailable
+
+stdin:4 [ERROR] 2026-12-17T10:00:01Z ERROR adjacent-error-two-smoke: queue unavailable
+2026-12-17T10:00:01Z ERROR adjacent-error-two-smoke: queue unavailable
+
+stdin:6 [ERROR] 2026-12-17T10:00:01Z ERROR early-time-filter-control-smoke: traceback-smoke-invalid-value
+2026-12-17T10:00:01Z ERROR early-time-filter-control-smoke: traceback-smoke-invalid-value
+
+stdin:7-13 [ERROR] ValueError: traceback-smoke-invalid-value
+2026-12-17T10:00:02Z ERROR traceback-header-smoke: request failed
+Traceback (most recent call last):
+  File "/srv/worker.py", line 17, in parse
+    return int(value)
+  File "/srv/worker.py", line 8, in load
+    return payload.strip()
+ValueError: traceback-smoke-invalid-value
+
+stdin:14 [ERROR] 2026-12-17T10:00:02Z ERROR query-filter-control-smoke: unrelated failure
+2026-12-17T10:00:02Z ERROR query-filter-control-smoke: unrelated failure
+
+stdin:15 [FATAL] 2026-12-17T10:00:02Z FATAL level-filter-control-smoke: traceback-smoke-invalid-value
+2026-12-17T10:00:02Z FATAL level-filter-control-smoke: traceback-smoke-invalid-value
+
+stdin:16 [ERROR] 2026-12-17T10:00:04Z ERROR time-filter-control-smoke: traceback-smoke-invalid-value
+2026-12-17T10:00:04Z ERROR time-filter-control-smoke: traceback-smoke-invalid-value
+--- 筛选事件（关键词、级别、起止时间）---
+错误事件（1 条）：
+
+<TEMP>/service.log:7-13 [ERROR] ValueError: traceback-smoke-invalid-value
+2026-12-17T10:00:02Z ERROR traceback-header-smoke: request failed
+Traceback (most recent call last):
+  File "/srv/worker.py", line 17, in parse
+    return int(value)
+  File "/srv/worker.py", line 8, in load
+    return payload.strip()
+ValueError: traceback-smoke-invalid-value
+--- 空结果 ---
+没有找到符合条件的错误事件。
+错误事件冒烟测试通过：堆栈分组、相邻独立错误、普通 INFO 排除、命令行筛选、标准输入、完整原文及顺序缩进定位、可读空结果。
+
+$ python3 scripts/smoke_log_query_recovery.py target/release/logloom
+日志查询恢复冒烟验证通过：文件与标准输入查询、错误事件和 JSONL 导出均保留预期原文及行号。
+
+$ sh scripts/smoke_error_timeline.sh target/release/logloom
++ <WORKSPACE>/target/release/logloom error-timeline <TEMP>/errors.jsonl --window 5m --format json
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 8 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 2 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 3 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 6 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 7 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 4 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom error-timeline <TEMP>/errors.jsonl --window 5m --format json --from 2024-01-01T10:00:01Z --to 2024-01-01T10:05:00Z
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 2 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 3 --before 1 --after 1
++ <WORKSPACE>/target/release/logloom context --file <TEMP>/errors.jsonl --line 6 --before 1 --after 1
+Error timeline smoke check passed: two buckets, inclusive bounds, and source context validated.
+
+$ bash scripts/smoke_field_stats.sh target/release/logloom
+Field statistics smoke test passed: API and CLI grouping, filters, exports, and source integrity.
+
+$ bash scripts/smoke_live_log_follow.sh target/release/logloom
+Captured live output:
+实时跟随已启动（按 Ctrl-C 停止）；只显示新增且匹配的完整行。来源与行号会保留。
+
+<TEMP>/application.log:3: ERROR live-follow-smoke-token appended match
+
+实时跟随已停止。日志文件未被修改。
+
+Live log follow smoke test passed.
+
+$ bash scripts/smoke_log_bookmarks.sh
+Log-bookmark smoke test passed.
+
+$ bash scripts/smoke_request_timeline.sh
+JSON 校验通过：乱序升序、同名字段精确匹配、无时间记录、来源行号及逐行原文。
+上下文校验通过：api.jsonl 第 1–3 行原文及第 3 行定位均正确。
+请求时间线冒烟验证通过：原始日志内容未被修改。
+
+$ bash scripts/smoke_event_timeline.sh
++ <TEMP>/debug/logloom event-timeline '<TEMP>/api service.jsonl' <TEMP>/worker.log --window 60s --level ERROR --query EVENT_TIMELINE_SMOKE_MARKER --from 2026-12-16T10:00:00Z --to 2026-12-16T10:01:59Z --format json
+CLI JSON passed: filtered hit counts, ordered buckets, source counts, representative raw row, and bookmark.
++ <TEMP>/debug/logloom event-timeline '<TEMP>/api service.jsonl' <TEMP>/worker.log --window 60s --level ERROR --query EVENT_TIMELINE_SMOKE_MARKER --from 2026-12-16T10:00:00Z --to 2026-12-16T10:01:59Z --format markdown
+CLI Markdown passed: report summary, source location, bookmark marker, and raw log.
++ <TEMP>/debug/logloom event-timeline '<TEMP>/api service.jsonl' <TEMP>/worker.log --window 60s --level ERROR --query EVENT_TIMELINE_SMOKE_MARKER --from 2026-12-16T10:00:00Z --to 2026-12-16T10:01:59Z --format json --output <TEMP>/timeline-export.json
+CLI export passed: JSON output file contains the expected filtered timeline.
++ <TEMP>/debug/logloom event-timeline '<TEMP>/api service.jsonl' <TEMP>/worker.log --window 60s --level WARN --query EVENT_TIMELINE_SMOKE_MARKER --json
+CLI filter passed: WARN-only selection returns the expected source line.
++ <TEMP>/debug/logloom '<TEMP>/api service.jsonl' <TEMP>/worker.log --follow --no-open
++ GET http://127.0.0.1:33111/api/event-timeline?window_seconds=60&q=EVENT_TIMELINE_SMOKE_MARKER&level=ERROR&from=2026-12-16T10%3A00%3A00Z&to=2026-12-16T10%3A01%3A59Z&format=json
++ GET http://127.0.0.1:33111/api/event-timeline?window_seconds=60&q=EVENT_TIMELINE_SMOKE_MARKER&level=ERROR&from=2026-12-16T10%3A00%3A00Z&to=2026-12-16T10%3A01%3A59Z&format=markdown
+HTTP format checks passed: JSON and Markdown payloads have matching content types and data.
+HTTP follow check passed: appending a matching worker row updates the timeline from 8 to 9 hits.
+Event timeline smoke test passed: CLI, HTTP formats, aggregation, filtering, bookmarked hits, follow updates, and expected fixture hashes.
+
+$ python3 scripts/smoke_log_context.py target/release/logloom
+log context smoke check passed
+
+$ bash scripts/smoke_result_context.sh
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+Result context HTTP smoke test passed.
+
+$ bash scripts/smoke_filtered_log_export.sh
+日志导出完成：命中 2 条，输出到 <TEMP>/filtered.jsonl
+日志导出完成：命中 2 条，输出到 <TEMP>/filtered.csv
+没有匹配的日志；已写入空导出文件：<TEMP>/empty.jsonl
+没有匹配的日志；已写入空导出文件：<TEMP>/empty.csv
+Filtered log export smoke test passed.
+
+$ bash scripts/smoke_log_range_export.sh
+日志时间范围与导出冒烟验证通过。
+
+$ python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
+筛选日志 CSV 导出实跑验证通过：筛选结果 1 条，CSV 字段、来源、行号与原文一致。
+
+$ python3 scripts/smoke_error_summary.py target/release/logloom
+PASS: boundary-inclusive cross-service grouping preserves Chinese messages and source lines
+PASS: --level ERROR keeps only the four in-range ERROR records
+PASS: --service api isolates API groups and locations
+PASS: Markdown output contains Chinese messages and original source locations
+error-summary smoke check passed
+
+$ bash scripts/smoke_log_filter_report.sh target/release/logloom
+JSON/HTML 报告、服务/级别/时间筛选、敏感值脱敏及空状态验证通过。
+Log filter report smoke test passed.
+
+$ bash scripts/smoke_error_trend_report.sh target/release/logloom
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1h --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1d --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 30m --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1h --level FATAL --from 2026-12-10T11:05:00Z --to 2026-12-10T11:05:00Z --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1h --level CRITICAL --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1h --from 2026-12-11 --to 2026-12-11 --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1h --level ERROR --from 2026-12-12 --to 2026-12-12 --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/empty.jsonl --window 1h --format json
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1h --top 2 --format table
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/errors.jsonl --window 1h --level ERROR --from 2026-12-12 --to 2026-12-12 --format table
++ <WORKSPACE>/target/release/logloom error-trend <TEMP>/empty.jsonl --window 1h --format table
+Error trend smoke check passed: windows, filters, rankings, JSON, table, and empty cases validated.
+
+$ bash tests/e2e.sh target/release/logloom
+日志可能含敏感信息，未自动脱敏，请在分享前检查。
+真实程序端到端检查通过：诊断导出筛选 2 条并保留前后文，重开和重复导出一致；123 条日志按 50/50/23 分页且网页资源未内嵌日志全文；常用搜索、实时日志、书签、上下文及日志对比均正常。

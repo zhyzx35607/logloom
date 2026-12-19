@@ -5,7 +5,7 @@
 
 use logloom::{
     context_window::context_for_line,
-    diagnostic_exports::{build_diagnostic_export, render_markdown},
+    diagnostic_exports::{build_diagnostic_export, render_markdown, SHARE_WARNING},
     error_groups::{
         error_group_export, error_group_report, render_error_group_export_html, ErrorGroupFilter,
         ErrorGroupReport,
@@ -3845,6 +3845,7 @@ fn run_diagnostic_export(args: &[String]) -> Result<(), String> {
         "诊断导出完成：命中 {hit_count} 条，输出到 {}",
         output.display()
     );
+    eprintln!("{SHARE_WARNING}");
     Ok(())
 }
 
@@ -3930,7 +3931,27 @@ fn parse_diagnostic_export_options(args: &[String]) -> Result<DiagnosticExportOp
 
 fn print_diagnostic_export_help() {
     println!(
-        "logloom diagnostic-export — 导出可分享的 Markdown 诊断报告\n\n用法：\n  logloom diagnostic-export <日志文件...> --output <路径> [选项]\n\n选项：\n  --output <路径>     指定 Markdown 输出文件（兼容 -o）\n  --query <关键词>    只导出匹配关键词的日志（兼容 -q）\n  --level <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选\n  --from <时间>       筛选此时间及之后的日志\n  --to <时间>         筛选此时间及之前的日志\n  --before <N>        每条命中日志包含此前上下文行数，默认 3\n  --after <N>         每条命中日志包含此后上下文行数，默认 3\n  -h, --help          显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。\n\n示例：\n  logloom diagnostic-export ./app.log ./worker.log --output ./incident.md --query '连接超时' --level ERROR --before 5 --after 2"
+        "logloom diagnostic-export — 导出带上下文的 Markdown 诊断报告
+
+用法：
+  logloom diagnostic-export <日志文件...> --output <路径> [选项]
+  logloom 导出诊断 <日志文件...> --output <路径> [选项]
+
+选项：
+  --output <路径>     指定 Markdown 输出文件（兼容 -o）
+  --query <关键词>    按关键词查找命中行（兼容 -q）
+  --level <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选
+  --from <时间>       筛选此时间及之后的日志
+  --to <时间>         筛选此时间及之前的日志
+  --before <N>        每条命中前的上下文行数，默认 3
+  --after <N>         每条命中后的上下文行数，默认 3
+  -h, --help          显示此帮助
+
+报告包含命中行及同一来源的前后文。时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。
+{SHARE_WARNING}
+
+示例：
+  logloom diagnostic-export ./app.log ./worker.log --output ./incident.md --query '连接超时' --level ERROR --before 5 --after 2"
     );
 }
 

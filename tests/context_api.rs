@@ -192,6 +192,83 @@ fn context_api_keeps_id_and_source_line_windows_with_their_source() {
 }
 
 #[test]
+fn diagnostic_export_intersects_selected_ids_with_query_and_source() {
+    let logs = TempLogs::new();
+    let api_lines = ["INFO API startup", "ERROR timeout at API boundary"];
+    let worker_lines = [
+        "ERROR timeout first selected worker line",
+        "INFO first worker neighbor",
+        "ERROR timeout unselected worker line",
+        "ERROR unrelated selected worker line",
+        "INFO final worker neighbor",
+        "ERROR timeout final selected worker line",
+    ];
+    fs::write(&logs.api_path, api_lines.join("\n")).expect("写入 API 导出测试日志");
+    fs::write(&logs.worker_path, worker_lines.join("\n")).expect("写入 worker 导出测试日志");
+    let server = RunningServer::start(&[&logs.api_path, &logs.worker_path]);
+    let encoded_source = logs
+        .worker_path
+        .to_string_lossy()
+        .bytes()
+        .map(|byte| format!("%{byte:02X}"))
+        .collect::<String>();
+    let path = format!("/api/diagnostic-export?q=timeout&source={encoded_source}&before=1&after=1");
+
+    let (status, body) = server.get(&format!("{path}&ids=1,2,3,5,7"));
+    assert_eq!(status, 200, "导出选中日志：{body}");
+    assert!(body.contains("- 查询 `timeout`\n"), "{body}");
+    assert!(body.contains("- 来源筛选 `worker.log`\n"), "{body}");
+    assert!(body.contains("- 命中行数 2\n"), "{body}");
+    assert!(body.contains("- 上下文窗口 前 1 行，后 1 行\n"), "{body}");
+    assert!(
+        !body.contains(logs.directory.to_string_lossy().as_ref()),
+        "{body}"
+    );
+    let headings = body
+        .lines()
+        .filter(|line| line.starts_with("#### "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        headings,
+        [
+            "#### 命中 — `worker.log`:1",
+            "#### 上下文 — `worker.log`:2",
+            "#### 上下文 — `worker.log`:5",
+            "#### 命中 — `worker.log`:6",
+        ],
+        "{body}"
+    );
+    for line in [
+        worker_lines[0],
+        worker_lines[1],
+        worker_lines[4],
+        worker_lines[5],
+    ] {
+        assert!(
+            body.lines().any(|row| row == line),
+            "缺少原始日志 {line}：{body}"
+        );
+    }
+    for line in api_lines.iter().chain(&worker_lines[2..4]) {
+        assert!(!body.contains(line), "导出包含范围外日志 {line}：{body}");
+    }
+
+    let (status, body) = server.get(&format!("{path}&ids=1,5"));
+    assert_eq!(status, 200, "导出空交集：{body}");
+    assert!(body.contains("- 命中行数 0\n"), "{body}");
+    assert!(body.contains("没有匹配的日志。"), "{body}");
+    assert!(
+        !body.lines().any(|line| line.starts_with("#### ")),
+        "{body}"
+    );
+
+    for invalid_window in ["before=101", "after=invalid"] {
+        let (status, body) = server.get(&format!("/api/diagnostic-export?{invalid_window}"));
+        assert_eq!(status, 400, "无效前后文窗口 {invalid_window}：{body}");
+    }
+}
+
+#[test]
 fn error_group_query_filters_entries_before_aggregation_and_context_returns_original_lines() {
     let logs = TempLogs::new();
     fs::write(
@@ -268,6 +345,39 @@ fn error_group_query_filters_entries_before_aggregation_and_context_returns_orig
     assert_eq!(entries[0]["raw"], "{\"timestamp\":\"2026-12-14T10:00:02Z\",\"level\":\"INFO\",\"msg\":\"request_id=req-102 completed\",\"service\":\"api\"}");
     assert_eq!(entries[1]["raw"], "{\"timestamp\":\"2026-12-14T10:00:03Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-102 failed for item 41\",\"service\":\"api\"}");
     assert_eq!(entries[2]["raw"], "{\"timestamp\":\"2026-12-14T10:00:04Z\",\"level\":\"ERROR\",\"msg\":\"ValueError: request_id=req-103 failed for item 42\",\"service\":\"api\"}");
+
+    let (status, markdown) = server.get(concat!(
+        "/api/diagnostic-export?q=failed&error_level=ERROR",
+        "&error_message=valueerror%3A+request_id%3D%3Crequest_id%3E+failed+for+item+41",
+        "&ids=1,4,5&before=0&after=0",
+    ));
+    assert_eq!(status, 200, "导出错误分组查询：{markdown}");
+    assert!(markdown.contains("- 错误分组级别 `ERROR`\n"), "{markdown}");
+    assert!(
+        markdown
+            .contains("- 错误分组消息 `valueerror: request_id=<request_id> failed for item 41`\n"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("- 命中行数 2\n"), "{markdown}");
+    let headings = markdown
+        .lines()
+        .filter(|line| line.starts_with("#### "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        headings,
+        ["#### 命中 — `api.log`:2", "#### 命中 — `worker.log`:1"],
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("request_id=req-101 failed for item 41"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("request_id=req-201 failed for item 41"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains("req-102"), "{markdown}");
+    assert!(!markdown.contains("req-103"), "{markdown}");
 }
 
 #[test]

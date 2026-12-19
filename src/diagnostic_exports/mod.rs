@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{LogEntry, LogStore, SearchFilter};
 
+pub const SHARE_WARNING: &str = "日志可能含敏感信息，未自动脱敏，请在分享前检查。";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiagnosticConditions {
     pub query: String,
@@ -12,6 +14,8 @@ pub struct DiagnosticConditions {
     pub field: Option<String>,
     pub value: Option<String>,
     pub summary: Option<String>,
+    pub error_level: Option<String>,
+    pub error_message: Option<String>,
     pub untimestamped_only: bool,
 }
 
@@ -51,7 +55,6 @@ pub fn build_diagnostic_export_from_ids(
     before: usize,
     after: usize,
 ) -> DiagnosticExport {
-    let matched_count = matching_ids.len();
     let matching_ids = matching_ids.into_iter().collect::<HashSet<_>>();
     let mut included = vec![false; store.entries.len()];
     let mut matched = vec![false; store.entries.len()];
@@ -73,11 +76,30 @@ pub fn build_diagnostic_export_from_ids(
         }
     }
 
-    let entries = store
+    let matched_count = matched.iter().filter(|matched| **matched).count();
+    let mut selected_entries = store
         .entries
         .iter()
         .enumerate()
         .filter(|(index, _)| included[*index])
+        .collect::<Vec<_>>();
+    let mut source_order = HashMap::new();
+    for (_, entry) in &selected_entries {
+        let position = source_order.len();
+        source_order
+            .entry(entry.source.as_str())
+            .or_insert(position);
+    }
+    selected_entries.sort_by_key(|(_, entry)| {
+        (
+            source_order[entry.source.as_str()],
+            entry.file_generation,
+            entry.line_number,
+            entry.id,
+        )
+    });
+    let entries = selected_entries
+        .into_iter()
         .map(|(index, entry)| DiagnosticExportEntry {
             source: entry.source.clone(),
             line_number: entry.line_number,
@@ -105,6 +127,8 @@ pub fn build_diagnostic_export_from_ids(
             field: filter.field.clone(),
             value: filter.value.clone(),
             summary: None,
+            error_level: None,
+            error_message: None,
             untimestamped_only: false,
         },
         matched_count,
@@ -117,90 +141,171 @@ pub fn build_diagnostic_export_from_ids(
 
 pub fn render_markdown(export: &DiagnosticExport) -> String {
     let conditions = &export.conditions;
-    let mut markdown = String::from("# Diagnostic Export\n\n## Conditions\n");
-    markdown.push_str(&format!("- Query: {}\n", markdown_code(&conditions.query)));
+    let source_names = source_names(export);
+    let source_filter = conditions
+        .source
+        .as_deref()
+        .map(|source| source_names[source].as_str());
+    let mut markdown = format!("# 日志诊断片段\n\n{SHARE_WARNING}\n\n## 筛选条件\n\n");
     markdown.push_str(&format!(
-        "- Level: {}\n",
+        "- 查询 {}\n",
+        optional_markdown_code(Some(&conditions.query))
+    ));
+    markdown.push_str(&format!(
+        "- 级别 {}\n",
         optional_markdown_code(conditions.level.as_deref())
     ));
     markdown.push_str(&format!(
-        "- Source filter: {}\n",
-        optional_markdown_code(conditions.source.as_deref())
+        "- 来源筛选 {}\n",
+        optional_markdown_code(source_filter)
     ));
     markdown.push_str(&format!(
-        "- From: {}\n",
+        "- 起始时间 {}\n",
         optional_markdown_code(conditions.from.as_deref())
     ));
     markdown.push_str(&format!(
-        "- To: {}\n",
+        "- 结束时间 {}\n",
         optional_markdown_code(conditions.to.as_deref())
     ));
     markdown.push_str(&format!(
-        "- Field: {}\n",
+        "- 字段 {}\n",
         optional_markdown_code(conditions.field.as_deref())
     ));
     markdown.push_str(&format!(
-        "- Value: {}\n",
+        "- 字段值 {}\n",
         optional_markdown_code(conditions.value.as_deref())
     ));
     markdown.push_str(&format!(
-        "- Exception summary: {}\n",
+        "- 异常摘要 {}\n",
         optional_markdown_code(conditions.summary.as_deref())
     ));
     markdown.push_str(&format!(
-        "- Untimestamped only: {}\n",
+        "- 错误分组级别 {}\n",
+        optional_markdown_code(conditions.error_level.as_deref())
+    ));
+    markdown.push_str(&format!(
+        "- 错误分组消息 {}\n",
+        optional_markdown_code(conditions.error_message.as_deref())
+    ));
+    markdown.push_str(&format!(
+        "- 仅无时间戳 {}\n",
         if conditions.untimestamped_only {
-            "yes"
+            "是"
         } else {
-            "no"
+            "否"
         }
     ));
+    markdown.push_str("\n## 摘要\n\n");
+    markdown.push_str(&format!("- 命中行数 {}\n", export.matched_count));
     markdown.push_str(&format!(
-        "- Time range: {} to {}\n\n",
-        optional_markdown_code(conditions.from.as_deref()),
-        optional_markdown_code(conditions.to.as_deref())
-    ));
-    markdown.push_str("## Summary\n");
-    markdown.push_str(&format!("- Matched lines: {}\n", export.matched_count));
-    markdown.push_str(&format!(
-        "- Context window: {} before, {} after\n",
+        "- 上下文窗口 前 {} 行，后 {} 行\n",
         export.before, export.after
     ));
-    markdown.push_str("- Source files: ");
+    markdown.push_str("- 来源文件 ");
     if export.sources.is_empty() {
-        markdown.push_str("none\n");
+        markdown.push_str("无\n");
     } else {
         markdown.push_str(
             &export
                 .sources
                 .iter()
-                .map(|source| markdown_code(source))
+                .map(|source| markdown_code(&source_names[source.as_str()]))
                 .collect::<Vec<_>>()
-                .join(", "),
+                .join("、"),
         );
         markdown.push('\n');
     }
 
-    markdown.push_str("\n## Entries\n");
+    markdown.push_str("\n## 日志片段\n");
+    if export.entries.is_empty() {
+        markdown.push_str("\n没有匹配的日志。\n");
+    }
+    let mut groups = Vec::<(&str, Vec<&DiagnosticExportEntry>)>::new();
+    let mut group_indexes = HashMap::new();
     for entry in &export.entries {
-        let kind = if entry.matched { "MATCH" } else { "CONTEXT" };
-        markdown.push_str(&format!(
-            "\n### {kind} — {}:{}\n\n",
-            markdown_code(&entry.source),
-            entry.line_number
-        ));
-        markdown.push_str(&format!(
-            "- Timestamp: {}\n",
-            optional_markdown_code(entry.timestamp.as_deref())
-        ));
-        markdown.push_str(&format!(
-            "- Service: {}\n\n",
-            optional_markdown_code(entry.service.as_deref())
-        ));
-        markdown.push_str(&fenced_raw(&entry.raw));
-        markdown.push('\n');
+        let next_index = groups.len();
+        let index = *group_indexes
+            .entry(entry.source.as_str())
+            .or_insert(next_index);
+        if index == groups.len() {
+            groups.push((&entry.source, Vec::new()));
+        }
+        groups[index].1.push(entry);
+    }
+    for (source, entries) in groups {
+        let source = markdown_code(&source_names[source]);
+        markdown.push_str(&format!("\n### 来源 {source}\n"));
+        for entry in entries {
+            let kind = if entry.matched { "命中" } else { "上下文" };
+            markdown.push_str(&format!(
+                "\n#### {kind} — {source}:{}\n\n",
+                entry.line_number
+            ));
+            markdown.push_str(&format!(
+                "- 时间戳 {}\n",
+                optional_markdown_code(entry.timestamp.as_deref())
+            ));
+            markdown.push_str(&format!(
+                "- 服务 {}\n\n",
+                optional_markdown_code(entry.service.as_deref())
+            ));
+            markdown.push_str(&fenced_raw(&entry.raw));
+            markdown.push('\n');
+        }
     }
     markdown
+}
+
+fn source_names(export: &DiagnosticExport) -> HashMap<&str, String> {
+    let mut names = HashMap::new();
+    let mut used_names = HashSet::new();
+    for source in export
+        .sources
+        .iter()
+        .chain(export.entries.iter().map(|entry| &entry.source))
+        .chain(export.conditions.source.iter())
+    {
+        if names.contains_key(source.as_str()) {
+            continue;
+        }
+        let base_name = safe_source_name(source);
+        let mut name = base_name.clone();
+        let mut suffix = 2;
+        while !used_names.insert(name.clone()) {
+            name = format!("{base_name}（{suffix}）");
+            suffix += 1;
+        }
+        names.insert(source.as_str(), name);
+    }
+    names
+}
+
+fn safe_source_name(source: &str) -> String {
+    let has_drive =
+        source.as_bytes().get(1) == Some(&b':') && source.as_bytes()[0].is_ascii_alphabetic();
+    let name = if source.starts_with(['/', '\\']) || has_drive {
+        source
+            .rsplit(['/', '\\'])
+            .find(|part| !part.is_empty())
+            .unwrap_or("")
+    } else {
+        source
+    };
+    let name = name
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    if name.trim().is_empty() {
+        "未知来源".to_string()
+    } else {
+        name.trim().to_string()
+    }
 }
 
 fn service_for_entry(entry: &LogEntry) -> Option<String> {
@@ -217,11 +322,13 @@ fn service_for_entry(entry: &LogEntry) -> Option<String> {
 
 fn optional_markdown_code(value: Option<&str>) -> String {
     value
+        .filter(|value| !value.is_empty())
         .map(markdown_code)
-        .unwrap_or_else(|| "none".to_string())
+        .unwrap_or_else(|| "无".to_string())
 }
 
 fn markdown_code(value: &str) -> String {
+    let value = value.replace(['\r', '\n'], " ");
     let longest_backtick_run = value
         .split(|character| character != '`')
         .map(str::len)
@@ -342,13 +449,13 @@ mod tests {
         );
         let markdown = render_markdown(&export);
 
-        assert!(markdown.contains("Time range:"));
-        assert!(markdown.contains("Matched lines: 1"));
-        assert!(markdown.contains("Context window: 1 before, 0 after"));
+        assert!(markdown.contains("起始时间 `2026-12-13`"));
+        assert!(markdown.contains("- 命中行数 1"));
+        assert!(markdown.contains("- 上下文窗口 前 1 行，后 0 行"));
         assert!(markdown.contains("`api.log`"));
-        assert!(markdown.contains("### MATCH — `api.log`:2"));
+        assert!(markdown.contains("#### 命中 — `api.log`:2"));
         assert!(markdown.contains("2026-12-13T00:00:00Z ERROR details contain ```"));
-        assert!(markdown.contains("### CONTEXT — `api.log`:1"));
+        assert!(markdown.contains("#### 上下文 — `api.log`:1"));
     }
 
     #[test]
@@ -408,10 +515,10 @@ mod tests {
         );
 
         let markdown = render_markdown(&export);
-        assert!(markdown.contains("- Timestamp: `2026-12-15T10:00:01Z`"));
-        assert!(markdown.contains("- Service: `worker`"));
-        assert!(markdown.contains("- Timestamp: none"));
-        assert!(markdown.contains("- Service: none"));
+        assert!(markdown.contains("- 时间戳 `2026-12-15T10:00:01Z`"));
+        assert!(markdown.contains("- 服务 `worker`"));
+        assert!(markdown.contains("- 时间戳 无"));
+        assert!(markdown.contains("- 服务 无"));
     }
 
     #[test]
@@ -438,6 +545,89 @@ mod tests {
                 .map(|entry| entry.line_number)
                 .collect::<Vec<_>>(),
             vec![2, 7, 100]
+        );
+    }
+
+    #[test]
+    fn ignores_duplicate_and_unknown_matching_ids() {
+        let mut store = LogStore::new();
+        store.append_line("api.log", 1, "INFO before");
+        store.append_line("api.log", 2, "ERROR target");
+        store.append_line("api.log", 3, "INFO after");
+
+        let export = super::build_diagnostic_export_from_ids(
+            &store,
+            &SearchFilter::default(),
+            vec![1, 1, 999],
+            0,
+            0,
+        );
+
+        assert_eq!(export.matched_count, 1);
+        assert_eq!(export.entries.len(), 1);
+        assert!(export.entries[0].matched);
+    }
+
+    #[test]
+    fn renders_safe_source_names_and_empty_reports() {
+        let mut store = LogStore::new();
+        store.append_line("/var/log/api.log", 4, "ERROR absolute");
+        store.append_line("/other/api.log", 9, "ERROR second");
+        let filter = SearchFilter {
+            query: "ERROR".to_string(),
+            ..SearchFilter::default()
+        };
+
+        let markdown = render_markdown(&build_diagnostic_export(&store, &filter, 0, 0));
+        assert!(markdown.contains("### 来源 `api.log`"));
+        assert!(markdown.contains("### 来源 `api.log（2）`"));
+        assert!(!markdown.contains("/var/log/"));
+        assert!(!markdown.contains("/other/"));
+
+        let empty = render_markdown(&build_diagnostic_export(
+            &store,
+            &SearchFilter {
+                query: "missing".to_string(),
+                ..SearchFilter::default()
+            },
+            0,
+            0,
+        ));
+        assert!(empty.contains("没有匹配的日志。"));
+    }
+
+    #[test]
+    fn keeps_file_generations_separate_when_building_context() {
+        let mut store = LogStore::new();
+        store.append_line_in_generation("api.log", 1, 1, "INFO generation one");
+        store.append_line_in_generation("api.log", 2, 1, "ERROR generation one");
+        store.append_line_in_generation("api.log", 1, 2, "INFO generation two");
+        store.append_line_in_generation("api.log", 2, 2, "ERROR generation two");
+
+        let export = build_diagnostic_export(
+            &store,
+            &SearchFilter {
+                query: "ERROR".to_string(),
+                ..SearchFilter::default()
+            },
+            1,
+            0,
+        );
+
+        assert_eq!(export.matched_count, 2);
+        assert_eq!(export.entries.len(), 4);
+        assert_eq!(
+            export
+                .entries
+                .iter()
+                .map(|entry| entry.raw.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "INFO generation one",
+                "ERROR generation one",
+                "INFO generation two",
+                "ERROR generation two",
+            ]
         );
     }
 }
