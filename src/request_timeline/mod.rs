@@ -102,6 +102,51 @@ pub fn build_request_timeline_for(
     build_timeline(store, &identifier.value, Some(&identifier.kind))
 }
 
+pub fn render_request_timeline_markdown(timeline: &RequestTimeline) -> String {
+    let mut markdown = format!(
+        "# Request timeline\n\nRequest ID: {}\n\n## Events\n\n",
+        timeline.request_id
+    );
+
+    for (index, event) in timeline
+        .events
+        .iter()
+        .chain(&timeline.undated_events)
+        .enumerate()
+    {
+        let timestamp = event.timestamp.as_deref().unwrap_or("[no timestamp]");
+        markdown.push_str(&format!(
+            "### Event {}\n\n- Timestamp: {}\n- Source path: {}\n- Line number: {}\n- Raw log line:\n\n",
+            index + 1,
+            timestamp,
+            event.source,
+            event.line_number
+        ));
+
+        let longest_backtick_run = event
+            .raw
+            .chars()
+            .fold((0, 0), |(longest, current), character| {
+                if character == '`' {
+                    let current = current + 1;
+                    (longest.max(current), current)
+                } else {
+                    (longest, 0)
+                }
+            })
+            .0;
+        let fence = "`".repeat(longest_backtick_run.max(2) + 1);
+        markdown.push_str(&format!("{fence}text\n"));
+        markdown.push_str(&event.raw);
+        if !event.raw.ends_with('\n') {
+            markdown.push('\n');
+        }
+        markdown.push_str(&format!("{fence}\n\n"));
+    }
+
+    markdown
+}
+
 pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -> RequestContext {
     let mut entries: Vec<RequestContextEntry> = store
         .entries
@@ -257,8 +302,8 @@ fn text_identifier_regex() -> &'static Regex {
 mod tests {
     use super::{
         build_request_context, build_request_timeline, build_request_timeline_for,
-        extract_request_identifiers, RequestContextSortOrder, RequestIdentifier,
-        RequestIdentifierKind,
+        extract_request_identifiers, render_request_timeline_markdown, RequestContextSortOrder,
+        RequestIdentifier, RequestIdentifierKind,
     };
     use crate::LogStore;
 
@@ -577,5 +622,30 @@ mod tests {
                 (0, "worker.log", 9)
             ]
         );
+    }
+
+    #[test]
+    fn renders_request_timeline_markdown_with_duplicates_and_exact_raw_lines() {
+        let mut store = LogStore::new();
+        let raw = "2026-12-10T10:00:00Z INFO request_id=r-7 payload=```";
+        store.append_line("/var/log/api.log", 42, raw);
+        store.append_line("/var/log/api.log", 42, raw);
+        store.append_line("/var/log/worker.log", 8, "INFO request_id=r-7 queued");
+
+        let timeline = build_request_timeline(&store, "r-7");
+        let original_timeline = timeline.clone();
+        let markdown = render_request_timeline_markdown(&timeline);
+
+        assert!(markdown.contains("Request ID: r-7"));
+        assert_eq!(markdown.matches("### Event ").count(), 3);
+        assert_eq!(markdown.matches(raw).count(), 2);
+        assert!(markdown.contains(&format!("````text\n{raw}\n````")));
+        assert!(markdown.contains("Timestamp: 2026-12-10T10:00:00Z"));
+        assert!(markdown.contains("Timestamp: [no timestamp]"));
+        assert!(markdown.contains("Source path: /var/log/api.log"));
+        assert!(markdown.contains("Line number: 42"));
+        assert!(markdown.contains("Source path: /var/log/worker.log"));
+        assert!(markdown.contains("Line number: 8"));
+        assert_eq!(timeline, original_timeline);
     }
 }
