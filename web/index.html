@@ -19,6 +19,7 @@
           <button id="logs-nav" class="side-nav-item active" type="button"><span aria-hidden="true">▤</span><span>日志分析</span></button>
           <button id="event-timeline-nav" class="side-nav-item" type="button"><span aria-hidden="true">◷</span><span>事件时间线</span></button>
           <button id="error-timeline-nav" class="side-nav-item" type="button"><span aria-hidden="true">⚠</span><span>错误时间线</span></button>
+          <button id="time-window-context-nav" class="side-nav-item" type="button"><span aria-hidden="true">↔</span><span>时间窗口上下文</span></button>
           <button id="compare-nav" class="side-nav-item" type="button"><span aria-hidden="true">⇄</span><span>日志对比</span></button>
           <button id="bookmarks-nav" class="side-nav-item" type="button"><span aria-hidden="true">★</span><span>排查线索</span><span id="bookmark-total" class="side-nav-count">0</span></button>
         </nav>
@@ -266,6 +267,21 @@
               <p id="error-timeline-status" class="error-timeline-status" role="status" aria-live="polite">仅显示 ERROR、FATAL 和 CRITICAL 日志，并按固定时间窗口分桶。</p>
             </div>
             <div id="error-timeline-buckets" class="error-timeline-buckets" aria-live="polite"></div>
+          </section>
+
+          <section id="time-window-context-view" class="time-window-context-view" aria-label="时间窗口上下文" hidden>
+            <form id="time-window-context-form" class="time-window-context-form">
+              <label class="filter-control"><span>开始时间</span><input id="time-window-context-from" type="datetime-local" step="any" required /></label>
+              <label class="filter-control"><span>结束时间</span><input id="time-window-context-to" type="datetime-local" step="any" required /></label>
+              <label class="filter-control"><span>前文行数</span><input id="time-window-context-before" type="number" min="0" max="100" step="1" value="5" required /></label>
+              <label class="filter-control"><span>后文行数</span><input id="time-window-context-after" type="number" min="0" max="100" step="1" value="5" required /></label>
+              <div class="time-window-context-actions"><button class="button button-tail" type="submit">查询时间窗口</button><button id="time-window-context-reset" class="reset-button" type="button">重置</button></div>
+            </form>
+            <div class="time-window-context-toolbar">
+              <p id="time-window-context-status" class="time-window-context-status" role="status" aria-live="polite">选择起止时间，查看命中日志及其来源文件上下文。</p>
+              <button id="time-window-context-export" class="button button-secondary" type="button" disabled>导出 Markdown</button>
+            </div>
+            <div id="time-window-context-entries" class="time-window-context-entries" aria-live="polite"></div>
           </section>
 
           <section id="bookmarks-view" class="bookmarks-view" aria-label="排查线索" hidden>

@@ -7,6 +7,7 @@
   const startOnCompare = initialParams.get('compare') === '1';
   const startOnEventTimeline = initialParams.get('event_timeline') === '1';
   const startOnErrorTimeline = initialParams.get('error_timeline') === '1';
+  const startOnTimeWindowContext = initialParams.get('time_window_context') === '1';
   const initialErrorGroup = initialParams.has('error_level') && initialParams.has('error_message')
     ? { level: initialParams.get('error_level') || '', message: initialParams.get('error_message') || '' }
     : null;
@@ -103,6 +104,9 @@
     errorTimelineParams: '',
     errorTimelineDirty: false,
     errorTimelineRefreshTimer: null,
+    timeWindowContextReport: null,
+    timeWindowContextVersion: 0,
+    timeWindowContextParams: '',
   };
 
   const elements = {
@@ -219,6 +223,17 @@
     errorTimelineReset: document.querySelector('#error-timeline-reset'),
     errorTimelineStatus: document.querySelector('#error-timeline-status'),
     errorTimelineBuckets: document.querySelector('#error-timeline-buckets'),
+    timeWindowContextNav: document.querySelector('#time-window-context-nav'),
+    timeWindowContextView: document.querySelector('#time-window-context-view'),
+    timeWindowContextForm: document.querySelector('#time-window-context-form'),
+    timeWindowContextFrom: document.querySelector('#time-window-context-from'),
+    timeWindowContextTo: document.querySelector('#time-window-context-to'),
+    timeWindowContextBefore: document.querySelector('#time-window-context-before'),
+    timeWindowContextAfter: document.querySelector('#time-window-context-after'),
+    timeWindowContextReset: document.querySelector('#time-window-context-reset'),
+    timeWindowContextStatus: document.querySelector('#time-window-context-status'),
+    timeWindowContextEntries: document.querySelector('#time-window-context-entries'),
+    timeWindowContextExport: document.querySelector('#time-window-context-export'),
     bookmarkTotal: document.querySelector('#bookmark-total'),
     bookmarkQuery: document.querySelector('#bookmark-query'),
     bookmarkSource: document.querySelector('#bookmark-source'),
@@ -2700,6 +2715,95 @@
     }
   }
 
+  function timeWindowContextParams() {
+    const from = localTimeToUtc(elements.timeWindowContextFrom.value);
+    const to = localTimeToUtc(elements.timeWindowContextTo.value, true);
+    const before = Number(elements.timeWindowContextBefore.value);
+    const after = Number(elements.timeWindowContextAfter.value);
+    if (!from || !to || !Number.isInteger(before) || before < 0 || !Number.isInteger(after) || after < 0) return null;
+    return new URLSearchParams({ from, to, before: String(before), after: String(after) });
+  }
+
+  function renderTimeWindowContext(report, query) {
+    const entries = asArray(report.entries);
+    elements.timeWindowContextStatus.classList.remove('error');
+    elements.timeWindowContextStatus.textContent = `${formatCount(report.matched_count)} 条命中 · ${formatCount(entries.length)} 条日志（含前后文） · 前文 ${formatCount(report.before)} 行 / 后文 ${formatCount(report.after)} 行`;
+    elements.timeWindowContextEntries.innerHTML = entries.length
+      ? entries.map((entry) => {
+        const matched = Boolean(entry.matched);
+        return `<article class="time-window-context-entry${matched ? ' matched' : ''}">
+          <div class="time-window-context-entry-meta"><time>${escapeHtml(entry.timestamp || '未知时间')}</time><span>${escapeHtml(entry.source || '未知来源')} · 第 ${formatCount(entry.line_number)} 行</span><strong class="time-window-context-kind${matched ? ' matched' : ''}">${matched ? '命中' : '上下文'}</strong></div>
+          <pre>${escapeHtml(entry.raw)}</pre>
+        </article>`;
+      }).join('')
+      : '<div class="empty-state"><strong>时间范围内没有匹配记录</strong><span>可以调整起止时间后重试</span></div>';
+    state.timeWindowContextReport = report;
+    state.timeWindowContextParams = query;
+    elements.timeWindowContextExport.disabled = false;
+  }
+
+  async function loadTimeWindowContext() {
+    const params = timeWindowContextParams();
+    if (!params) {
+      elements.timeWindowContextStatus.classList.add('error');
+      elements.timeWindowContextStatus.textContent = '请填写有效的起止时间与非负整数上下文行数。';
+      return;
+    }
+    const query = params.toString();
+    const version = ++state.timeWindowContextVersion;
+    elements.timeWindowContextStatus.classList.remove('error');
+    elements.timeWindowContextStatus.textContent = '正在读取时间窗口及来源行上下文…';
+    elements.timeWindowContextEntries.setAttribute('aria-busy', 'true');
+    elements.timeWindowContextExport.disabled = true;
+    try {
+      const report = await api(`/api/time-window-context?${query}`);
+      if (version !== state.timeWindowContextVersion) return;
+      renderTimeWindowContext(report, query);
+    } catch (error) {
+      if (version !== state.timeWindowContextVersion) return;
+      elements.timeWindowContextStatus.classList.add('error');
+      elements.timeWindowContextStatus.textContent = `时间窗口查询失败：${error.message}`;
+      elements.timeWindowContextEntries.innerHTML = '<div class="empty-state"><strong>无法加载时间窗口上下文</strong><span>请检查时间范围后重试</span></div>';
+      state.timeWindowContextReport = null;
+      state.timeWindowContextParams = '';
+    } finally {
+      if (version === state.timeWindowContextVersion) elements.timeWindowContextEntries.setAttribute('aria-busy', 'false');
+    }
+  }
+
+  async function exportTimeWindowContext() {
+    if (!state.timeWindowContextParams) return;
+    const params = new URLSearchParams(state.timeWindowContextParams);
+    params.set('format', 'markdown');
+    try {
+      const response = await fetch(`/api/time-window-context?${params}`, { headers: { Accept: 'text/markdown' } });
+      if (!response.ok) throw new Error((await response.text()) || `请求失败（${response.status}）`);
+      const blob = new Blob([await response.text()], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'logloom-time-window-context.md';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (error) {
+      elements.timeWindowContextStatus.classList.add('error');
+      elements.timeWindowContextStatus.textContent = `导出失败：${error.message}`;
+    }
+  }
+
+  function invalidateTimeWindowContext() {
+    state.timeWindowContextVersion += 1;
+    state.timeWindowContextReport = null;
+    state.timeWindowContextParams = '';
+    elements.timeWindowContextExport.disabled = true;
+    elements.timeWindowContextEntries.innerHTML = '';
+    elements.timeWindowContextEntries.setAttribute('aria-busy', 'false');
+    elements.timeWindowContextStatus.classList.remove('error');
+    elements.timeWindowContextStatus.textContent = '筛选条件已更改，请重新查询。';
+  }
+
   async function actOnEventTimelineHit(button) {
     const hit = { source: button.dataset.source || '', line_number: number(button.dataset.lineNumber) };
     const response = await api(`/api/locate?${new URLSearchParams({ source: hit.source, line_number: String(hit.line_number) })}`);
@@ -2715,12 +2819,14 @@
     const showCompare = view === 'compare';
     const showEventTimeline = view === 'event-timeline';
     const showErrorTimeline = view === 'error-timeline';
-    elements.searchPanel.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline;
-    elements.timelinePanel.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline;
-    elements.insightsPanel.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline;
-    elements.resultsSection.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline;
+    const showTimeWindowContext = view === 'time-window-context';
+    elements.searchPanel.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline || showTimeWindowContext;
+    elements.timelinePanel.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline || showTimeWindowContext;
+    elements.insightsPanel.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline || showTimeWindowContext;
+    elements.resultsSection.hidden = showBookmarks || showCompare || showEventTimeline || showErrorTimeline || showTimeWindowContext;
     elements.eventTimelineView.hidden = !showEventTimeline;
     elements.errorTimelineView.hidden = !showErrorTimeline;
+    elements.timeWindowContextView.hidden = !showTimeWindowContext;
     elements.bookmarksView.hidden = !showBookmarks;
     elements.compareView.hidden = !showCompare;
     elements.logsNav.classList.toggle('active', view === 'logs');
@@ -2728,11 +2834,12 @@
     elements.compareNav.classList.toggle('active', showCompare);
     elements.eventTimelineNav.classList.toggle('active', showEventTimeline);
     elements.errorTimelineNav.classList.toggle('active', showErrorTimeline);
+    elements.timeWindowContextNav.classList.toggle('active', showTimeWindowContext);
     elements.bookmarksButton.setAttribute('aria-pressed', String(showBookmarks));
     elements.compareButton.setAttribute('aria-pressed', String(showCompare));
     elements.eventTimelineButton.setAttribute('aria-pressed', String(showEventTimeline));
     elements.errorTimelineButton.setAttribute('aria-pressed', String(showErrorTimeline));
-    const title = showBookmarks ? '排查线索' : showCompare ? '日志对比' : showEventTimeline ? '事件时间线' : showErrorTimeline ? '错误时间线' : '日志分析';
+    const title = showBookmarks ? '排查线索' : showCompare ? '日志对比' : showEventTimeline ? '事件时间线' : showErrorTimeline ? '错误时间线' : showTimeWindowContext ? '时间窗口上下文' : '日志分析';
     document.querySelector('.breadcrumbs strong').textContent = title;
     document.querySelector('.page-heading h1').textContent = title;
     elements.subtitle.textContent = showBookmarks
@@ -2743,16 +2850,20 @@
           ? '按固定时间窗口聚合日志命中，保留来源、行号与收藏线索'
           : showErrorTimeline
             ? '按固定时间窗口查看错误日志，并定位到原始来源与行号'
-            : (state.meta?.sources?.length ? `已载入 ${formatCount(state.meta.count)} 条日志，覆盖 ${state.meta.sources.length} 个文件` : '搜索、筛选并追踪当前日志中的异常');
+            : showTimeWindowContext
+              ? '按绝对时间范围查找命中日志，并保留同一来源的前后文'
+              : (state.meta?.sources?.length ? `已载入 ${formatCount(state.meta.count)} 条日志，覆盖 ${state.meta.sources.length} 个文件` : '搜索、筛选并追踪当前日志中的异常');
     const params = new URLSearchParams(window.location.search);
     params.delete('bookmarks');
     params.delete('compare');
     params.delete('event_timeline');
     params.delete('error_timeline');
+    params.delete('time_window_context');
     if (showBookmarks) params.set('bookmarks', '1');
     if (showCompare) params.set('compare', '1');
     if (showEventTimeline) params.set('event_timeline', '1');
     if (showErrorTimeline) params.set('error_timeline', '1');
+    if (showTimeWindowContext) params.set('time_window_context', '1');
     const query = params.toString();
     window.history.replaceState(null, '', `/${query ? `?${query}` : ''}`);
     if (showBookmarks) {
@@ -2761,6 +2872,7 @@
     }
     if (showEventTimeline && !state.tailPaused && (state.eventTimelineDirty || !state.eventTimelineReport)) loadEventTimeline();
     if (showErrorTimeline && !state.tailPaused && (state.errorTimelineDirty || !state.errorTimelineReport)) loadErrorTimeline();
+    if (showTimeWindowContext && !state.timeWindowContextReport && elements.timeWindowContextFrom.value && elements.timeWindowContextTo.value) loadTimeWindowContext();
   }
 
   async function changeBookmark(entry, note) {
@@ -3544,6 +3656,21 @@
       elements.errorTimelineStatus.textContent = `日志定位失败：${error.message}`;
     });
   });
+  elements.timeWindowContextNav.addEventListener('click', () => setView('time-window-context'));
+  elements.timeWindowContextForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    loadTimeWindowContext();
+  });
+  elements.timeWindowContextForm.addEventListener('input', invalidateTimeWindowContext);
+  elements.timeWindowContextReset.addEventListener('click', () => {
+    elements.timeWindowContextFrom.value = '';
+    elements.timeWindowContextTo.value = '';
+    elements.timeWindowContextBefore.value = '5';
+    elements.timeWindowContextAfter.value = '5';
+    invalidateTimeWindowContext();
+    elements.timeWindowContextStatus.textContent = '选择起止时间，查看命中日志及其来源文件上下文。';
+  });
+  elements.timeWindowContextExport.addEventListener('click', exportTimeWindowContext);
   elements.compareRun.addEventListener('click', runCompare);
   elements.compareKindFilter.addEventListener('change', renderCompare);
   elements.compareLevelFilter.addEventListener('change', renderCompare);
@@ -3669,6 +3796,9 @@
       } else if (startOnErrorTimeline) {
         await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
         setView('error-timeline');
+      } else if (startOnTimeWindowContext) {
+        await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
+        setView('time-window-context');
       } else {
         await loadBookmarks().catch((error) => showError(`读取排查线索失败：${error.message}`));
       }

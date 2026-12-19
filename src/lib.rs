@@ -28,6 +28,7 @@ pub mod request_trail;
 pub mod run_comparison;
 pub mod saved_searches;
 pub mod time_navigation;
+pub mod time_window_context;
 pub mod volume_timeline;
 pub use error_groups::{
     error_message_ranking_report, ErrorMessageRanking, ErrorMessageRankingReport,
@@ -63,6 +64,10 @@ pub use multiline_events::{
 };
 pub use saved_searches::{SavedSearch, SavedSearchStore};
 pub use time_navigation::TimeBucket;
+pub use time_window_context::{
+    build_time_window_context, render_time_window_context_markdown, TimeWindowContextEntry,
+    TimeWindowContextReport,
+};
 pub use volume_timeline::{
     build_volume_timeline, recommended_granularity, VolumeBucket, VolumeTimeline,
     VolumeTimelineGranularity,

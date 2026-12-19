@@ -342,6 +342,7 @@ fn next_context_count(args: &[String], index: &mut usize, option: &str) -> Resul
 
 fn print_help() {
     println!("离线 HTML 导出：logloom trace --request-id <编号> --html <路径> <日志文件或目录...>");
+    println!("时间窗口上下文命令：\n  logloom time-window-context <日志文件...> --from <时间> --to <时间> [--before 数量] [--after 数量] [--output <Markdown路径>]\n  按包含边界的时间范围筛选多份日志，按时间排序并保留来源、行号和前后文；运行 `logloom time-window-context --help` 查看详情。");
     println!(
         "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  trace            按请求编号汇总跨文件日志轨迹（兼容“追踪”）\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  -q, --query <关键词>  按日志内容全文查询（兼容 --关键词；多个词均需匹配）\n  --级别 <级别>         按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计            输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>     筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>     筛选此时间及之前的日志（兼容 --to）\n                       可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --before-context <数量>  每条命中日志前显示同一来源的上下文行（兼容 --context-before）\n  --after-context <数量>   每条命中日志后显示同一来源的上下文行（兼容 --context-after）\n                       上下文仅与查询、级别或时间筛选搭配使用；命中行以 > 标记\n  --follow              启动后自动进入实时跟随模式\n  --no-open             启动本地工作台但不自动打开浏览器\n  --check               加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help            显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --query '数据库 连接失败'\n  logloom --query timeout --level ERROR ./app.log\n  cat app.log | logloom - --query '连接超时'\n  logloom app.log --level ERROR --before-context 2 --after-context 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom trace --request-id req-42 ./logs\n  logloom 追踪 --请求编号 trace-42 --请求字段 trace_id ./api.log ./worker.log --json\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
@@ -764,6 +765,73 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let state = state.read().unwrap();
             match build_error_timeline(&state.store.entries, &filter) {
                 Ok(timeline) => respond(request, json_response(&timeline)),
+                Err(error) => respond(
+                    request,
+                    Response::from_string(error).with_status_code(StatusCode(400)),
+                ),
+            }
+        }
+        (Method::Get, "/api/time-window-context") => {
+            let Some(from) = query.get("from").filter(|value| !value.trim().is_empty()) else {
+                respond(
+                    request,
+                    Response::from_string("请提供起始时间参数 from")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let Some(to) = query.get("to").filter(|value| !value.trim().is_empty()) else {
+                respond(
+                    request,
+                    Response::from_string("请提供结束时间参数 to")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            let parse_context_count = |key: &str| {
+                query.get(key).map_or(Ok(5), |value| {
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| format!("参数 {key} 必须是非负整数"))
+                })
+            };
+            let before = match parse_context_count("before") {
+                Ok(before) => before,
+                Err(error) => {
+                    respond(
+                        request,
+                        Response::from_string(error).with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+            let after = match parse_context_count("after") {
+                Ok(after) => after,
+                Err(error) => {
+                    respond(
+                        request,
+                        Response::from_string(error).with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            };
+            let format = query.get("format").map(String::as_str).unwrap_or("json");
+            let state = state.read().unwrap();
+            match logloom::time_window_context::build_time_window_context(
+                &state.store.entries,
+                from,
+                to,
+                before,
+                after,
+            ) {
+                Ok(report) if format == "markdown" => respond(
+                    request,
+                    text_response(
+                        logloom::time_window_context::render_time_window_context_markdown(&report),
+                        "text/markdown; charset=utf-8",
+                    ),
+                ),
+                Ok(report) => respond(request, json_response(&report)),
                 Err(error) => respond(
                     request,
                     Response::from_string(error).with_status_code(StatusCode(400)),
