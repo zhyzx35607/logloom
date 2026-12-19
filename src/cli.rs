@@ -35,7 +35,7 @@ use logloom::{
 };
 use serde::Serialize;
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -1094,6 +1094,9 @@ fn run_error_log_compare(args: &[String]) -> Result<(), String> {
     if json_output && output.is_some() {
         return Err("--json 与 --output 不能同时使用".to_string());
     }
+    if let Some(path) = output.as_deref() {
+        validate_error_log_comparison_output_path(path, &files)?;
+    }
 
     let mut before = LogStore::new();
     before
@@ -1125,6 +1128,22 @@ fn run_error_log_compare(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_error_log_comparison_output_path(
+    output_path: &Path,
+    files: &[String],
+) -> Result<(), String> {
+    if files
+        .iter()
+        .any(|path| same_path(output_path, Path::new(path)))
+    {
+        return Err(format!(
+            "错误日志对比报告不能覆盖输入日志文件：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
 fn print_error_log_comparison_summary(comparison: &logloom::log_comparison::ErrorLogComparison) {
     println!(
         "错误组变化：新增 {}，消失 {}，次数增加 {}，次数减少 {}，未变化 {}",
@@ -1134,6 +1153,25 @@ fn print_error_log_comparison_summary(comparison: &logloom::log_comparison::Erro
         comparison.counts.decreased,
         comparison.counts.unchanged
     );
+    if let Some(notice) = error_log_comparison_notice(comparison) {
+        println!("{notice}");
+    }
+}
+
+fn error_log_comparison_notice(
+    comparison: &logloom::log_comparison::ErrorLogComparison,
+) -> Option<&'static str> {
+    if comparison.before.error_record_count == 0 && comparison.after.error_record_count == 0 {
+        Some("两侧日志均无可识别的错误记录，暂无错误分组可对比。")
+    } else if comparison.counts.added == 0
+        && comparison.counts.removed == 0
+        && comparison.counts.increased == 0
+        && comparison.counts.decreased == 0
+    {
+        Some("两侧错误分组及次数一致，未发现错误分组变化（无差异）。")
+    } else {
+        None
+    }
 }
 
 fn print_error_log_comparison(comparison: &logloom::log_comparison::ErrorLogComparison) {
@@ -1188,9 +1226,35 @@ fn print_error_log_comparison(comparison: &logloom::log_comparison::ErrorLogComp
                 if group.entries.len() > 3 {
                     println!("  {label} 另有 {} 条相同分组记录", group.entries.len() - 3);
                 }
+                for location in error_log_source_locations(&group.entries) {
+                    println!("  {label}全部位置：{location}");
+                }
             }
         }
     }
+}
+
+fn error_log_source_locations(entries: &[LogEntry]) -> Vec<String> {
+    let mut locations = BTreeMap::<&str, Vec<usize>>::new();
+    for entry in entries {
+        locations
+            .entry(&entry.source)
+            .or_default()
+            .push(entry.line_number);
+    }
+    locations
+        .into_iter()
+        .map(|(source, mut line_numbers)| {
+            line_numbers.sort_unstable();
+            line_numbers.dedup();
+            let line_numbers = line_numbers
+                .into_iter()
+                .map(|line_number| line_number.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{source}:{line_numbers}")
+        })
+        .collect()
 }
 
 fn error_log_change_label(kind: logloom::log_comparison::ErrorLogChangeKind) -> &'static str {
@@ -1206,7 +1270,7 @@ fn error_log_change_label(kind: logloom::log_comparison::ErrorLogChangeKind) -> 
 
 fn print_error_log_compare_help() {
     println!(
-        "logloom error-log-compare — 对比发布前后的错误分组\n\n用法：\n  logloom error-log-compare <发布前日志> <发布后日志> [--json | --output <报告路径>]\n  logloom 错误日志对比 <发布前日志> <发布后日志> [--json | --output <报告路径>]\n\n结果复用现有日志解析和错误分组规则，列出新增、消失、次数变化最大的错误及两侧样例、来源和行号。未识别级别的记录计入记录总数并单独说明。次数变化是原始记录数变化，不代表错误率变化，也不自动推断发布导致故障。\n\n选项：\n  --json              将完整对比报告输出为 JSON\n  --output <路径>     将完整 JSON 报告写入文件，并在终端显示变化摘要（兼容 -o）\n  -h, --help          显示此帮助\n\n示例：\n  logloom error-log-compare ./发布前.log ./发布后.log\n  logloom error-log-compare ./发布前.log ./发布后.log --output ./对比报告.json"
+        "logloom error-log-compare — 对比发布前后的错误分组\n\n用法：\n  logloom error-log-compare <发布前日志> <发布后日志> [--json | --output <报告路径>]\n  logloom 错误日志对比 <发布前日志> <发布后日志> [--json | --output <报告路径>]\n\n分组口径：\n  仅纳入 ERROR、FATAL、CRITICAL 记录，按错误级别、异常类型和规范化消息正文分组。异常类型取结构化异常字段或消息开头的异常名；归组时忽略大小写、折叠空白，并归一化日期时间及 request_id、trace_id 等显式请求编号，普通业务数字保留。来源文件和 service 不参与分组。\n  结果列出新增、消失、次数增加、次数减少和未变化的分组，按次数差的绝对值降序排列。文本每组每侧最多显示 3 条原始样例，并列出全部来源行号；JSON 保留完整原始记录。未识别级别的记录计入总数但不纳入错误分组。\n  两侧日志始终只读；报告不能覆盖任一输入日志，包括指向同一文件的符号链接或硬链接。次数变化是原始记录数变化，不代表错误率变化，也不自动推断发布导致故障。\n\n选项：\n  --json              将完整对比报告输出为 JSON\n  --output <路径>     将完整 JSON 报告写入文件，并在终端显示变化摘要（兼容 -o）\n  -h, --help          显示此帮助\n\n示例：\n  logloom error-log-compare ./发布前.log ./发布后.log\n  logloom error-log-compare ./发布前.log ./发布后.log --output ./对比报告.json"
     );
 }
 
@@ -4925,7 +4989,8 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::{
-        error_context_matches, error_events_from_store, filtered_error_message_ranking_report,
+        error_context_matches, error_events_from_store, error_log_comparison_notice,
+        error_log_source_locations, filtered_error_message_ranking_report,
         format_error_timeline_timestamp, parse_diagnostic_export_options,
         parse_error_context_options, parse_error_events_options,
         parse_error_message_ranking_options, parse_error_summary_options,
@@ -4934,7 +4999,7 @@ mod tests {
         parse_incident_brief_options, parse_options, parse_saved_search_options,
         render_bookmark_json, render_error_message_ranking, render_error_summary,
         render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
-        run_filtered_log_export, run_follow, validate_bookmark_export_path,
+        run_error_log_compare, run_filtered_log_export, run_follow, validate_bookmark_export_path,
         validate_error_timeline_output_path, validate_event_timeline_output_path,
         validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
         ErrorEventsOptions,
@@ -4942,8 +5007,141 @@ mod tests {
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
+    use logloom::log_comparison::compare_error_logs;
     use logloom::LogStore;
     use std::path::Path;
+
+    #[test]
+    fn error_log_compare_preserves_both_inputs_when_output_aliases_either() {
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "logloom-error-log-input-protection-{}-{unique_id}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let before = directory.join("before.jsonl");
+        let after = directory.join("after.jsonl");
+        let before_original = "{\"level\":\"ERROR\",\"message\":\"before original\"}\n";
+        let after_original = "{\"level\":\"ERROR\",\"message\":\"after original\"}\n";
+        std::fs::write(&before, before_original).unwrap();
+        std::fs::write(&after, after_original).unwrap();
+
+        for input in [&before, &after] {
+            let mut outputs = vec![input.clone()];
+            outputs.push(directory.join(".").join(input.file_name().unwrap()));
+            #[cfg(unix)]
+            {
+                let symbolic_link = input.with_extension("symbolic-link");
+                std::os::unix::fs::symlink(input, &symbolic_link).unwrap();
+                outputs.push(symbolic_link);
+                let hard_link = input.with_extension("hard-link");
+                std::fs::hard_link(input, &hard_link).unwrap();
+                outputs.push(hard_link);
+            }
+
+            for output in outputs {
+                let args = vec![
+                    before.to_string_lossy().into_owned(),
+                    after.to_string_lossy().into_owned(),
+                    "--output".to_string(),
+                    output.to_string_lossy().into_owned(),
+                ];
+                let error = run_error_log_compare(&args).unwrap_err();
+                assert!(error.contains("不能覆盖输入日志文件"), "{error}");
+                assert_eq!(std::fs::read_to_string(&before).unwrap(), before_original);
+                assert_eq!(std::fs::read_to_string(&after).unwrap(), after_original);
+            }
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn error_log_compare_rejects_invalid_arguments_before_reading_inputs() {
+        for args in [
+            vec![],
+            vec!["before.log"],
+            vec!["before.log", "after.log", "extra.log"],
+        ] {
+            let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
+            assert!(run_error_log_compare(&args)
+                .unwrap_err()
+                .contains("需要恰好两份日志"));
+        }
+        let args = [
+            "before.log",
+            "after.log",
+            "--json",
+            "--output",
+            "report.json",
+        ]
+        .map(str::to_string);
+        assert!(run_error_log_compare(&args)
+            .unwrap_err()
+            .contains("--json 与 --output 不能同时使用"));
+    }
+
+    #[test]
+    fn error_log_source_locations_lists_all_sorted_unique_lines_by_source() {
+        let mut store = LogStore::new();
+        for (source, line_number) in [
+            ("worker.log", 12),
+            ("api.log", 9),
+            ("api.log", 1),
+            ("api.log", 4),
+            ("worker.log", 2),
+            ("api.log", 2),
+            ("api.log", 4),
+        ] {
+            store.append_line(source, line_number, "ERROR connection failed");
+        }
+
+        assert_eq!(
+            error_log_source_locations(&store.entries),
+            vec!["api.log:1, 2, 4, 9", "worker.log:2, 12"]
+        );
+        assert!(error_log_source_locations(&[]).is_empty());
+    }
+
+    #[test]
+    fn error_log_comparison_distinguishes_no_errors_from_unchanged_errors() {
+        let mut before = LogStore::new();
+        let mut after = LogStore::new();
+        let empty = compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+        assert_eq!(
+            error_log_comparison_notice(&empty),
+            Some("两侧日志均无可识别的错误记录，暂无错误分组可对比。")
+        );
+        before.append_line(
+            "before.log",
+            1,
+            "{\"level\":\"INFO\",\"message\":\"ready\"}",
+        );
+        after.append_line("after.log", 1, "{\"level\":\"WARN\",\"message\":\"slow\"}");
+        let no_errors =
+            compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+        assert_eq!(
+            error_log_comparison_notice(&no_errors),
+            Some("两侧日志均无可识别的错误记录，暂无错误分组可对比。")
+        );
+
+        let error = "{\"level\":\"ERROR\",\"message\":\"connection failed\"}";
+        before.append_line("before.log", 2, error);
+        after.append_line("after.log", 2, error);
+        let unchanged =
+            compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+        assert_eq!(
+            error_log_comparison_notice(&unchanged),
+            Some("两侧错误分组及次数一致，未发现错误分组变化（无差异）。")
+        );
+
+        after.append_line("after.log", 3, error);
+        let changed =
+            compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
+        assert_eq!(error_log_comparison_notice(&changed), None);
+    }
 
     #[test]
     fn parses_follow_files_in_positional_and_option_forms() {
