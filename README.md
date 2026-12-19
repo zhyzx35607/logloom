@@ -1128,36 +1128,13 @@ bash scripts/smoke_time_spike_navigation.sh
 
 Logloom 在本机读取日志，并通过回环地址提供网页工作台，不会主动将日志发送到远程服务。书签和已保存搜索是本地 JSON 文件，可以使用环境变量指定存储位置。导出的报告和数据文件由命令调用方写入指定路径。
 
-## 历史 CI 失败取证与恢复
+## 历史 CI 失败取证状态与恢复
 
-以下记录对应提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242` 的历史失败，不代表当前提交的 CI 结果：
+以下失败对应提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242`，**根因尚未核实，修复状态保持阻塞**。已取得的运行、Job、失败步骤元数据及日志获取受阻记录保存在 [`docs/log-query-recovery/evidence/failure-49348596233-access-status.md`](docs/log-query-recovery/evidence/failure-49348596233-access-status.md)。公开 Job 页面仅能确认 CI run `49348596233`、Job `151863270821` 的 `测试` 步骤失败（退出码 `101`）；工作流定义显示该步骤运行 `cargo test`。GitHub 未向当前未认证会话提供完整步骤正文，因而不能据此判定 Rust 根因。
 
-- 失败工作流：[CI run 49348596233](https://github.com/zhyzx35607/logloom/actions/runs/49348596233)，失败 Job：[rust 151863270821](https://github.com/zhyzx35607/logloom/actions/runs/49348596233/job/151863270821)。
-- 失败步骤和命令：`测试` 步骤执行 `cargo test`；格式检查成功，后续 Clippy、发布构建和冒烟检查因前置失败而跳过。
-- 认证 GitHub REST API 下载了该 Job 的完整日志。关键编译输出为：
+此前列出的 `E0425` 错误和“模块声明/导入被误删”的根因没有本次失败的完整官方步骤日志支撑，现予撤回。不得把本机其他提交的验证结果当作该失败的根因复现或修复证明。取得并保存该 Job 的完整原始失败步骤日志、核实根因并针对失败 SHA 复现之前，本次 CI 修复任务仍为阻塞；本地当前 HEAD 的工作流检查只能作为当前代码验证，不能替代原始失败取证。
 
-  ```text
-  error[E0425]: cannot find type `ErrorGroup` in this scope at src/main.rs:1520:84
-  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1484:34
-  error[E0425]: cannot find function `matches_error_group` in this scope at src/main.rs:1511:46
-  error[E0425]: cannot find function `error_groups` in this scope at src/main.rs:1525:5
-  error: could not compile `logloom` (bin "logloom" test) due to 4 previous errors
-  error: could not compile `logloom` (bin "logloom") due to 4 previous errors
-  ##[error]Process completed with exit code 101.
-  ```
-
-当时的根因是 `src/error_groups.rs` 已提交，但模块声明和二进制入口导入被误删，导致 `cargo test` 编译二进制测试目标时找不到 `ErrorGroup`、`matches_error_group` 和 `error_groups`。当前 `main` 已包含 `src/lib.rs` 的 `pub mod error_groups;` 以及 `src/main.rs` 的对应导入；本次修改不再改动这些接线，也不删除测试、断言或 CI 门禁。
-
-要在不切换当前工作区的情况下复现历史编译失败，可把该提交导出到临时目录（本地需已取得此提交对象，并具备 Rust 工具链及依赖）：
-
-```sh
-repro_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-ci-failure.XXXXXX")
-git archive 52e4cbb9c89225fb107337fa0d488e59a87cf242 | tar -x -C "$repro_dir"
-(cd "$repro_dir" && cargo test) > "$repro_dir/cargo-test.log" 2>&1 || printf 'cargo test 退出码：%s\n' "$?"
-cat "$repro_dir/cargo-test.log"
-```
-
-历史失败的预期退出码为 `101`，应核对上述 `E0425`，而不是将依赖下载失败等其他错误视为复现成功。
+状态备注：PR `#109` 中仍显示的自动工作总结是以 `b2b62a3ad3ad4fa430d793311686cf8006107bfd` 为 HEAD 的旧快照，当时记载的两项工作区改动尚未提交、未推送。随后这两项改动已由 `9c4a6ff88ad5b676795e741dd1c4d98653ccf59e` 提交并推送，所以旧摘要没有反映后续状态。本轮只撤回未经原始日志支撑的历史根因结论、补充取证状态与验证记录，没有修改 Rust 实现；这不改变历史失败仍阻塞的判断。
 
 ### 日志查询恢复冒烟失败复现与修复对照
 
