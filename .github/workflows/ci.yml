@@ -42,7 +42,7 @@ jobs:
       - name: 字段统计端到端冒烟验证
         run: bash scripts/smoke_field_stats.sh target/release/logloom
       - name: 实时日志跟随冒烟验证
-        run: bash scripts/smoke_live_log_follow.sh target/release/logloom
+        run: python3 scripts/smoke_live_log_follow.py target/release/logloom
       - name: 日志收藏与清单导出冒烟验证
         run: bash scripts/smoke_log_bookmarks.sh
       - name: 请求时间线冒烟验证
