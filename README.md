@@ -16,6 +16,7 @@ Logloom 是一个本地优先的日志排查工作台，帮助开发者在发布
 - 查看级别统计、时间分布、错误分组和异常堆栈。
 - 离线比较发布前后的错误组，区分新增、消失、次数增加、次数减少和未变化，并保留两侧来源行号。
 - 按时间窗口生成事件时间线，支持筛选、收藏线索以及 Markdown 或 JSON 导出。
+- 按包含边界的起止时间汇总多份日志，按时间排序并为窗口内记录补充来源内前后文，可导出 Markdown。
 - 按完整错误消息精确排行，保留消息中的数字等动态内容，并可跳转查看原始上下文。
 - 按 1 分钟或 5 分钟窗口统计错误高峰，并保留每个高峰的首条来源行号。
 - 展开命中行的前后文，并保留来源文件和原始行号。
@@ -324,6 +325,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
 | `error-log-compare` | 对比发布前后两份错误日志，显示时间范围、记录数、分组变化、原始样例及未识别级别记录数 |
+| `time-window-context` | 按包含边界的起止时间汇总多份日志，按时间排序并导出含前后文的 Markdown |
 | `peaks` | 按 1 分钟或 5 分钟窗口统计错误高峰，并显示错误总数、时间识别情况和首条来源位置 |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
@@ -370,6 +372,29 @@ logloom error-context ./app.log --before 1 --after 1
 ```
 
 没有符合条件的错误记录时，命令会输出：`没有找到符合条件的 ERROR、FATAL 或 CRITICAL 日志。`
+
+### 时间窗口上下文子命令用法
+
+`time-window-context` 按指定时间范围筛选一个或多个日志文件，包含起止边界，按事件时间排序，并从各自来源补充窗口内记录前后的原始日志行。报告保留来源路径和原始行号，写入 Markdown 文件；输入日志只读，不会被修改。
+
+```text
+logloom time-window-context <日志文件...> --from <时间> --to <时间> [--before N] [--after N] [--output <Markdown路径>]
+```
+
+例如，导出两份服务日志在 2026-12-19 10:00 至 10:05 UTC 之间的记录，并为窗口内记录各显示同一文件前后两行：
+
+```sh
+logloom time-window-context ./api.log ./worker.log \
+  --from '2026-12-19T10:00:00Z' --to '2026-12-19T10:05:00Z' \
+  --before 2 --after 2 --output ./incident-window.md
+```
+
+`--from`、`--to` 支持日期、ISO 8601 时间和 Unix 时间戳；边界时间的记录也会包含在报告中。对每条窗口内的命中记录，`--before` 与 `--after` 分别指定从同一来源补充的前后行数，默认均为 5；`--output` 省略时报告写入标准输出。仓库中的真实 CLI 冒烟验证可在构建后运行：
+
+```sh
+cargo build --locked
+python3 scripts/smoke_time_window_context.py --bin target/debug/logloom
+```
 
 ### 错误事件子命令用法
 

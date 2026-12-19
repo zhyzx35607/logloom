@@ -76,6 +76,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_error_window_compare(&args[1..])?;
         return Ok(true);
     }
+    if matches!(command, "time-window-context" | "时间窗口上下文") {
+        run_time_window_context(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "error-log-compare" | "错误日志对比") {
         run_error_log_compare(&args[1..])?;
         return Ok(true);
@@ -1064,6 +1068,144 @@ fn error_window_change_label(kind: logloom::log_comparison::ErrorWindowChangeKin
 fn print_error_window_compare_help() {
     println!(
         "logloom error-window-compare — 比较两个时间窗口内的错误组\n\n用法：\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n\n参数：\n  --before-from <时间>  之前窗口的起始时间（包含）\n  --before-to <时间>    之前窗口的结束时间（包含）\n  --after-from <时间>   之后窗口的起始时间（包含）\n  --after-to <时间>     之后窗口的结束时间（包含）\n  --json                以 JSON 输出，保留两侧错误组及原始日志行\n  -h, --help            显示此帮助\n\n示例：\n  logloom error-window-compare ./app.log --before-from 2026-12-10 --before-to 2026-12-10 --after-from 2026-12-11 --after-to 2026-12-11 --json"
+    );
+}
+
+#[derive(Debug)]
+struct TimeWindowContextOptions {
+    files: Vec<String>,
+    from: Option<String>,
+    to: Option<String>,
+    before: usize,
+    after: usize,
+    output: Option<PathBuf>,
+    help: bool,
+}
+
+fn run_time_window_context(args: &[String]) -> Result<(), String> {
+    let options = parse_time_window_context_options(args)?;
+    if options.help {
+        print_time_window_context_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "时间窗口上下文至少需要一个日志文件；运行 `logloom time-window-context --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let from = options
+        .from
+        .as_deref()
+        .ok_or_else(|| "缺少必需选项 --from".to_string())?;
+    let to = options
+        .to
+        .as_deref()
+        .ok_or_else(|| "缺少必需选项 --to".to_string())?;
+    let mut store = LogStore::new();
+    for path in &options.files {
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let report = logloom::time_window_context::build_time_window_context(
+        &store.entries,
+        from,
+        to,
+        options.before,
+        options.after,
+    )
+    .map_err(|error| format!("构建时间窗口上下文失败：{error}"))?;
+    let markdown = logloom::time_window_context::render_time_window_context_markdown(&report);
+
+    if let Some(output_path) = options.output {
+        fs::write(&output_path, markdown).map_err(|error| {
+            format!(
+                "写入时间窗口上下文报告 {} 失败：{error}",
+                output_path.display()
+            )
+        })?;
+        println!("时间窗口上下文报告已写入：{}", output_path.display());
+    } else {
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(markdown.as_bytes())
+            .map_err(|error| format!("写入标准输出失败：{error}"))?;
+    }
+    Ok(())
+}
+
+fn parse_time_window_context_options(args: &[String]) -> Result<TimeWindowContextOptions, String> {
+    let mut options = TimeWindowContextOptions {
+        files: Vec::new(),
+        from: None,
+        to: None,
+        before: 5,
+        after: 5,
+        output: None,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--from" => options.from = Some(next_value(args, &mut index, argument)?),
+            "--to" => options.to = Some(next_value(args, &mut index, argument)?),
+            "--before" => {
+                options.before =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            "--after" => {
+                options.after =
+                    parse_context_count(&next_value(args, &mut index, argument)?, argument)?;
+            }
+            "--output" => {
+                if options.output.is_some() {
+                    return Err("选项 --output 只能指定一次".to_string());
+                }
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知时间窗口上下文选项：{value}\n运行 `logloom time-window-context --help` 查看用法"
+                ));
+            }
+            path => options.files.push(path.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
+    Ok(options)
+}
+
+fn print_time_window_context_help() {
+    println!(
+        "logloom time-window-context — 汇总时间范围内的日志及前后上下文\n\n用法：\n  logloom time-window-context <日志文件...> --from <时间> --to <时间> [选项]\n  logloom 时间窗口上下文 <日志文件...> --from <时间> --to <时间> [选项]\n\n选项：\n  --from <时间>       时间范围起点（必需，包含）\n  --to <时间>         时间范围终点（必需，包含）\n  --before <数量>     范围前显示的上下文行数，默认 5\n  --after <数量>      范围后显示的上下文行数，默认 5\n  --output <路径>     将 Markdown 报告写入文件；省略时输出到标准输出\n  -h, --help          显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。\n\n示例：\n  logloom time-window-context ./app.log ./worker.log --from 2026-12-10T08:00:00Z --to 2026-12-10T09:00:00Z --before 5 --after 3\n  logloom 时间窗口上下文 ./app.log --from 2026-12-10 --to 2026-12-11 --output ./window.md"
     );
 }
 
