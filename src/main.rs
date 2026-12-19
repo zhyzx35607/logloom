@@ -336,7 +336,7 @@ fn print_help() {
         "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--关键词 <词>] [--级别 <级别>]\n  按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"
     );
     println!(
-        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 导出带前后文的 Markdown 诊断报告\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告"
+        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告"
     );
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
     println!("\n错误上下文命令：\n  logloom error-context <日志文件...> [--before 数量] [--after 数量] [--query 关键词]\n  logloom 错误上下文 <日志文件...> [选项]\n  查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文；支持用 - 从标准输入读取。运行 `logloom error-context --help` 查看详情。");
@@ -1711,12 +1711,6 @@ fn serve_request(mut request: Request, state: &SharedState) {
             let state = state.read().unwrap();
             let filter = search_filter(&query);
             let summary_filter = query.get("summary").filter(|value| !value.is_empty());
-            let selected_ids = query.get("ids").map(|value| {
-                value
-                    .split(',')
-                    .filter_map(|id| id.parse::<usize>().ok())
-                    .collect::<HashSet<_>>()
-            });
             let allowed_event_ids = summary_filter.map(|summary| {
                 let (_, results) = event_aware_search(&state.store, &filter, Some(summary));
                 results
@@ -1746,19 +1740,12 @@ fn serve_request(mut request: Request, state: &SharedState) {
                     .collect::<HashSet<_>>()
             });
             let only_untimestamped = untimestamped_only(&query);
-            let matching_ids = state
-                .store
-                .search(&filter)
+            let matching_ids = filtered_search_ids(&state.store, &query)
                 .into_iter()
                 .filter(|id| {
-                    selected_ids
+                    allowed_event_ids
                         .as_ref()
-                        .is_none_or(|selected| selected.contains(id))
-                        && allowed_event_ids
-                            .as_ref()
-                            .is_none_or(|allowed| allowed.contains(id))
-                        && (!only_untimestamped
-                            || state.store.entries.get(*id).is_some_and(is_untimestamped))
+                        .is_none_or(|allowed| allowed.contains(id))
                 })
                 .collect::<Vec<_>>();
             let mut export = build_diagnostic_export_from_ids(
@@ -1770,6 +1757,14 @@ fn serve_request(mut request: Request, state: &SharedState) {
             );
             export.conditions.summary = summary_filter.cloned();
             export.conditions.untimestamped_only = only_untimestamped;
+            export.conditions.error_level = query
+                .get("error_level")
+                .filter(|value| !value.is_empty())
+                .cloned();
+            export.conditions.error_message = query
+                .get("error_message")
+                .filter(|value| !value.is_empty())
+                .cloned();
             let markdown = render_markdown(&export);
             let response = text_response(markdown, "text/markdown; charset=utf-8").with_header(
                 Header::from_bytes(

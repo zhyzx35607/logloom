@@ -694,19 +694,23 @@ Linux 桌面环境可运行 `xdg-open ./incident-brief.md`。
 
 ## Markdown 诊断报告
 
-`diagnostic-export` 必须通过 `--output` 或 `-o` 指定 Markdown 文件。它可以合并多份日志，使用关键词、级别和时间范围筛选，并为每条命中记录附加同一来源的前后文。上下文默认各 3 行
+在仓库根目录运行以下命令，先在终端查看样例日志中的命中行及前后文，再用相同的关键词和级别筛选生成 Markdown 摘录。
 
 ```sh
-logloom diagnostic-export ./api.jsonl ./worker.log \
-  --output ./incident.md \
-  --query '数据库连接失败' \
-  --level ERROR \
-  --from '2026-12-10T09:00:00Z' \
-  --to '2026-12-10T09:05:00Z' \
-  --before 5 --after 2
+cargo run --locked --quiet -- \
+  --query 'demo-order-205' --level ERROR \
+  --before-context 1 --after-context 1 \
+  examples/request_timeline/gateway.jsonl examples/request_timeline/payments.jsonl
+
+excerpt_dir=$(mktemp -d)
+cargo run --locked --quiet -- diagnostic-export \
+  examples/request_timeline/gateway.jsonl examples/request_timeline/payments.jsonl \
+  --query 'demo-order-205' --level ERROR --before 1 --after 1 \
+  --output "$excerpt_dir/logloom-diagnostic.md"
+cat "$excerpt_dir/logloom-diagnostic.md"
 ```
 
-可用选项如下
+终端以 `>` 标记网关日志第 5 行和支付日志第 2 行。摘录将这两行标记为“命中”，将附带的前后文标记为“上下文”。摘录按来源文件分组，保留原始行号、日志原文以及可识别的时间和服务名。前后文只取自命中行所在文件，同一文件中前后文重叠时，每行只保留一次。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -714,9 +718,13 @@ logloom diagnostic-export ./api.jsonl ./worker.log \
 | `--query <关键词>`、`-q` | 匹配原始日志或消息 |
 | `--level <级别>` | 按日志级别筛选 |
 | `--from <时间>`、`--to <时间>` | 限定包含边界的时间范围 |
-| `--before <N>`、`--after <N>` | 设置每条命中记录的前后文数量 |
+| `--before <N>`、`--after <N>` | 设置每条命中记录前后的行数，默认各 3 行 |
 
-输入文件可以使用 `-` 从标准输入读取。报告包含筛选条件、命中数量、来源、原始行号、日志内容和上下文。没有命中时仍会写出 Markdown 报告，报告中的命中数量为 0。
+也可以用 `-` 从标准输入读取日志。摘录记录筛选条件、命中数量和前后文设置。来源为相对路径时保留该路径，绝对路径只显示文件名。同一摘录中显示名称相同时会加编号区分。没有命中时仍会生成文件，命中数量为 0。
+
+在网页工作台载入上述两份样例日志，在“搜索日志内容”中输入 `demo-order-205`，把“级别”设为 `ERROR`。点击命中行的“查看前后文”可以检查邻近日志。在“导出窗口”把“前文”和“后文”设为各 1 行，再点击“下载诊断摘录”。网页会按当前筛选下载全部命中及其前后文，使用固定文件名 `logloom-diagnostic.md`。网页的前后文默认各 5 行，可分别设置为 0 到 100 行。下载前会显示敏感信息提示，需要确认后才开始下载。
+
+摘录保留原始日志，未自动脱敏。分享前请检查筛选词、来源路径、命中行和前后文，删除或遮盖密钥、访问令牌、账号和个人信息等敏感内容。
 
 ## JSONL 和 CSV 导出
 
@@ -1317,3 +1325,13 @@ CARGO_BUILD_JOBS=2 bash tests/e2e.sh target/release/logloom
 ```
 
 `smoke_stacktrace_grouping.sh` 使用临时日志对工作流构建出的 `target/release/logloom` 实跑 CLI，验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+
+### 验证 Markdown 诊断摘录
+
+在已安装 Python Playwright 且有可用 Chromium 的环境中，从仓库根目录运行以下命令，验证命令行摘录和网页下载。
+
+```sh
+cargo build --locked && python3 scripts/smoke_log_context_excerpt.py
+```
+
+可通过 `BROWSER` 指定现有 Chromium 的可执行文件路径。运行脚本时追加 `--artifact-dir tests/acceptance/log-context-excerpt/` 可保留生成的摘录和页面截图。

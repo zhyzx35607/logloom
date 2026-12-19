@@ -300,20 +300,22 @@ def check_markdown_export(
     require_success(result, "Markdown diagnostic export check")
     markdown = output_path.read_text(encoding="utf-8")
     for line_number, label, timestamp, service, raw in (
-        (3, "CONTEXT", "2026-12-15T10:00:03Z", "api", api_rows[2]),
-        (4, "MATCH", "2026-12-15T10:00:04Z", "checkout", api_rows[3]),
-        (5, "CONTEXT", "2026-12-15T10:00:05Z", "api", api_rows[4]),
+        (3, "上下文", "2026-12-15T10:00:03Z", "api", api_rows[2]),
+        (4, "命中", "2026-12-15T10:00:04Z", "checkout", api_rows[3]),
+        (5, "上下文", "2026-12-15T10:00:05Z", "api", api_rows[4]),
     ):
         for expected in (
-            f"### {label} — `{api_log}`:{line_number}",
-            f"- Timestamp: `{timestamp}`",
-            f"- Service: `{service}`",
+            f"#### {label} — `{api_log.name}`:{line_number}",
+            f"- 时间戳 `{timestamp}`",
+            f"- 服务 `{service}`",
             raw,
         ):
             assert_contains(markdown, expected)
-    assert_contains(markdown, "- Matched lines: 1")
-    if f"### MATCH — `{api_log}`:3" in markdown or f"### MATCH — `{api_log}`:5" in markdown:
+    assert_contains(markdown, "- 命中行数 1")
+    if f"#### 命中 — `{api_log.name}`:3" in markdown or f"#### 命中 — `{api_log.name}`:5" in markdown:
         raise AssertionError(f"Markdown context lines were mislabeled as matches:\n{markdown}")
+    if str(api_log.parent) in markdown:
+        raise AssertionError(f"Markdown exposed the source directory:\n{markdown}")
 
 
 def main() -> int:

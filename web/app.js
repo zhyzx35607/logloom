@@ -3155,6 +3155,7 @@
   }
 
   function exportResults() {
+    if (!window.confirm('下载的诊断摘录保留原始日志（日志原文），未自动脱敏，可能包含敏感信息（密码、令牌、个人信息或内部路径）。请在分享前人工检查并按需脱敏。是否继续下载？')) return;
     const params = queryParams();
     for (const [key, input] of [['before', elements.exportBefore], ['after', elements.exportAfter]]) {
       const max = Number(input.max);
