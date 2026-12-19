@@ -211,22 +211,42 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
-fn run_follow(args: &[String]) -> Result<(), String> {
-    let mut paths = Vec::new();
-    let mut query = String::new();
-    let mut level = None;
-    let mut help = false;
+#[derive(Debug, Default)]
+struct FollowOptions {
+    paths: Vec<PathBuf>,
+    query: String,
+    level: Option<String>,
+}
+
+fn parse_follow_options(args: &[String]) -> Result<FollowOptions, String> {
+    let mut options = FollowOptions::default();
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
-            "-h" | "--help" => help = true,
+            "--file" | "--文件" => {
+                index += 1;
+                let path = args
+                    .get(index)
+                    .ok_or_else(|| "选项 --file 需要一个日志文件路径".to_string())?;
+                if path.starts_with('-') {
+                    return Err("选项 --file 需要一个日志文件路径".to_string());
+                }
+                if path.trim().is_empty() {
+                    return Err("选项 --file 需要非空日志文件路径".to_string());
+                }
+                options.paths.push(PathBuf::from(path));
+            }
             "-q" | "--query" | "--关键词" => {
                 index += 1;
-                query = args
+                let query = args
                     .get(index)
                     .ok_or_else(|| "选项 --query 需要一个关键词".to_string())?
                     .clone();
-                if query.trim().is_empty() {
+                if query.starts_with('-') {
+                    return Err("选项 --query 需要一个关键词".to_string());
+                }
+                options.query = query;
+                if options.query.trim().is_empty() {
                     return Err("选项 --query 需要非空关键词".to_string());
                 }
             }
@@ -235,25 +255,37 @@ fn run_follow(args: &[String]) -> Result<(), String> {
                 let value = args
                     .get(index)
                     .ok_or_else(|| "选项 --level 需要一个级别".to_string())?;
+                if value.starts_with('-') {
+                    return Err("选项 --level 需要一个级别".to_string());
+                }
                 if value.trim().is_empty() {
                     return Err("选项 --level 需要非空级别".to_string());
                 }
-                level = Some(value.clone());
+                options.level = Some(value.clone());
             }
             value if value.starts_with('-') => {
                 return Err(format!(
                     "未知实时跟随选项：{value}\n运行 `logloom follow --help` 查看用法"
                 ));
             }
-            value => paths.push(PathBuf::from(value)),
+            value => options.paths.push(PathBuf::from(value)),
         }
         index += 1;
     }
-    if help {
+
+    Ok(options)
+}
+
+fn run_follow(args: &[String]) -> Result<(), String> {
+    if args
+        .iter()
+        .any(|argument| matches!(argument.as_str(), "-h" | "--help"))
+    {
         print_follow_help();
         return Ok(());
     }
-    if paths.is_empty() {
+    let options = parse_follow_options(args)?;
+    if options.paths.is_empty() {
         return Err(
             "实时跟随至少需要一个日志文件；运行 `logloom follow --help` 查看用法".to_string(),
         );
@@ -261,11 +293,16 @@ fn run_follow(args: &[String]) -> Result<(), String> {
 
     let mut seen = std::collections::HashSet::new();
     let mut tails = Vec::new();
-    for path in paths {
+    for path in options.paths {
         let canonical_path = fs::canonicalize(&path)
             .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
         if !seen.insert(canonical_path) {
             continue;
+        }
+        let metadata = fs::metadata(&path)
+            .map_err(|error| format!("读取日志文件 {} 元数据失败：{error}", path.display()))?;
+        if !metadata.is_file() {
+            return Err(format!("实时跟随路径 {} 不是普通文件", path.display()));
         }
         let file = File::open(&path)
             .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
@@ -275,6 +312,8 @@ fn run_follow(args: &[String]) -> Result<(), String> {
             .len();
         let mut snapshot = BufReader::new(file.take(snapshot_length));
         let mut line_number = 0;
+        let mut snapshot_offset = 0;
+        let mut scanned_bytes = 0;
         loop {
             let available = snapshot
                 .fill_buf()
@@ -282,14 +321,21 @@ fn run_follow(args: &[String]) -> Result<(), String> {
             if available.is_empty() {
                 break;
             }
-            line_number += available.iter().filter(|byte| **byte == b'\n').count();
+            if let Some(last_newline) = available.iter().rposition(|byte| *byte == b'\n') {
+                line_number += available[..=last_newline]
+                    .iter()
+                    .filter(|byte| **byte == b'\n')
+                    .count();
+                snapshot_offset = scanned_bytes + last_newline as u64 + 1;
+            }
             let consumed = available.len();
+            scanned_bytes += consumed as u64;
             snapshot.consume(consumed);
         }
         tails.push(LiveTail::new(
             path.clone(),
             path.display().to_string(),
-            snapshot_length,
+            snapshot_offset,
             line_number,
         ));
     }
@@ -299,15 +345,33 @@ fn run_follow(args: &[String]) -> Result<(), String> {
     ctrlc::set_handler(move || signal_running.store(false, Ordering::SeqCst))
         .map_err(|error| format!("无法注册 Ctrl-C 停止处理：{error}"))?;
 
-    println!("实时跟随已启动（按 Ctrl-C 停止）；只显示新增且匹配的完整行。来源与行号会保留。\n");
+    let filter = SearchFilter {
+        query: options.query,
+        level: options.level,
+        ..SearchFilter::default()
+    };
+    let startup_records = tails
+        .iter_mut()
+        .flat_map(|tail| tail.poll_filtered(&filter).records)
+        .collect::<Vec<_>>();
+    if startup_records.is_empty() {
+        println!(
+            "实时跟随已启动；暂无匹配的新日志，继续等待。按 Ctrl-C 停止。来源与行号会保留。\n"
+        );
+    } else {
+        println!(
+            "实时跟随已启动（按 Ctrl-C 停止）；只显示新增且匹配的完整行。来源与行号会保留。\n"
+        );
+    }
     std::io::stdout()
         .flush()
         .map_err(|error| format!("刷新输出失败：{error}"))?;
-    let filter = SearchFilter {
-        query,
-        level,
-        ..SearchFilter::default()
-    };
+    for record in startup_records {
+        println!("{}:{}: {}", record.source, record.line_number, record.raw);
+        std::io::stdout()
+            .flush()
+            .map_err(|error| format!("刷新输出失败：{error}"))?;
+    }
     while running.load(Ordering::SeqCst) {
         for tail in &mut tails {
             for record in tail.poll_filtered(&filter).records {
@@ -325,7 +389,7 @@ fn run_follow(args: &[String]) -> Result<(), String> {
 
 fn print_follow_help() {
     println!(
-        "logloom follow — 实时跟随新增日志\n\n用法：\n  logloom follow <日志文件...> [-q|--query <关键词>] [--level <级别>]\n\n选项：\n  -q, --query <关键词>  仅显示包含关键词的新日志行（兼容 --关键词）\n  --level <级别>        仅显示指定级别的新日志行（兼容 --级别）\n  -h, --help            显示此帮助\n\n命令启动后只检查文件末尾新增的完整行，筛选条件可组合使用。输出保留文件路径、原始行号和原始内容；按 Ctrl-C 优雅停止，不会修改日志文件。\n\n示例：\n  logloom follow ./app.log --query timeout --level ERROR\n  logloom follow ./app.log ./worker.log -q 数据库\n  logloom 实时跟随 ./app.log --级别 WARN"
+        "logloom follow — 实时跟随新增日志\n\n用法：\n  logloom follow <日志文件...> [--file <日志文件>] [-q|--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--文件 <日志文件>] [--关键词 <词>] [--级别 <级别>]\n\n选项：\n  --file <日志文件>     指定要跟随的日志文件，可重复使用（兼容 --文件）\n  -q, --query <关键词>  仅显示包含关键词的新日志行（兼容 --关键词）\n  --level <级别>        仅显示指定级别的新日志行（兼容 --级别）\n  -h, --help            显示此帮助\n\n命令启动后只检查文件末尾新增的完整行，筛选条件可组合使用。输出保留文件路径、原始行号和原始内容；按 Ctrl-C 优雅停止，不会修改日志文件。\n\n示例：\n  logloom follow --file ./app.log --query timeout --level ERROR\n  logloom follow ./app.log --file ./worker.log -q 数据库\n  logloom 实时跟随 ./app.log --文件 ./worker.log --级别 WARN"
     );
 }
 
@@ -4866,19 +4930,87 @@ mod tests {
         parse_error_context_options, parse_error_events_options,
         parse_error_message_ranking_options, parse_error_summary_options,
         parse_error_timeline_options, parse_error_trend_options, parse_event_timeline_options,
-        parse_field_stats_options, parse_filtered_log_export_options, parse_incident_brief_options,
-        parse_options, parse_saved_search_options, render_bookmark_json,
-        render_error_message_ranking, render_error_summary, render_error_timeline_markdown,
-        render_field_stats_csv, render_field_stats_json, run_filtered_log_export,
-        validate_bookmark_export_path, validate_error_timeline_output_path,
-        validate_event_timeline_output_path, validate_field_stats_output_path,
-        validate_incident_brief_output_path, Bookmark, ErrorEventsOptions,
+        parse_field_stats_options, parse_filtered_log_export_options, parse_follow_options,
+        parse_incident_brief_options, parse_options, parse_saved_search_options,
+        render_bookmark_json, render_error_message_ranking, render_error_summary,
+        render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
+        run_filtered_log_export, run_follow, validate_bookmark_export_path,
+        validate_error_timeline_output_path, validate_event_timeline_output_path,
+        validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
+        ErrorEventsOptions,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
     use logloom::LogStore;
     use std::path::Path;
+
+    #[test]
+    fn parses_follow_files_in_positional_and_option_forms() {
+        let options = parse_follow_options(
+            &[
+                "app.log",
+                "--file",
+                "worker.log",
+                "--文件",
+                "metrics.log",
+                "--file",
+                "audit.log",
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+
+        assert_eq!(
+            options.paths,
+            ["app.log", "worker.log", "metrics.log", "audit.log"].map(std::path::PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn follow_file_option_requires_a_non_empty_path() {
+        let missing_path = ["--file"].map(str::to_string);
+        assert!(parse_follow_options(&missing_path)
+            .unwrap_err()
+            .contains("选项 --file 需要一个日志文件路径"));
+
+        let next_option = ["--file", "--query", "timeout"].map(str::to_string);
+        assert!(parse_follow_options(&next_option)
+            .unwrap_err()
+            .contains("选项 --file 需要一个日志文件路径"));
+
+        let missing_query = ["--query", "--level", "ERROR"].map(str::to_string);
+        assert!(parse_follow_options(&missing_query)
+            .unwrap_err()
+            .contains("选项 --query 需要一个关键词"));
+
+        let missing_level = ["--level", "--file", "app.log"].map(str::to_string);
+        assert!(parse_follow_options(&missing_level)
+            .unwrap_err()
+            .contains("选项 --level 需要一个级别"));
+
+        let empty_path = ["--文件", "  "].map(str::to_string);
+        assert!(parse_follow_options(&empty_path)
+            .unwrap_err()
+            .contains("选项 --file 需要非空日志文件路径"));
+    }
+
+    #[test]
+    fn follow_options_without_paths_parse_as_empty() {
+        assert!(parse_follow_options(&[]).unwrap().paths.is_empty());
+    }
+
+    #[test]
+    fn follow_help_short_circuits_argument_validation() {
+        assert!(run_follow(&["--file", "--query", "--help"].map(str::to_string)).is_ok());
+    }
+
+    #[test]
+    fn follow_rejects_directories_before_opening_them() {
+        let directory = std::env::temp_dir();
+        let error = run_follow(&[directory.display().to_string()]).unwrap_err();
+        assert!(error.contains("不是普通文件"));
+    }
 
     #[test]
     fn parses_error_message_ranking_top_and_filters() {

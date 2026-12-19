@@ -251,6 +251,9 @@ logloom follow ./app.log --query timeout --level ERROR
 
 # 同时跟随多个文件，并使用中文命令和选项别名
 logloom 实时跟随 ./app.log ./worker.log --关键词 数据库 --级别 WARN
+
+# 也可用 --file 显式指定文件，且可重复使用
+logloom follow --file ./app.log --file ./worker.log --query timeout
 ```
 
 ## CLI 参数速查
@@ -411,16 +414,21 @@ ValueError: traceback-smoke-invalid-value
 ### 实时跟随子命令用法
 
 ```text
-logloom follow <日志文件...> [-q|--query <关键词>] [--level <级别>]
-logloom 实时跟随 <日志文件...> [--关键词 <关键词>] [--级别 <级别>]
+logloom follow <日志文件...> [--file <日志文件>] [-q|--query <关键词>] [--level <级别>]
+logloom 实时跟随 <日志文件...> [--文件 <日志文件>] [--关键词 <词>] [--级别 <级别>]
 ```
 
 | 参数 | 作用 |
 | --- | --- |
 | `<日志文件...>` | 必填；跟随一个或多个日志文件，只查看启动后新增的完整行 |
+| `--file`、`--文件` | 显式指定日志文件，可重复使用，也可与位置参数混合 |
 | `-q`、`--query`、`--关键词` | 只显示包含关键词的新日志行 |
 | `--level`、`--级别` | 只显示指定级别的新日志行，可与关键词筛选组合 |
 | `-h`、`--help` | 显示用法和示例 |
+
+```sh
+logloom follow --file ./app.log --file ./worker.log --query timeout --level ERROR
+```
 
 跟随期间按 `Ctrl-C` 优雅停止；此操作不会修改日志文件。
 
@@ -1327,7 +1335,7 @@ CARGO_BUILD_JOBS=2 bash scripts/smoke_stacktrace_grouping.sh target/release/logl
 CARGO_BUILD_JOBS=2 python3 scripts/smoke_log_query_recovery.py target/release/logloom
 CARGO_BUILD_JOBS=2 sh scripts/smoke_error_timeline.sh target/release/logloom
 CARGO_BUILD_JOBS=2 bash scripts/smoke_field_stats.sh target/release/logloom
-CARGO_BUILD_JOBS=2 bash scripts/smoke_live_log_follow.sh target/release/logloom
+CARGO_BUILD_JOBS=2 python3 scripts/smoke_live_log_follow.py target/release/logloom
 CARGO_BUILD_JOBS=2 bash scripts/smoke_log_bookmarks.sh
 CARGO_BUILD_JOBS=2 bash scripts/smoke_request_timeline.sh
 CARGO_BUILD_JOBS=2 bash scripts/smoke_event_timeline.sh
