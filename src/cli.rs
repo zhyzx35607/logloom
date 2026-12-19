@@ -5101,6 +5101,53 @@ mod tests {
     }
 
     #[test]
+    fn parses_filtered_log_export_field_filter_with_other_filters() {
+        let args = [
+            "api.log",
+            "--format",
+            "jsonl",
+            "--output",
+            "filtered.jsonl",
+            "--query",
+            "login failed",
+            "--level",
+            "ERROR",
+            "--from",
+            "2026-12-10",
+            "--to",
+            "2026-12-12",
+            "--source",
+            "api.log",
+            "--field",
+            "user",
+            "--value",
+            "alice",
+        ]
+        .map(str::to_string);
+
+        let options = parse_filtered_log_export_options(&args).unwrap();
+        assert_eq!(options.files, ["api.log"]);
+        assert_eq!(options.format.as_deref(), Some("jsonl"));
+        assert_eq!(options.output.as_deref(), Some(Path::new("filtered.jsonl")));
+        assert_eq!(options.query, "login failed");
+        assert_eq!(options.level.as_deref(), Some("ERROR"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-10"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-12"));
+        assert_eq!(options.source.as_deref(), Some("api.log"));
+        assert_eq!(options.field.as_deref(), Some("user"));
+        assert_eq!(options.value.as_deref(), Some("alice"));
+    }
+
+    #[test]
+    fn filtered_log_export_rejects_value_without_field() {
+        let args = ["--format", "csv", "--value", "alice"].map(str::to_string);
+
+        assert!(parse_filtered_log_export_options(&args)
+            .unwrap_err()
+            .contains("--value 需要同时指定 --field"));
+    }
+
+    #[test]
     fn parses_field_stats_options_and_defaults_to_json_stdout() {
         let defaults =
             parse_field_stats_options(&["api.log", "--field", "status"].map(str::to_string))
