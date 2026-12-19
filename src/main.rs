@@ -327,6 +327,7 @@ fn print_help() {
     );
     println!("\nJSON 字段筛选命令：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 ./logs --字段 context.service --值 payments\n  逐行筛选 JSON，并显示匹配记录的来源、原始行号和内容；运行 `logloom json-filter --help` 查看详情。");
     println!("\n事件时间线命令：\n  logloom event-timeline <日志文件...> [选项]\n  logloom 事件时间线 <日志文件...> [选项]\n  使用 `logloom event-timeline --help` 查看详情。");
+    println!("\n事件摘要命令：\n  logloom incident-brief <日志文件...> [选项]\n  logloom 事件摘要 <日志文件...> [选项]\n  根据筛选条件生成 Markdown 事件摘要；运行 `logloom incident-brief --help` 查看详情。");
     println!("\n错误时间线命令：\n  logloom error-timeline <日志文件...> [--window 5m] [--from 时间] [--to 时间]\n  按时间窗口统计错误数量并保留来源行号；运行 `logloom error-timeline --help` 查看详情。");
     println!(
         "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--关键词 <词>] [--级别 <级别>]\n  按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"

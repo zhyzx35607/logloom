@@ -125,6 +125,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_event_timeline(&args[1..])?;
         return Ok(true);
     }
+    if matches!(command, "incident-brief" | "事件摘要") {
+        run_incident_brief(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "field-stats" | "字段统计") {
         run_field_stats(&args[1..])?;
         return Ok(true);
@@ -2509,6 +2513,202 @@ fn print_event_timeline_help() {
     );
 }
 
+#[derive(Debug)]
+struct IncidentBriefOptions {
+    files: Vec<String>,
+    query: String,
+    level: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    source: Option<String>,
+    field: Option<String>,
+    value: Option<String>,
+    output: Option<PathBuf>,
+    help: bool,
+}
+
+fn run_incident_brief(args: &[String]) -> Result<(), String> {
+    let options = parse_incident_brief_options(args)?;
+    if options.help {
+        print_incident_brief_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "事件摘要至少需要一个日志文件；运行 `logloom incident-brief --help` 查看用法"
+                .to_string(),
+        );
+    }
+    if let Some(output_path) = options
+        .output
+        .as_deref()
+        .filter(|path| *path != Path::new("-"))
+    {
+        validate_incident_brief_output_path(output_path, &options.files)?;
+    }
+
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let filter = SearchFilter {
+        query: options.query,
+        level: options.level,
+        from: options.from,
+        to: options.to,
+        source: options.source,
+        field: options.field,
+        value: options.value,
+    };
+    let ids = store.search(&filter);
+    let rendered = logloom::incident_brief::render_incident_brief(&store.entries, &ids);
+    match options.output.as_deref() {
+        Some(output_path) if output_path != Path::new("-") => {
+            fs::write(output_path, rendered).map_err(|error| {
+                format!("写入事件摘要文件 {} 失败：{error}", output_path.display())
+            })?;
+            println!("事件摘要已输出到 {}", output_path.display());
+        }
+        _ => {
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(rendered.as_bytes())
+                .map_err(|error| format!("写入标准输出失败：{error}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_incident_brief_options(args: &[String]) -> Result<IncidentBriefOptions, String> {
+    let mut options = IncidentBriefOptions {
+        files: Vec::new(),
+        query: String::new(),
+        level: None,
+        from: None,
+        to: None,
+        source: None,
+        field: None,
+        value: None,
+        output: None,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--query" | "--关键词" | "-q" => {
+                let query = next_value(args, &mut index, argument)?;
+                if query.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空关键词"));
+                }
+                options.query = query;
+            }
+            "--level" | "--级别" => {
+                let level = next_value(args, &mut index, argument)?;
+                if level.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(level);
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "--source" => {
+                let source = next_value(args, &mut index, argument)?;
+                if source.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空来源"));
+                }
+                options.source = Some(source);
+            }
+            "--field" => {
+                let field = next_value(args, &mut index, argument)?;
+                if field.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空字段名"));
+                }
+                options.field = Some(field);
+            }
+            "--value" => options.value = Some(next_value(args, &mut index, argument)?),
+            "--output" | "--输出" => {
+                options.output = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知事件摘要选项：{value}\n运行 `logloom incident-brief --help` 查看用法"
+                ));
+            }
+            path => options.files.push(path.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    if options.value.is_some() && options.field.is_none() {
+        return Err("选项 --value 需要同时指定 --field".to_string());
+    }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
+    Ok(options)
+}
+
+fn validate_incident_brief_output_path(output_path: &Path, files: &[String]) -> Result<(), String> {
+    if files
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .any(|path| same_path(output_path, Path::new(path)))
+    {
+        return Err(format!(
+            "事件摘要输出不能覆盖输入日志文件：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn print_incident_brief_help() {
+    println!(
+        "logloom incident-brief / 事件摘要 — 根据筛选条件生成事件摘要\n\n用法：\n  logloom incident-brief <日志文件...> [选项]\n  logloom 事件摘要 <日志文件...> [选项]\n\n选项：\n  --query <关键词>     按日志内容筛选（兼容 --关键词、-q）\n  --level <级别>       按日志级别筛选（兼容 --级别）\n  --from <时间>        包含此时间及之后的日志（兼容 --起始时间）\n  --to <时间>          包含此时间及之前的日志（兼容 --结束时间）\n  --source <来源>      仅筛选指定日志来源\n  --field <字段>       要求日志包含指定字段\n  --value <值>         筛选字段值包含的文本，需同时指定 --field\n  --output <路径>      写入文件；省略或指定 - 时输出到标准输出（兼容 --输出）\n  -h, --help           显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。可指定多个日志文件，使用 - 从标准输入读取。\n\n示例：\n  logloom incident-brief ./api.log ./worker.log --level ERROR --query '连接超时'\n  logloom 事件摘要 ./app.log --起始时间 2026-12-01 --输出 ./incident.md"
+    );
+}
+
 fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
     println!("请求编号：{}", trail.request_id);
     if trail.events.is_empty() && trail.undated_events.is_empty() {
@@ -4401,10 +4601,11 @@ mod tests {
         parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
         parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
         parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
-        parse_options, parse_saved_search_options, render_bookmark_json, render_error_summary,
-        render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
-        validate_bookmark_export_path, validate_error_timeline_output_path,
-        validate_event_timeline_output_path, validate_field_stats_output_path, Bookmark,
+        parse_incident_brief_options, parse_options, parse_saved_search_options,
+        render_bookmark_json, render_error_summary, render_error_timeline_markdown,
+        render_field_stats_csv, render_field_stats_json, validate_bookmark_export_path,
+        validate_error_timeline_output_path, validate_event_timeline_output_path,
+        validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
         ErrorEventsOptions,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
@@ -4412,6 +4613,68 @@ mod tests {
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
     use logloom::LogStore;
     use std::path::Path;
+
+    #[test]
+    fn parses_incident_brief_filters_and_aliases() {
+        let args = [
+            "api.log",
+            "worker.log",
+            "--关键词",
+            "timeout",
+            "--级别",
+            "ERROR",
+            "--起始时间",
+            "2026-12-01",
+            "--to",
+            "2026-12-18",
+            "--source",
+            "worker.log",
+            "--field",
+            "service",
+            "--value",
+            "worker",
+            "--输出",
+            "brief.md",
+        ]
+        .map(str::to_string);
+
+        let options = parse_incident_brief_options(&args).unwrap();
+        assert_eq!(options.files, ["api.log", "worker.log"]);
+        assert_eq!(options.query, "timeout");
+        assert_eq!(options.level.as_deref(), Some("ERROR"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-01"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-18"));
+        assert_eq!(options.source.as_deref(), Some("worker.log"));
+        assert_eq!(options.field.as_deref(), Some("service"));
+        assert_eq!(options.value.as_deref(), Some("worker"));
+        assert_eq!(options.output.as_deref(), Some(Path::new("brief.md")));
+    }
+
+    #[test]
+    fn incident_brief_validates_filter_dependencies_and_time_range() {
+        let args = ["--value", "worker"].map(str::to_string);
+        assert!(parse_incident_brief_options(&args)
+            .unwrap_err()
+            .contains("--value 需要同时指定 --field"));
+
+        let args = ["--from", "2026-12-18", "--to", "2026-12-01"].map(str::to_string);
+        assert!(parse_incident_brief_options(&args)
+            .unwrap_err()
+            .contains("--from 不能晚于 --to"));
+    }
+
+    #[test]
+    fn incident_brief_output_cannot_replace_an_input_file() {
+        let error = validate_incident_brief_output_path(
+            Path::new("app.log"),
+            &["folder/../app.log".to_string()],
+        )
+        .unwrap_err();
+        assert!(error.contains("不能覆盖输入日志文件"));
+        assert!(
+            validate_incident_brief_output_path(Path::new("brief.md"), &["-".to_string()]).is_ok()
+        );
+    }
 
     fn error_summary_test_store() -> LogStore {
         let mut store = LogStore::new();

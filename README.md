@@ -641,6 +641,43 @@ logloom --follow ./api.jsonl ./worker.log
 
 使用 `--no-open` 时，可复制终端打印的本机地址，在浏览器中进入工作台的“事件时间线”入口。
 
+## 事件摘要
+
+`incident-brief` 将多份日志按本次命令指定的筛选条件和时间范围汇总为 Markdown 事件摘要。可组合关键词、级别、起止时间、来源和字段值筛选；起止时间边界均包含，`--value` 需要与 `--field` 一起使用。输入 `-` 可从标准输入读取日志；省略 `--output` 或将其指定为 `-` 时，摘要写入标准输出。
+
+```text
+logloom incident-brief <日志文件...> [--query <关键词>] [--level <级别>] [--from <时间>] [--to <时间>] [--source <来源>] [--field <字段> --value <值>] [--output <Markdown文件>]
+```
+
+发布版可按 CI 的真实流程构建并运行冒烟验证：
+
+```sh
+cargo build --release
+python3 scripts/smoke_log_incident_brief.py target/release/logloom
+```
+
+也可直接用发布版 CLI 按筛选条件生成 Markdown；以下示例使用仓库样例日志：
+
+```sh
+cargo build --release --bin logloom
+target/release/logloom incident-brief examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
+  --query 'Database connection pool exhausted' \
+  --level ERROR \
+  --from '2026-12-10T10:00:00Z' --to '2026-12-10T10:11:00Z' \
+  --field message --value 'Database connection pool exhausted' \
+  --output ./incident-brief.md
+```
+
+摘要统计命中总数、可识别的时间范围和各级别数量；匹配记录按时间升序排列，没有时间戳的记录置后。每条记录保留来源文件路径和原始行号，重点错误会特别标记，便于回到日志定位。没有匹配记录时仍会生成 Markdown 文件，并显示“没有匹配到任何日志记录。”
+
+生成后可用 macOS 的 `open` 或 Linux 桌面环境的 `xdg-open` 按系统文件关联打开，也可以在 Markdown 阅读器或编辑器中打开：
+
+```sh
+open ./incident-brief.md
+```
+
+Linux 桌面环境可运行 `xdg-open ./incident-brief.md`。
+
 ## Markdown 诊断报告
 
 `diagnostic-export` 必须通过 `--output` 或 `-o` 指定 Markdown 文件。它可以合并多份日志，使用关键词、级别和时间范围筛选，并为每条命中记录附加同一来源的前后文。上下文默认各 3 行

@@ -13,6 +13,7 @@ pub mod error_trend;
 pub mod event_timeline;
 pub mod field_stats;
 pub mod filtered_log_export;
+pub mod incident_brief;
 pub mod live_tail;
 pub mod log_bookmarks;
 pub mod log_comparison;
@@ -39,6 +40,7 @@ pub use event_timeline::{
     build_event_timeline, parse_window_seconds, render_event_timeline_markdown, EventTimeline,
     EventTimelineEvent, EventTimelineFilter, EventTimelineHit,
 };
+pub use incident_brief::render_incident_brief;
 pub use log_bookmarks::{bookmark_id, Bookmark, BookmarkContext, BookmarkFilter, BookmarkStore};
 pub use log_comparison::{
     compare_entries as compare_log_entries, compare_entries_with_normalization, compare_error_logs,
