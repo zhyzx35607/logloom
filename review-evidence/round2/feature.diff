@@ -1,0 +1,1006 @@
+diff --git a/README.md b/README.md
+index 9b8ed7f..13274c1 100644
+--- a/README.md
++++ b/README.md
+@@ -697 +697 @@ Linux 桌面环境可运行 `xdg-open ./incident-brief.md`。
+-`diagnostic-export` 必须通过 `--output` 或 `-o` 指定 Markdown 文件。它可以合并多份日志，使用关键词、级别和时间范围筛选，并为每条命中记录附加同一来源的前后文。上下文默认各 3 行
++在仓库根目录运行以下命令，先在终端查看样例日志中的命中行及前后文，再用相同的关键词和级别筛选生成 Markdown 摘录。
+@@ -700,7 +700,11 @@ Linux 桌面环境可运行 `xdg-open ./incident-brief.md`。
+-logloom diagnostic-export ./api.jsonl ./worker.log \
+-  --output ./incident.md \
+-  --query '数据库连接失败' \
+-  --level ERROR \
+-  --from '2026-12-10T09:00:00Z' \
+-  --to '2026-12-10T09:05:00Z' \
+-  --before 5 --after 2
++cargo run --locked --quiet -- \
++  --query 'demo-order-205' --level ERROR \
++  --before-context 1 --after-context 1 \
++  examples/request_timeline/gateway.jsonl examples/request_timeline/payments.jsonl
++
++excerpt_dir=$(mktemp -d)
++cargo run --locked --quiet -- diagnostic-export \
++  examples/request_timeline/gateway.jsonl examples/request_timeline/payments.jsonl \
++  --query 'demo-order-205' --level ERROR --before 1 --after 1 \
++  --output "$excerpt_dir/logloom-diagnostic.md"
++cat "$excerpt_dir/logloom-diagnostic.md"
+@@ -709 +713 @@ logloom diagnostic-export ./api.jsonl ./worker.log \
+-可用选项如下
++终端以 `>` 标记网关日志第 5 行和支付日志第 2 行。摘录将这两行标记为“命中”，将附带的前后文标记为“上下文”。摘录按来源文件分组，保留原始行号、日志原文以及可识别的时间和服务名。前后文只取自命中行所在文件，同一文件中前后文重叠时，每行只保留一次。
+@@ -717 +721,3 @@ logloom diagnostic-export ./api.jsonl ./worker.log \
+-| `--before <N>`、`--after <N>` | 设置每条命中记录的前后文数量 |
++| `--before <N>`、`--after <N>` | 设置每条命中记录前后的行数，默认各 3 行 |
++
++也可以用 `-` 从标准输入读取日志。摘录记录筛选条件、命中数量和前后文设置。来源为相对路径时保留该路径，绝对路径只显示文件名。同一摘录中显示名称相同时会加编号区分。没有命中时仍会生成文件，命中数量为 0。
+@@ -719 +725,3 @@ logloom diagnostic-export ./api.jsonl ./worker.log \
+-输入文件可以使用 `-` 从标准输入读取。报告包含筛选条件、命中数量、来源、原始行号、日志内容和上下文。没有命中时仍会写出 Markdown 报告，报告中的命中数量为 0。
++在网页工作台载入上述两份样例日志，在“搜索日志内容”中输入 `demo-order-205`，把“级别”设为 `ERROR`。点击命中行的“查看前后文”可以检查邻近日志。在“导出窗口”把“前文”和“后文”设为各 1 行，再点击“下载诊断摘录”。网页会按当前筛选下载全部命中及其前后文，使用固定文件名 `logloom-diagnostic.md`。网页的前后文默认各 5 行，可分别设置为 0 到 100 行。下载前会显示敏感信息提示，需要确认后才开始下载。
++
++摘录保留原始日志，未自动脱敏。分享前请检查筛选词、来源路径、命中行和前后文，删除或遮盖密钥、访问令牌、账号和个人信息等敏感内容。
+@@ -1319,0 +1328,10 @@ CARGO_BUILD_JOBS=2 bash tests/e2e.sh target/release/logloom
++
++### 验证 Markdown 诊断摘录
++
++在已安装 Python Playwright 且有可用 Chromium 的环境中，从仓库根目录运行以下命令，验证命令行摘录和网页下载。
++
++```sh
++cargo build --locked && python3 scripts/smoke_log_context_excerpt.py
++```
++
++可通过 `BROWSER` 指定现有 Chromium 的可执行文件路径。运行脚本时追加 `--artifact-dir tests/acceptance/log-context-excerpt/` 可保留生成的摘录和页面截图。
+diff --git a/scripts/smoke_log_context.py b/scripts/smoke_log_context.py
+index 29544c7..2159b6f 100644
+--- a/scripts/smoke_log_context.py
++++ b/scripts/smoke_log_context.py
+@@ -303,3 +303,3 @@ def check_markdown_export(
+-        (3, "CONTEXT", "2026-12-15T10:00:03Z", "api", api_rows[2]),
+-        (4, "MATCH", "2026-12-15T10:00:04Z", "checkout", api_rows[3]),
+-        (5, "CONTEXT", "2026-12-15T10:00:05Z", "api", api_rows[4]),
++        (3, "上下文", "2026-12-15T10:00:03Z", "api", api_rows[2]),
++        (4, "命中", "2026-12-15T10:00:04Z", "checkout", api_rows[3]),
++        (5, "上下文", "2026-12-15T10:00:05Z", "api", api_rows[4]),
+@@ -308,3 +308,3 @@ def check_markdown_export(
+-            f"### {label} — `{api_log}`:{line_number}",
+-            f"- Timestamp: `{timestamp}`",
+-            f"- Service: `{service}`",
++            f"#### {label} — `{api_log.name}`:{line_number}",
++            f"- 时间戳 `{timestamp}`",
++            f"- 服务 `{service}`",
+@@ -314,2 +314,2 @@ def check_markdown_export(
+-    assert_contains(markdown, "- Matched lines: 1")
+-    if f"### MATCH — `{api_log}`:3" in markdown or f"### MATCH — `{api_log}`:5" in markdown:
++    assert_contains(markdown, "- 命中行数 1")
++    if f"#### 命中 — `{api_log.name}`:3" in markdown or f"#### 命中 — `{api_log.name}`:5" in markdown:
+@@ -316,0 +317,2 @@ def check_markdown_export(
++    if str(api_log.parent) in markdown:
++        raise AssertionError(f"Markdown exposed the source directory:\n{markdown}")
+diff --git a/scripts/smoke_log_context_excerpt.py b/scripts/smoke_log_context_excerpt.py
+new file mode 100644
+index 0000000..f7783a1
+--- /dev/null
++++ b/scripts/smoke_log_context_excerpt.py
+@@ -0,0 +1,325 @@
++#!/usr/bin/env python3
++"""Verify CLI and browser Markdown log excerpts with synthetic inputs."""
++
++from __future__ import annotations
++
++import argparse
++import os
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
++import time
++from contextlib import contextmanager
++from pathlib import Path
++from urllib.parse import parse_qs, urlsplit
++
++
++ROOT = Path(__file__).resolve().parents[1]
++TIMEOUT = 25
++QUERY = "连接超时"
++LEVEL = "ERROR"
++BEFORE, AFTER = 1, 2
++ORDER_LOG = "订单服务.log"
++WORKER_LOG = "队列任务.log"
++SHARING_NOTICE = "日志可能含敏感信息，未自动脱敏，请在分享前检查。"
++DOWNLOAD_NAME = "logloom-diagnostic.md"
++FIXTURES = {
++    ORDER_LOG: (
++        "2026-12-19T10:00:01Z INFO 订单服务启动",
++        "2026-12-19T10:00:02Z INFO 读取配置 *测试环境*",
++        "2026-12-19T10:00:03Z ERROR 连接超时 [订单 A](example) | ```重试```",
++        "2026-12-19T10:00:04Z ERROR 连接超时 # 第二次尝试",
++        "2026-12-19T10:00:05Z WARN > 进入退避等待",
++        "2026-12-19T10:00:06Z INFO 关闭 _测试连接_",
++        "2026-12-19T10:00:07Z ERROR 健康检查失败",
++        "2026-12-19T10:00:08Z INFO 模拟已结束",
++    ),
++    WORKER_LOG: (
++        "2026-12-19T10:01:01Z INFO 队列服务启动",
++        "2026-12-19T10:01:02Z INFO 取出 [任务 B]",
++        "2026-12-19T10:01:03Z ERROR 连接超时 <任务 B>",
++        "2026-12-19T10:01:04Z WARN 延迟 & 重试",
++        "2026-12-19T10:01:05Z INFO 关闭队列连接",
++        "2026-12-19T10:01:06Z INFO 队列清理结束",
++    ),
++}
++EXPECTED_LINES = {
++    ORDER_LOG: ((2, False), (3, True), (4, True), (5, False), (6, False)),
++    WORKER_LOG: ((2, False), (3, True), (4, False), (5, False)),
++}
++
++
++def resolve_binary(configured: Path | None) -> Path:
++    if configured is None:
++        environment_binary = os.environ.get("LOGLOOM_BINARY") or os.environ.get("LOGLOOM_BIN")
++        if environment_binary:
++            configured = Path(environment_binary)
++        else:
++            target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
++            binary_name = "logloom.exe" if os.name == "nt" else "logloom"
++            configured = target / "debug" / binary_name
++    binary = configured.resolve()
++    if not binary.is_file() or not os.access(binary, os.X_OK):
++        raise FileNotFoundError(f"Logloom binary unavailable at {binary}. Run cargo build --locked or pass --bin.")
++    return binary
++
++
++def check_excerpt(path: Path, source_filter: str | None = None) -> None:
++    markdown = path.read_text(encoding="utf-8")
++    sources = (source_filter,) if source_filter else tuple(FIXTURES)
++    matched_count = sum(matched for source in sources for _, matched in EXPECTED_LINES[source])
++    source_label = f"`{source_filter}`" if source_filter else "无"
++    source_list = "、".join(f"`{source}`" for source in sources)
++    metadata, section, excerpts = markdown.partition("\n## 日志片段\n")
++    required_lines = (
++        SHARING_NOTICE,
++        "## 筛选条件",
++        f"- 查询 `{QUERY}`",
++        f"- 级别 `{LEVEL}`",
++        f"- 来源筛选 {source_label}",
++        "## 摘要",
++        f"- 命中行数 {matched_count}",
++        f"- 上下文窗口 前 {BEFORE} 行，后 {AFTER} 行",
++        f"- 来源文件 {source_list}",
++    )
++    if not section or not metadata.startswith("# 日志诊断片段\n"):
++        raise AssertionError(f"{path.name} is missing its Markdown title or excerpt section")
++    for line in required_lines:
++        if line not in metadata.splitlines():
++            raise AssertionError(f"{path.name} is missing {line!r}")
++
++    expected_headings = []
++    expected_raw = []
++    for source in sources:
++        expected_headings.append(f"### 来源 `{source}`")
++        for line_number, matched in EXPECTED_LINES[source]:
++            kind = "命中" if matched else "上下文"
++            expected_headings.append(f"#### {kind} — `{source}`:{line_number}")
++            expected_raw.append(FIXTURES[source][line_number - 1])
++
++    headings = re.findall(r"^#{3,4} .+$", excerpts, re.MULTILINE)
++    if headings != expected_headings:
++        raise AssertionError(f"{path.name} has incorrect source, line number, or match labels\n{headings!r}")
++
++    blocks = re.findall(r"^(`{3,})text\n(.*?)\n\1$", excerpts, re.MULTILINE | re.DOTALL)
++    if [raw for _, raw in blocks] != expected_raw:
++        raise AssertionError(f"{path.name} has incorrect raw log content or order")
++    for fence, raw in blocks:
++        if fence in raw:
++            raise AssertionError(f"{path.name} has a code fence that can be closed by its raw log content")
++    for source, lines in FIXTURES.items():
++        if source not in sources and source in excerpts:
++            raise AssertionError(f"{path.name} includes unselected source {source}")
++        for raw in lines:
++            if markdown.count(raw) != expected_raw.count(raw):
++                raise AssertionError(f"{path.name} duplicated or exported an unexpected raw line\n{raw!r}")
++
++
++def run_cli(binary: Path, inputs: Path, artifacts: Path) -> Path:
++    filename = "cli-excerpt.md"
++    result = subprocess.run(
++        [
++            str(binary), "diagnostic-export", *FIXTURES, "--output", filename,
++            "--query", QUERY, "--level", LEVEL, "--before", str(BEFORE), "--after", str(AFTER),
++        ],
++        cwd=inputs,
++        capture_output=True,
++        encoding="utf-8",
++        timeout=TIMEOUT,
++        check=False,
++    )
++    (artifacts / "cli.log").write_text(result.stdout + result.stderr, encoding="utf-8")
++    if result.returncode:
++        raise AssertionError(f"CLI diagnostic export failed with exit code {result.returncode}. See cli.log.")
++    output = artifacts / filename
++    shutil.copyfile(inputs / filename, output)
++    check_excerpt(output)
++    if SHARING_NOTICE not in result.stderr:
++        raise AssertionError("CLI stderr is missing the sharing notice. See cli.log.")
++    return output
++
++
++@contextmanager
++def serve_logs(binary: Path, inputs: Path):
++    environment = os.environ.copy()
++    environment["LOGLOOM_BOOKMARKS"] = "bookmarks.json"
++    environment["LOGLOOM_SAVED_SEARCHES"] = "saved-searches.json"
++    startup = inputs / "server.log"
++    with startup.open("w", encoding="utf-8") as output, subprocess.Popen(
++        [str(binary), *FIXTURES, "--no-open"],
++        cwd=inputs,
++        env=environment,
++        stdout=output,
++        stderr=subprocess.STDOUT,
++    ) as server:
++        try:
++            deadline = time.monotonic() + TIMEOUT
++            while time.monotonic() < deadline and server.poll() is None:
++                match = re.search(r"http://127\.0\.0\.1:\d+/", startup.read_text(encoding="utf-8"))
++                if match:
++                    yield match.group(0)
++                    return
++                time.sleep(0.05)
++            raise RuntimeError(f"Logloom server failed to start\n{startup.read_text(encoding='utf-8')}")
++        finally:
++            if server.poll() is None:
++                server.terminate()
++                try:
++                    server.wait(timeout=4)
++                except subprocess.TimeoutExpired:
++                    server.kill()
++                    server.wait(timeout=4)
++
++
++def run_browser(base_url: str, artifacts: Path, cli_output: Path) -> None:
++    try:
++        from playwright.sync_api import expect, sync_playwright
++    except ImportError as error:
++        raise RuntimeError("Python Playwright and its Chromium browser are required") from error
++
++    executable = os.environ.get("BROWSER")
++    if executable:
++        executable = shutil.which(executable)
++        if not executable:
++            raise FileNotFoundError("BROWSER must name an executable Chromium browser")
++
++    console_errors = []
++    page_errors = []
++    server_errors = []
++    export_queries = []
++    downloads = []
++    confirmations = []
++    accept_export = False
++
++    def record_request(request):
++        url = urlsplit(request.url)
++        if url.path == "/api/diagnostic-export":
++            export_queries.append(parse_qs(url.query))
++
++    def respond_to_confirmation(dialog):
++        confirmations.append((dialog.type, dialog.message))
++        if accept_export:
++            dialog.accept()
++        else:
++            dialog.dismiss()
++
++    with sync_playwright() as playwright:
++        browser = playwright.chromium.launch(headless=True, executable_path=executable)
++        try:
++            page = browser.new_page(accept_downloads=True, viewport={"width": 1440, "height": 1000})
++            page.set_default_timeout(TIMEOUT * 1000)
++            page.on("request", record_request)
++            page.on("download", lambda download: downloads.append(download.suggested_filename))
++            page.on("dialog", respond_to_confirmation)
++            page.on(
++                "console", lambda message: console_errors.append(message.text) if message.type == "error" else None
++            )
++            page.on("pageerror", lambda error: page_errors.append(str(error)))
++            page.on(
++                "response",
++                lambda response: server_errors.append(f"{response.status} {response.url}")
++                if response.status >= 500
++                else None,
++            )
++            page.goto(base_url, wait_until="domcontentloaded")
++            page.locator("#query-input").fill(QUERY)
++            page.locator("#level-filter").select_option(LEVEL)
++            page.locator("#export-before").fill(str(BEFORE))
++            page.locator("#export-after").fill(str(AFTER))
++            cards = page.locator("#results-list .log-card")
++            expect(cards).to_have_count(3)
++
++            export = page.locator("#export-button")
++            export.click()
++            if len(confirmations) != 1 or export_queries or downloads:
++                raise AssertionError("Canceling the sharing confirmation initiated an export or skipped confirmation")
++            accept_export = True
++            with page.expect_download() as all_sources:
++                export.click()
++            all_sources_path = artifacts / "browser-all-sources.md"
++            all_sources.value.save_as(all_sources_path)
++            check_excerpt(all_sources_path)
++            if all_sources_path.read_bytes() != cli_output.read_bytes():
++                raise AssertionError("CLI and browser excerpts differ for the same filters and window")
++
++            page.locator("#source-filter").select_option(ORDER_LOG)
++            expect(cards.locator(".log-source")).to_have_text([ORDER_LOG, ORDER_LOG])
++            with page.expect_download() as filtered_source:
++                export.click()
++            filtered_source_path = artifacts / "browser-filtered-source.md"
++            filtered_source.value.save_as(filtered_source_path)
++            check_excerpt(filtered_source_path, source_filter=ORDER_LOG)
++            page.screenshot(path=artifacts / "browser.png")
++
++            query = {"q": [QUERY], "level": [LEVEL], "before": [str(BEFORE)], "after": [str(AFTER)]}
++            if export_queries != [query, {**query, "source": [ORDER_LOG]}]:
++                raise AssertionError(f"Browser export requests carried unexpected filters\n{export_queries!r}")
++            if downloads != [DOWNLOAD_NAME, DOWNLOAD_NAME]:
++                raise AssertionError(f"Browser emitted unexpected downloads\n{downloads!r}")
++            if len(confirmations) != 3 or any(
++                kind != "confirm" or not all(term in message for term in ("日志原文", "未自动脱敏", "脱敏"))
++                for kind, message in confirmations
++            ):
++                raise AssertionError(f"Browser confirmation is missing the sharing guidance\n{confirmations!r}")
++            if console_errors or page_errors or server_errors:
++                raise AssertionError(
++                    f"Browser errors\nConsole {console_errors}\nPage {page_errors}\nHTTP 5xx {server_errors}"
++                )
++        finally:
++            browser.close()
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--bin", "--binary", type=Path, help="built Logloom executable")
++    parser.add_argument("--artifact-dir", type=Path, help="directory for Markdown excerpts, run log, and screenshot")
++    args = parser.parse_args()
++    artifacts = (
++        args.artifact_dir.resolve()
++        if args.artifact_dir
++        else Path(tempfile.mkdtemp(prefix="logloom-context-excerpt-"))
++    )
++    artifacts.mkdir(parents=True, exist_ok=True)
++    print(f"Evidence directory {artifacts}", flush=True)
++
++    with (artifacts / "smoke.log").open("w", encoding="utf-8") as log:
++        def report(message: str) -> None:
++            print(message, file=log, flush=True)
++            print(message, flush=True)
++
++        try:
++            binary = resolve_binary(args.bin)
++            with tempfile.TemporaryDirectory(prefix="logloom-excerpt-inputs-") as temporary:
++                inputs = Path(temporary)
++                original_bytes = {
++                    source: ("\n".join(lines) + "\n").encode("utf-8")
++                    for source, lines in FIXTURES.items()
++                }
++                for source, data in original_bytes.items():
++                    (inputs / source).write_bytes(data)
++
++                cli_output = run_cli(binary, inputs, artifacts)
++                report("CLI excerpt passed with three matches and nine unique raw lines across two sources.")
++                with serve_logs(binary, inputs) as base_url:
++                    run_browser(base_url, artifacts, cli_output)
++                report("Canceling browser confirmation sent zero export requests and produced zero downloads.")
++                report("Browser all-sources download matched the CLI excerpt byte for byte.")
++                report("Browser source-filtered download contained two matches and five raw lines from 订单服务.log.")
++                report("Browser reported zero console errors, uncaught page errors, or HTTP 5xx responses.")
++
++                for source, data in original_bytes.items():
++                    if (inputs / source).read_bytes() != data:
++                        raise AssertionError(f"Export modified input log {source}")
++                report("Both input logs were preserved byte for byte.")
++        except Exception as error:
++            report(f"Log context excerpt smoke test failed\n{error}")
++            return 1
++
++        report("Log context excerpt smoke test passed.")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/src/cli.rs b/src/cli.rs
+index 3a4cbc4..78315be 100644
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -8 +8 @@ use logloom::{
+-    diagnostic_exports::{build_diagnostic_export, render_markdown},
++    diagnostic_exports::{build_diagnostic_export, render_markdown, SHARE_WARNING},
+@@ -3847,0 +3848 @@ fn run_diagnostic_export(args: &[String]) -> Result<(), String> {
++    eprintln!("{SHARE_WARNING}");
+@@ -3933 +3934,21 @@ fn print_diagnostic_export_help() {
+-        "logloom diagnostic-export — 导出可分享的 Markdown 诊断报告\n\n用法：\n  logloom diagnostic-export <日志文件...> --output <路径> [选项]\n\n选项：\n  --output <路径>     指定 Markdown 输出文件（兼容 -o）\n  --query <关键词>    只导出匹配关键词的日志（兼容 -q）\n  --level <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选\n  --from <时间>       筛选此时间及之后的日志\n  --to <时间>         筛选此时间及之前的日志\n  --before <N>        每条命中日志包含此前上下文行数，默认 3\n  --after <N>         每条命中日志包含此后上下文行数，默认 3\n  -h, --help          显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。\n\n示例：\n  logloom diagnostic-export ./app.log ./worker.log --output ./incident.md --query '连接超时' --level ERROR --before 5 --after 2"
++        "logloom diagnostic-export — 导出带上下文的 Markdown 诊断报告
++
++用法：
++  logloom diagnostic-export <日志文件...> --output <路径> [选项]
++  logloom 导出诊断 <日志文件...> --output <路径> [选项]
++
++选项：
++  --output <路径>     指定 Markdown 输出文件（兼容 -o）
++  --query <关键词>    按关键词查找命中行（兼容 -q）
++  --level <级别>      按 DEBUG、INFO、WARN、ERROR 等级筛选
++  --from <时间>       筛选此时间及之后的日志
++  --to <时间>         筛选此时间及之前的日志
++  --before <N>        每条命中前的上下文行数，默认 3
++  --after <N>         每条命中后的上下文行数，默认 3
++  -h, --help          显示此帮助
++
++报告包含命中行及同一来源的前后文。时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。
++{SHARE_WARNING}
++
++示例：
++  logloom diagnostic-export ./app.log ./worker.log --output ./incident.md --query '连接超时' --level ERROR --before 5 --after 2"
+diff --git a/src/diagnostic_exports/mod.rs b/src/diagnostic_exports/mod.rs
+index 2b424c7..65a86b9 100644
+--- a/src/diagnostic_exports/mod.rs
++++ b/src/diagnostic_exports/mod.rs
+@@ -4,0 +5,2 @@ use crate::{LogEntry, LogStore, SearchFilter};
++pub const SHARE_WARNING: &str = "日志可能含敏感信息，未自动脱敏，请在分享前检查。";
++
+@@ -14,0 +17,2 @@ pub struct DiagnosticConditions {
++    pub error_level: Option<String>,
++    pub error_message: Option<String>,
+@@ -54 +57,0 @@ pub fn build_diagnostic_export_from_ids(
+-    let matched_count = matching_ids.len();
+@@ -76 +79,2 @@ pub fn build_diagnostic_export_from_ids(
+-    let entries = store
++    let matched_count = matched.iter().filter(|matched| **matched).count();
++    let mut selected_entries = store
+@@ -80,0 +85,18 @@ pub fn build_diagnostic_export_from_ids(
++        .collect::<Vec<_>>();
++    let mut source_order = HashMap::new();
++    for (_, entry) in &selected_entries {
++        let position = source_order.len();
++        source_order
++            .entry(entry.source.as_str())
++            .or_insert(position);
++    }
++    selected_entries.sort_by_key(|(_, entry)| {
++        (
++            source_order[entry.source.as_str()],
++            entry.file_generation,
++            entry.line_number,
++            entry.id,
++        )
++    });
++    let entries = selected_entries
++        .into_iter()
+@@ -107,0 +130,2 @@ pub fn build_diagnostic_export_from_ids(
++            error_level: None,
++            error_message: None,
+@@ -120,2 +144,6 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-    let mut markdown = String::from("# Diagnostic Export\n\n## Conditions\n");
+-    markdown.push_str(&format!("- Query: {}\n", markdown_code(&conditions.query)));
++    let source_names = source_names(export);
++    let source_filter = conditions
++        .source
++        .as_deref()
++        .map(|source| source_names[source].as_str());
++    let mut markdown = format!("# 日志诊断片段\n\n{SHARE_WARNING}\n\n## 筛选条件\n\n");
+@@ -123 +151,5 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- Level: {}\n",
++        "- 查询 {}\n",
++        optional_markdown_code(Some(&conditions.query))
++    ));
++    markdown.push_str(&format!(
++        "- 级别 {}\n",
+@@ -127,2 +159,2 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- Source filter: {}\n",
+-        optional_markdown_code(conditions.source.as_deref())
++        "- 来源筛选 {}\n",
++        optional_markdown_code(source_filter)
+@@ -131 +163 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- From: {}\n",
++        "- 起始时间 {}\n",
+@@ -135 +167 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- To: {}\n",
++        "- 结束时间 {}\n",
+@@ -139 +171 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- Field: {}\n",
++        "- 字段 {}\n",
+@@ -143 +175 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- Value: {}\n",
++        "- 字段值 {}\n",
+@@ -147 +179 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- Exception summary: {}\n",
++        "- 异常摘要 {}\n",
+@@ -151 +183,9 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- Untimestamped only: {}\n",
++        "- 错误分组级别 {}\n",
++        optional_markdown_code(conditions.error_level.as_deref())
++    ));
++    markdown.push_str(&format!(
++        "- 错误分组消息 {}\n",
++        optional_markdown_code(conditions.error_message.as_deref())
++    ));
++    markdown.push_str(&format!(
++        "- 仅无时间戳 {}\n",
+@@ -153 +193 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-            "yes"
++            "是"
+@@ -155 +195 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-            "no"
++            "否"
+@@ -157,0 +198,2 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
++    markdown.push_str("\n## 摘要\n\n");
++    markdown.push_str(&format!("- 命中行数 {}\n", export.matched_count));
+@@ -159,8 +201 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        "- Time range: {} to {}\n\n",
+-        optional_markdown_code(conditions.from.as_deref()),
+-        optional_markdown_code(conditions.to.as_deref())
+-    ));
+-    markdown.push_str("## Summary\n");
+-    markdown.push_str(&format!("- Matched lines: {}\n", export.matched_count));
+-    markdown.push_str(&format!(
+-        "- Context window: {} before, {} after\n",
++        "- 上下文窗口 前 {} 行，后 {} 行\n",
+@@ -169 +204 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-    markdown.push_str("- Source files: ");
++    markdown.push_str("- 来源文件 ");
+@@ -171 +206 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        markdown.push_str("none\n");
++        markdown.push_str("无\n");
+@@ -177 +212 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-                .map(|source| markdown_code(source))
++                .map(|source| markdown_code(&source_names[source.as_str()]))
+@@ -179 +214 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-                .join(", "),
++                .join("、"),
+@@ -184 +219,6 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-    markdown.push_str("\n## Entries\n");
++    markdown.push_str("\n## 日志片段\n");
++    if export.entries.is_empty() {
++        markdown.push_str("\n没有匹配的日志。\n");
++    }
++    let mut groups = Vec::<(&str, Vec<&DiagnosticExportEntry>)>::new();
++    let mut group_indexes = HashMap::new();
+@@ -186,16 +226,29 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
+-        let kind = if entry.matched { "MATCH" } else { "CONTEXT" };
+-        markdown.push_str(&format!(
+-            "\n### {kind} — {}:{}\n\n",
+-            markdown_code(&entry.source),
+-            entry.line_number
+-        ));
+-        markdown.push_str(&format!(
+-            "- Timestamp: {}\n",
+-            optional_markdown_code(entry.timestamp.as_deref())
+-        ));
+-        markdown.push_str(&format!(
+-            "- Service: {}\n\n",
+-            optional_markdown_code(entry.service.as_deref())
+-        ));
+-        markdown.push_str(&fenced_raw(&entry.raw));
+-        markdown.push('\n');
++        let next_index = groups.len();
++        let index = *group_indexes
++            .entry(entry.source.as_str())
++            .or_insert(next_index);
++        if index == groups.len() {
++            groups.push((&entry.source, Vec::new()));
++        }
++        groups[index].1.push(entry);
++    }
++    for (source, entries) in groups {
++        let source = markdown_code(&source_names[source]);
++        markdown.push_str(&format!("\n### 来源 {source}\n"));
++        for entry in entries {
++            let kind = if entry.matched { "命中" } else { "上下文" };
++            markdown.push_str(&format!(
++                "\n#### {kind} — {source}:{}\n\n",
++                entry.line_number
++            ));
++            markdown.push_str(&format!(
++                "- 时间戳 {}\n",
++                optional_markdown_code(entry.timestamp.as_deref())
++            ));
++            markdown.push_str(&format!(
++                "- 服务 {}\n\n",
++                optional_markdown_code(entry.service.as_deref())
++            ));
++            markdown.push_str(&fenced_raw(&entry.raw));
++            markdown.push('\n');
++        }
+@@ -205,0 +259,52 @@ pub fn render_markdown(export: &DiagnosticExport) -> String {
++fn source_names(export: &DiagnosticExport) -> HashMap<&str, String> {
++    let mut names = HashMap::new();
++    let mut used_names = HashSet::new();
++    for source in export
++        .sources
++        .iter()
++        .chain(export.entries.iter().map(|entry| &entry.source))
++        .chain(export.conditions.source.iter())
++    {
++        if names.contains_key(source.as_str()) {
++            continue;
++        }
++        let base_name = safe_source_name(source);
++        let mut name = base_name.clone();
++        let mut suffix = 2;
++        while !used_names.insert(name.clone()) {
++            name = format!("{base_name}（{suffix}）");
++            suffix += 1;
++        }
++        names.insert(source.as_str(), name);
++    }
++    names
++}
++
++fn safe_source_name(source: &str) -> String {
++    let has_drive =
++        source.as_bytes().get(1) == Some(&b':') && source.as_bytes()[0].is_ascii_alphabetic();
++    let name = if source.starts_with(['/', '\\']) || has_drive {
++        source
++            .rsplit(['/', '\\'])
++            .find(|part| !part.is_empty())
++            .unwrap_or("")
++    } else {
++        source
++    };
++    let name = name
++        .chars()
++        .map(|character| {
++            if character.is_control() {
++                ' '
++            } else {
++                character
++            }
++        })
++        .collect::<String>();
++    if name.trim().is_empty() {
++        "未知来源".to_string()
++    } else {
++        name.trim().to_string()
++    }
++}
++
+@@ -219,0 +325 @@ fn optional_markdown_code(value: Option<&str>) -> String {
++        .filter(|value| !value.is_empty())
+@@ -221 +327 @@ fn optional_markdown_code(value: Option<&str>) -> String {
+-        .unwrap_or_else(|| "none".to_string())
++        .unwrap_or_else(|| "无".to_string())
+@@ -224,0 +331 @@ fn markdown_code(value: &str) -> String {
++    let value = value.replace(['\r', '\n'], " ");
+@@ -345,3 +452,3 @@ mod tests {
+-        assert!(markdown.contains("Time range:"));
+-        assert!(markdown.contains("Matched lines: 1"));
+-        assert!(markdown.contains("Context window: 1 before, 0 after"));
++        assert!(markdown.contains("起始时间 `2026-12-13`"));
++        assert!(markdown.contains("- 命中行数 1"));
++        assert!(markdown.contains("- 上下文窗口 前 1 行，后 0 行"));
+@@ -349 +456 @@ mod tests {
+-        assert!(markdown.contains("### MATCH — `api.log`:2"));
++        assert!(markdown.contains("#### 命中 — `api.log`:2"));
+@@ -351 +458 @@ mod tests {
+-        assert!(markdown.contains("### CONTEXT — `api.log`:1"));
++        assert!(markdown.contains("#### 上下文 — `api.log`:1"));
+@@ -411,4 +518,4 @@ mod tests {
+-        assert!(markdown.contains("- Timestamp: `2026-12-15T10:00:01Z`"));
+-        assert!(markdown.contains("- Service: `worker`"));
+-        assert!(markdown.contains("- Timestamp: none"));
+-        assert!(markdown.contains("- Service: none"));
++        assert!(markdown.contains("- 时间戳 `2026-12-15T10:00:01Z`"));
++        assert!(markdown.contains("- 服务 `worker`"));
++        assert!(markdown.contains("- 时间戳 无"));
++        assert!(markdown.contains("- 服务 无"));
+@@ -442,0 +550,83 @@ mod tests {
++
++    #[test]
++    fn ignores_duplicate_and_unknown_matching_ids() {
++        let mut store = LogStore::new();
++        store.append_line("api.log", 1, "INFO before");
++        store.append_line("api.log", 2, "ERROR target");
++        store.append_line("api.log", 3, "INFO after");
++
++        let export = super::build_diagnostic_export_from_ids(
++            &store,
++            &SearchFilter::default(),
++            vec![1, 1, 999],
++            0,
++            0,
++        );
++
++        assert_eq!(export.matched_count, 1);
++        assert_eq!(export.entries.len(), 1);
++        assert!(export.entries[0].matched);
++    }
++
++    #[test]
++    fn renders_safe_source_names_and_empty_reports() {
++        let mut store = LogStore::new();
++        store.append_line("/var/log/api.log", 4, "ERROR absolute");
++        store.append_line("/other/api.log", 9, "ERROR second");
++        let filter = SearchFilter {
++            query: "ERROR".to_string(),
++            ..SearchFilter::default()
++        };
++
++        let markdown = render_markdown(&build_diagnostic_export(&store, &filter, 0, 0));
++        assert!(markdown.contains("### 来源 `api.log`"));
++        assert!(markdown.contains("### 来源 `api.log（2）`"));
++        assert!(!markdown.contains("/var/log/"));
++        assert!(!markdown.contains("/other/"));
++
++        let empty = render_markdown(&build_diagnostic_export(
++            &store,
++            &SearchFilter {
++                query: "missing".to_string(),
++                ..SearchFilter::default()
++            },
++            0,
++            0,
++        ));
++        assert!(empty.contains("没有匹配的日志。"));
++    }
++
++    #[test]
++    fn keeps_file_generations_separate_when_building_context() {
++        let mut store = LogStore::new();
++        store.append_line_in_generation("api.log", 1, 1, "INFO generation one");
++        store.append_line_in_generation("api.log", 2, 1, "ERROR generation one");
++        store.append_line_in_generation("api.log", 1, 2, "INFO generation two");
++        store.append_line_in_generation("api.log", 2, 2, "ERROR generation two");
++
++        let export = build_diagnostic_export(
++            &store,
++            &SearchFilter {
++                query: "ERROR".to_string(),
++                ..SearchFilter::default()
++            },
++            1,
++            0,
++        );
++
++        assert_eq!(export.matched_count, 2);
++        assert_eq!(export.entries.len(), 4);
++        assert_eq!(
++            export
++                .entries
++                .iter()
++                .map(|entry| entry.raw.as_str())
++                .collect::<Vec<_>>(),
++            vec![
++                "INFO generation one",
++                "ERROR generation one",
++                "INFO generation two",
++                "ERROR generation two",
++            ]
++        );
++    }
+diff --git a/src/main.rs b/src/main.rs
+index 0fce549..ebaeb6a 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -339 +339 @@ fn print_help() {
+-        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 导出带前后文的 Markdown 诊断报告\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告"
++        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告"
+@@ -1714,6 +1713,0 @@ fn serve_request(mut request: Request, state: &SharedState) {
+-            let selected_ids = query.get("ids").map(|value| {
+-                value
+-                    .split(',')
+-                    .filter_map(|id| id.parse::<usize>().ok())
+-                    .collect::<HashSet<_>>()
+-            });
+@@ -1749,3 +1743 @@ fn serve_request(mut request: Request, state: &SharedState) {
+-            let matching_ids = state
+-                .store
+-                .search(&filter)
++            let matching_ids = filtered_search_ids(&state.store, &query)
+@@ -1754 +1746 @@ fn serve_request(mut request: Request, state: &SharedState) {
+-                    selected_ids
++                    allowed_event_ids
+@@ -1756,6 +1748 @@ fn serve_request(mut request: Request, state: &SharedState) {
+-                        .is_none_or(|selected| selected.contains(id))
+-                        && allowed_event_ids
+-                            .as_ref()
+-                            .is_none_or(|allowed| allowed.contains(id))
+-                        && (!only_untimestamped
+-                            || state.store.entries.get(*id).is_some_and(is_untimestamped))
++                        .is_none_or(|allowed| allowed.contains(id))
+@@ -1772,0 +1760,8 @@ fn serve_request(mut request: Request, state: &SharedState) {
++            export.conditions.error_level = query
++                .get("error_level")
++                .filter(|value| !value.is_empty())
++                .cloned();
++            export.conditions.error_message = query
++                .get("error_message")
++                .filter(|value| !value.is_empty())
++                .cloned();
+diff --git a/tests/context_api.rs b/tests/context_api.rs
+index bcd5d1e..140ae17 100644
+--- a/tests/context_api.rs
++++ b/tests/context_api.rs
+@@ -193,0 +194,77 @@ fn context_api_keeps_id_and_source_line_windows_with_their_source() {
++#[test]
++fn diagnostic_export_intersects_selected_ids_with_query_and_source() {
++    let logs = TempLogs::new();
++    let api_lines = ["INFO API startup", "ERROR timeout at API boundary"];
++    let worker_lines = [
++        "ERROR timeout first selected worker line",
++        "INFO first worker neighbor",
++        "ERROR timeout unselected worker line",
++        "ERROR unrelated selected worker line",
++        "INFO final worker neighbor",
++        "ERROR timeout final selected worker line",
++    ];
++    fs::write(&logs.api_path, api_lines.join("\n")).expect("写入 API 导出测试日志");
++    fs::write(&logs.worker_path, worker_lines.join("\n")).expect("写入 worker 导出测试日志");
++    let server = RunningServer::start(&[&logs.api_path, &logs.worker_path]);
++    let encoded_source = logs
++        .worker_path
++        .to_string_lossy()
++        .bytes()
++        .map(|byte| format!("%{byte:02X}"))
++        .collect::<String>();
++    let path = format!("/api/diagnostic-export?q=timeout&source={encoded_source}&before=1&after=1");
++
++    let (status, body) = server.get(&format!("{path}&ids=1,2,3,5,7"));
++    assert_eq!(status, 200, "导出选中日志：{body}");
++    assert!(body.contains("- 查询 `timeout`\n"), "{body}");
++    assert!(body.contains("- 来源筛选 `worker.log`\n"), "{body}");
++    assert!(body.contains("- 命中行数 2\n"), "{body}");
++    assert!(body.contains("- 上下文窗口 前 1 行，后 1 行\n"), "{body}");
++    assert!(
++        !body.contains(logs.directory.to_string_lossy().as_ref()),
++        "{body}"
++    );
++    let headings = body
++        .lines()
++        .filter(|line| line.starts_with("#### "))
++        .collect::<Vec<_>>();
++    assert_eq!(
++        headings,
++        [
++            "#### 命中 — `worker.log`:1",
++            "#### 上下文 — `worker.log`:2",
++            "#### 上下文 — `worker.log`:5",
++            "#### 命中 — `worker.log`:6",
++        ],
++        "{body}"
++    );
++    for line in [
++        worker_lines[0],
++        worker_lines[1],
++        worker_lines[4],
++        worker_lines[5],
++    ] {
++        assert!(
++            body.lines().any(|row| row == line),
++            "缺少原始日志 {line}：{body}"
++        );
++    }
++    for line in api_lines.iter().chain(&worker_lines[2..4]) {
++        assert!(!body.contains(line), "导出包含范围外日志 {line}：{body}");
++    }
++
++    let (status, body) = server.get(&format!("{path}&ids=1,5"));
++    assert_eq!(status, 200, "导出空交集：{body}");
++    assert!(body.contains("- 命中行数 0\n"), "{body}");
++    assert!(body.contains("没有匹配的日志。"), "{body}");
++    assert!(
++        !body.lines().any(|line| line.starts_with("#### ")),
++        "{body}"
++    );
++
++    for invalid_window in ["before=101", "after=invalid"] {
++        let (status, body) = server.get(&format!("/api/diagnostic-export?{invalid_window}"));
++        assert_eq!(status, 400, "无效前后文窗口 {invalid_window}：{body}");
++    }
++}
++
+@@ -270,0 +348,33 @@ fn error_group_query_filters_entries_before_aggregation_and_context_returns_orig
++
++    let (status, markdown) = server.get(concat!(
++        "/api/diagnostic-export?q=failed&error_level=ERROR",
++        "&error_message=valueerror%3A+request_id%3D%3Crequest_id%3E+failed+for+item+41",
++        "&ids=1,4,5&before=0&after=0",
++    ));
++    assert_eq!(status, 200, "导出错误分组查询：{markdown}");
++    assert!(markdown.contains("- 错误分组级别 `ERROR`\n"), "{markdown}");
++    assert!(
++        markdown
++            .contains("- 错误分组消息 `valueerror: request_id=<request_id> failed for item 41`\n"),
++        "{markdown}"
++    );
++    assert!(markdown.contains("- 命中行数 2\n"), "{markdown}");
++    let headings = markdown
++        .lines()
++        .filter(|line| line.starts_with("#### "))
++        .collect::<Vec<_>>();
++    assert_eq!(
++        headings,
++        ["#### 命中 — `api.log`:2", "#### 命中 — `worker.log`:1"],
++        "{markdown}"
++    );
++    assert!(
++        markdown.contains("request_id=req-101 failed for item 41"),
++        "{markdown}"
++    );
++    assert!(
++        markdown.contains("request_id=req-201 failed for item 41"),
++        "{markdown}"
++    );
++    assert!(!markdown.contains("req-102"), "{markdown}");
++    assert!(!markdown.contains("req-103"), "{markdown}");
+diff --git a/tests/e2e.sh b/tests/e2e.sh
+index 9493176..d0dc3cd 100755
+--- a/tests/e2e.sh
++++ b/tests/e2e.sh
+@@ -126,0 +127 @@ grep -Fq '命中 2 条' <<< "$diagnostic_result"
++grep -Fq '日志可能含敏感信息，未自动脱敏，请在分享前检查。' <<< "$diagnostic_result"
+@@ -127,0 +129 @@ python3 - "$diagnostic_export" "$diagnostic_json_log" "$diagnostic_text_log" <<'
++import os
+@@ -133,9 +135,17 @@ with open(report_path, encoding='utf-8') as report_file:
+-assert '- Query: `诊断故障`' in report, report
+-assert '- Level: `ERROR`' in report, report
+-assert '- From: `2026-12-12T10:00:00Z`' in report, report
+-assert '- To: `2026-12-12T10:00:03Z`' in report, report
+-assert '- Matched lines: 2' in report, report
+-assert '- Context window: 1 before, 1 after' in report, report
+-assert f'`{json_log}`' in report and f'`{text_log}`' in report, report
+-assert report.count('### MATCH —') == 2, report
+-assert report.count('### CONTEXT —') == 4, report
++assert report.startswith('# 日志诊断片段\n'), report
++assert '日志可能含敏感信息，未自动脱敏，请在分享前检查。' in report, report
++assert '- 查询 `诊断故障`' in report, report
++assert '- 级别 `ERROR`' in report, report
++assert '- 起始时间 `2026-12-12T10:00:00Z`' in report, report
++assert '- 结束时间 `2026-12-12T10:00:03Z`' in report, report
++assert '- 命中行数 2' in report, report
++assert '- 上下文窗口 前 1 行，后 1 行' in report, report
++json_name, text_name = map(os.path.basename, (json_log, text_log))
++assert f'- 来源文件 `{json_name}`、`{text_name}`\n' in report, report
++assert json_log not in report and text_log not in report, report
++assert report.count('\n#### 命中 —') == 2, report
++assert report.count('\n#### 上下文 —') == 4, report
++for source in (json_name, text_name):
++    assert f'### 来源 `{source}`\n' in report, report
++    for number, kind in enumerate(('上下文', '命中', '上下文'), start=1):
++        assert f'#### {kind} — `{source}`:{number}\n' in report, report
+@@ -157 +167 @@ reloaded_context="$("$binary" context --file "$diagnostic_export" --line 1 --bef
+-for expected in 'Matched lines: 2' '### MATCH —' '### CONTEXT —' \
++for expected in '命中行数 2' '#### 命中 —' '#### 上下文 —' \
+@@ -653,6 +663,10 @@ try:
+-    assert http_export.startswith('# Diagnostic Export\n'), http_export
+-    assert '- Query: `诊断故障`' in http_export, http_export
+-    assert '- Matched lines: 2' in http_export, http_export
+-    assert '- Context window: 1 before, 1 after' in http_export, http_export
+-    assert http_export.count('### MATCH —') == 2, http_export
+-    assert http_export.count('### CONTEXT —') == 4, http_export
++    assert http_export.startswith('# 日志诊断片段\n'), http_export
++    assert '日志可能含敏感信息，未自动脱敏，请在分享前检查。' in http_export, http_export
++    assert '- 查询 `诊断故障`' in http_export, http_export
++    assert '- 命中行数 2' in http_export, http_export
++    assert '- 上下文窗口 前 1 行，后 1 行' in http_export, http_export
++    assert http_export.count('\n#### 命中 —') == 2, http_export
++    assert http_export.count('\n#### 上下文 —') == 4, http_export
++    for path in (diagnostic_json_log, diagnostic_text_log):
++        assert f'#### 命中 — `{os.path.basename(path)}`:2\n' in http_export, http_export
++        assert path not in http_export, http_export
+diff --git a/web/app.js b/web/app.js
+index eccc945..fd7c03a 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -3157,0 +3158 @@
++    if (!window.confirm('下载的诊断摘录保留原始日志（日志原文），未自动脱敏，可能包含敏感信息（密码、令牌、个人信息或内部路径）。请在分享前人工检查并按需脱敏。是否继续下载？')) return;
+diff --git a/web/index.html b/web/index.html
+index 67b552e..d41fa14 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -71 +71 @@
+-              <button id="export-button" class="button button-secondary" type="button" title="按当前筛选条件下载 Markdown 诊断片段">
++              <button id="export-button" class="button button-secondary" type="button" title="按当前筛选条件下载带前后文的 Markdown 诊断摘录" aria-describedby="export-privacy-notice">
+@@ -73 +73 @@
+-                导出诊断片段
++                下载诊断摘录
+@@ -99,2 +99,2 @@
+-            <div class="diagnostic-export-settings" aria-label="诊断片段导出窗口">
+-              <div class="diagnostic-export-heading"><strong>导出窗口</strong><span>每条匹配日志附带的上下文，不影响当前筛选</span></div>
++            <div class="diagnostic-export-settings" aria-label="诊断摘录导出窗口">
++              <div class="diagnostic-export-heading"><strong>导出窗口</strong><span>导出当前筛选的全部命中及前后文，不受分页影响</span><span id="export-privacy-notice">摘录保留原文，未自动脱敏，分享前请检查敏感信息。</span></div>

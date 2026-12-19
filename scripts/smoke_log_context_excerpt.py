@@ -24,6 +24,11 @@ BEFORE, AFTER = 1, 2
 ORDER_LOG = "订单服务.log"
 WORKER_LOG = "队列任务.log"
 SHARING_NOTICE = "日志可能含敏感信息，未自动脱敏，请在分享前检查。"
+SHARING_CONFIRMATION = (
+    "下载的诊断摘录保留原始日志（日志原文），未自动脱敏，可能包含敏感信息（密码、令牌、个人信息或内部路径）。"
+    "请在分享前人工检查并按需脱敏。是否继续下载？"
+)
+PRIVACY_NOTICE = "摘录保留原文，未自动脱敏，分享前请检查敏感信息。"
 DOWNLOAD_NAME = "logloom-diagnostic.md"
 FIXTURES = {
     ORDER_LOG: (
@@ -66,8 +71,14 @@ def resolve_binary(configured: Path | None) -> Path:
     return binary
 
 
-def check_excerpt(path: Path, source_filter: str | None = None) -> None:
+def check_excerpt(
+    path: Path,
+    source_filter: str | None = None,
+    forbidden_path: Path | None = None,
+) -> None:
     markdown = path.read_text(encoding="utf-8")
+    if forbidden_path and str(forbidden_path.resolve()) in markdown:
+        raise AssertionError(f"{path.name} includes a machine-specific absolute path")
     sources = (source_filter,) if source_filter else tuple(FIXTURES)
     matched_count = sum(matched for source in sources for _, matched in EXPECTED_LINES[source])
     source_label = f"`{source_filter}`" if source_filter else "无"
@@ -135,7 +146,7 @@ def run_cli(binary: Path, inputs: Path, artifacts: Path) -> Path:
         raise AssertionError(f"CLI diagnostic export failed with exit code {result.returncode}. See cli.log.")
     output = artifacts / filename
     shutil.copyfile(inputs / filename, output)
-    check_excerpt(output)
+    check_excerpt(output, forbidden_path=inputs.resolve())
     if SHARING_NOTICE not in result.stderr:
         raise AssertionError("CLI stderr is missing the sharing notice. See cli.log.")
     return output
@@ -173,7 +184,7 @@ def serve_logs(binary: Path, inputs: Path):
                     server.wait(timeout=4)
 
 
-def run_browser(base_url: str, artifacts: Path, cli_output: Path) -> None:
+def run_browser(base_url: str, artifacts: Path, cli_output: Path, inputs: Path) -> None:
     try:
         from playwright.sync_api import expect, sync_playwright
     except ImportError as error:
@@ -188,6 +199,7 @@ def run_browser(base_url: str, artifacts: Path, cli_output: Path) -> None:
     console_errors = []
     page_errors = []
     server_errors = []
+    client_errors = []
     export_queries = []
     downloads = []
     confirmations = []
@@ -213,14 +225,24 @@ def run_browser(base_url: str, artifacts: Path, cli_output: Path) -> None:
             page.on("request", record_request)
             page.on("download", lambda download: downloads.append(download.suggested_filename))
             page.on("dialog", respond_to_confirmation)
+            page.route("**/favicon.ico", lambda route: route.fulfill(status=204, body=""))
             page.on(
-                "console", lambda message: console_errors.append(message.text) if message.type == "error" else None
+                "console",
+                lambda message: console_errors.append(f"{message.text} ({message.location})")
+                if message.type == "error"
+                else None,
             )
             page.on("pageerror", lambda error: page_errors.append(str(error)))
             page.on(
                 "response",
                 lambda response: server_errors.append(f"{response.status} {response.url}")
                 if response.status >= 500
+                else None,
+            )
+            page.on(
+                "response",
+                lambda response: client_errors.append(f"{response.status} {response.url}")
+                if 400 <= response.status < 500
                 else None,
             )
             page.goto(base_url, wait_until="domcontentloaded")
@@ -231,6 +253,9 @@ def run_browser(base_url: str, artifacts: Path, cli_output: Path) -> None:
             cards = page.locator("#results-list .log-card")
             expect(cards).to_have_count(3)
 
+            privacy_notice = page.locator("#export-privacy-notice")
+            expect(privacy_notice).to_have_text(PRIVACY_NOTICE)
+            page.screenshot(path=artifacts / "browser.png")
             export = page.locator("#export-button")
             export.click()
             if len(confirmations) != 1 or export_queries or downloads:
@@ -240,7 +265,7 @@ def run_browser(base_url: str, artifacts: Path, cli_output: Path) -> None:
                 export.click()
             all_sources_path = artifacts / "browser-all-sources.md"
             all_sources.value.save_as(all_sources_path)
-            check_excerpt(all_sources_path)
+            check_excerpt(all_sources_path, forbidden_path=inputs.resolve())
             if all_sources_path.read_bytes() != cli_output.read_bytes():
                 raise AssertionError("CLI and browser excerpts differ for the same filters and window")
 
@@ -250,22 +275,25 @@ def run_browser(base_url: str, artifacts: Path, cli_output: Path) -> None:
                 export.click()
             filtered_source_path = artifacts / "browser-filtered-source.md"
             filtered_source.value.save_as(filtered_source_path)
-            check_excerpt(filtered_source_path, source_filter=ORDER_LOG)
-            page.screenshot(path=artifacts / "browser.png")
-
+            check_excerpt(
+                filtered_source_path,
+                source_filter=ORDER_LOG,
+                forbidden_path=inputs.resolve(),
+            )
             query = {"q": [QUERY], "level": [LEVEL], "before": [str(BEFORE)], "after": [str(AFTER)]}
             if export_queries != [query, {**query, "source": [ORDER_LOG]}]:
                 raise AssertionError(f"Browser export requests carried unexpected filters\n{export_queries!r}")
             if downloads != [DOWNLOAD_NAME, DOWNLOAD_NAME]:
                 raise AssertionError(f"Browser emitted unexpected downloads\n{downloads!r}")
             if len(confirmations) != 3 or any(
-                kind != "confirm" or not all(term in message for term in ("日志原文", "未自动脱敏", "脱敏"))
+                kind != "confirm" or message != SHARING_CONFIRMATION
                 for kind, message in confirmations
             ):
                 raise AssertionError(f"Browser confirmation is missing the sharing guidance\n{confirmations!r}")
-            if console_errors or page_errors or server_errors:
+            if console_errors or page_errors or client_errors or server_errors:
                 raise AssertionError(
-                    f"Browser errors\nConsole {console_errors}\nPage {page_errors}\nHTTP 5xx {server_errors}"
+                    f"Browser errors\nConsole {console_errors}\nPage {page_errors}\n"
+                    f"HTTP 4xx {client_errors}\nHTTP 5xx {server_errors}"
                 )
         finally:
             browser.close()
@@ -303,11 +331,13 @@ def main() -> int:
                 cli_output = run_cli(binary, inputs, artifacts)
                 report("CLI excerpt passed with three matches and nine unique raw lines across two sources.")
                 with serve_logs(binary, inputs) as base_url:
-                    run_browser(base_url, artifacts, cli_output)
+                    run_browser(base_url, artifacts, cli_output, inputs)
                 report("Canceling browser confirmation sent zero export requests and produced zero downloads.")
                 report("Browser all-sources download matched the CLI excerpt byte for byte.")
                 report("Browser source-filtered download contained two matches and five raw lines from 订单服务.log.")
-                report("Browser reported zero console errors, uncaught page errors, or HTTP 5xx responses.")
+                report(f"Browser displayed the pre-download privacy notice: {PRIVACY_NOTICE}")
+                report(f"Browser required this Simplified Chinese confirmation before each download: {SHARING_CONFIRMATION}")
+                report("Browser reported zero console errors, uncaught page errors, or HTTP 4xx/5xx responses.")
 
                 for source, data in original_bytes.items():
                     if (inputs / source).read_bytes() != data:
