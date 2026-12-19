@@ -2409,7 +2409,7 @@ mod tests {
     #[test]
     fn context_results_deduplicate_matches_and_sort_by_source_lines() {
         let mut store = LogStore::new();
-        store.append_line("api.log", 6, "after first hit");
+        store.append_line("api.log", 6, "after first");
         store.append_line("api.log", 5, "hit second");
         store.append_line("api.log", 3, "hit first");
         store.append_line("api.log", 4, "between");
