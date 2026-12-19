@@ -24,6 +24,7 @@
 - `2026-12-19T05:35:21Z` 获取 run 和 job 日志的 API 分别返回 HTTP `403`，响应正文明确为 `Must have admin rights to Repository.`。该响应不是日志压缩包，未作为日志保存；当前环境的 `gh auth status` 仍显示未登录。此时 API 剩余请求配额大于零，因此本次拒绝不是速率限制所致。
 - 同轮公开 check-run annotations API 只返回两条注释：一个 Node.js 20 弃用警告，另一个仅为 `Process completed with exit code 101.`；没有编译器输出、测试名称、诊断内容或可据以确定根因的细节。注释不能替代失败步骤完整日志。
 - `gh auth status`：`You are not logged into any GitHub hosts.`
+- 最新再次尝试记录于 `2026-12-19T06:36:29Z`：`gh auth status` 退出 `1` 并显示未登录；`gh run view 49348596233 --log` 退出 `4`，提示先运行 `gh auth login` 或设置 `GH_TOKEN`。完整命令输出及退出码保存在 [`failure-49348596233-access-attempt.log`](failure-49348596233-access-attempt.log)。
 - 本地缺少失败提交对象；此前获取该 SHA 的 `git fetch` 等待约 65 秒后手动中止，退出码 `130`
 
 API 返回中包含请求端网络地址，因此此证据仅保留 HTTP 状态、权限拒绝原因和时间，不复制该地址或任何认证/会话信息。未将公开 Job 页面或 check-run annotation 伪装成步骤日志；未保存任何非原始或推测性的编译输出。

@@ -1134,7 +1134,15 @@ Logloom 在本机读取日志，并通过回环地址提供网页工作台，不
 
 此前列出的 `E0425` 错误和“模块声明/导入被误删”的根因没有本次失败的完整官方步骤日志支撑，现予撤回。不得把本机其他提交的验证结果当作该失败的根因复现或修复证明。取得并保存该 Job 的完整原始失败步骤日志、核实根因并针对失败 SHA 复现之前，本次 CI 修复任务仍为阻塞；本地当前 HEAD 的工作流检查只能作为当前代码验证，不能替代原始失败取证。
 
-状态备注：PR `#109` 中仍显示的自动工作总结是以 `b2b62a3ad3ad4fa430d793311686cf8006107bfd` 为 HEAD 的旧快照，当时记载的两项工作区改动尚未提交、未推送。随后这两项改动已由 `9c4a6ff88ad5b676795e741dd1c4d98653ccf59e` 提交并推送，所以旧摘要没有反映后续状态。本轮只撤回未经原始日志支撑的历史根因结论、补充取证状态与验证记录，没有修改 Rust 实现；这不改变历史失败仍阻塞的判断。
+状态备注：PR `#109` 中的自动工作总结是以 `b2b62a3ad3ad4fa430d793311686cf8006107bfd` 为 HEAD 的旧快照；它提到的两项工作区改动后来已由 `9c4a6ff88ad5b676795e741dd1c4d98653ccf59e` 提交并推送，不代表本轮工作区状态。本轮在 `fa91a6550e17e422ddc039053d1ab37357af8a63` 上补充了官方取证状态和本地完整工作流日志；未修改 Rust 源码。以下验证状态明确区分本地代码验证与目标官方失败的根因取证。
+
+### 本轮取证与交付验证（2026-12-19）
+
+- 目标官方失败为 run `49348596233`、job `151863270821`、提交 `52e4cbb9c89225fb107337fa0d488e59a87cf242`；失败步骤是 `测试`（`cargo test`），退出码 `101`。完整官方步骤日志仍因仓库权限不可读取，根因未知，因此是否需要 Rust 修复也未知；阻塞状态未解除。`2026-12-19T06:36:29Z` 再次尝试时 `gh auth status` 退出 `1`、`gh run view 49348596233 --log` 退出 `4`，均因未登录无法读取；原样命令输出及退出码保存在 [`failure-49348596233-access-attempt.log`](docs/log-query-recovery/evidence/failure-49348596233-access-attempt.log)，汇总见 [`failure-49348596233-access-status.md`](docs/log-query-recovery/evidence/failure-49348596233-access-status.md)。
+- 对本轮代码基线 `fa91a6550e17e422ddc039053d1ab37357af8a63` 按 `.github/workflows/ci.yml` 声明顺序运行全部 24 个 `run:` 命令，`2026-12-19T06:29:16Z` 至 `06:29:58Z` 每步均退出 `0`。真实完整输出保存在 [`workflow-ci-local-round3.log`](docs/log-query-recovery/evidence/workflow-ci-local-round3.log)。这是本地验证，不是官方 Actions 对最终提交 SHA 的检查，也不能说明目标历史失败的根因。
+- 较早的本地完整工作流记录 [`workflow-ci-local.log`](docs/log-query-recovery/evidence/workflow-ci-local.log) 包含 E2E 请求超时（退出码 `1`）；独立 E2E 复跑及后续 Round 3 完整工作流通过。现有证据不能判定该次超时的根因，故保留失败记录且不将其改写为通过。
+- [`gitleaks-working-tree.log`](docs/log-query-recovery/evidence/gitleaks-working-tree.log) 中整棵工作区扫描被中断（退出码 `143`），不能算通过；其中较早的有界源码快照扫描报告 `no leaks found`。本轮准确交付文件快照的 Gitleaks 扫描结果与命令记录在 [`gitleaks-delivery-files.log`](docs/log-query-recovery/evidence/gitleaks-delivery-files.log)，退出码 `0`、无泄漏。`desensitize_check`、`desensitization-check` 和 `detect-secrets` 在环境中不可用。
+- 最终补丁仅更新交付文档和验证证据，不据本地全绿臆造历史根因或 Rust 代码修复。最终提交 SHA、推送状态、干净工作区及该 SHA 对应的官方必需检查须在提交后分别核验；缺失、取消或未完成的检查均不算通过。
 
 ### 日志查询恢复冒烟失败复现与修复对照
 

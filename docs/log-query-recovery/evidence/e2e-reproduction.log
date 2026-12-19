@@ -1,0 +1,7 @@
+Logloom E2E reproduction at 2026-12-19T06:22:29Z
+HEAD: fa91a6550e17e422ddc039053d1ab37357af8a63
+Command: bash tests/e2e.sh target/release/logloom
+TMPDIR=/tmp/logloom-e2e-recovery.nx6eTY
+真实程序端到端检查通过：诊断导出筛选 2 条并保留前后文，重开和重复导出一致；123 条日志按 50/50/23 分页且网页资源未内嵌日志全文；常用搜索、实时日志、书签、上下文及日志对比均正常。
+Exit code: 0
+Completed: 2026-12-19T06:22:37Z
