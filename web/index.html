@@ -174,7 +174,7 @@
               <div id="exception-summary-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在识别异常堆栈…</span></div>
             </section>
             <section class="exception-summary-panel" aria-label="错误日志分组筛选">
-              <div class="exception-summary-heading"><strong>错误日志</strong><span>按 ERROR、FATAL、CRITICAL 消息模式分组</span><button id="clear-error-group-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
+              <div class="exception-summary-heading"><strong>错误日志分组</strong><span>按 ERROR、FATAL、CRITICAL 消息模式归一化分组</span><button id="clear-error-group-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
               <form id="error-group-form" class="error-group-form">
                 <label class="filter-control"><span>服务</span><input id="error-group-service" type="text" placeholder="service 或 service.name，精确匹配" /></label>
                 <label class="filter-control"><span>错误级别</span><select id="error-group-level"><option value="">全部错误级别</option><option value="ERROR">ERROR</option><option value="FATAL">FATAL</option><option value="CRITICAL">CRITICAL</option></select></label>
@@ -190,6 +190,11 @@
               <p id="error-group-filter-summary" class="error-group-filter-summary">当前分组条件：不限服务、错误级别和时间；同时应用上方日志搜索条件。</p>
               <p id="error-group-status" class="error-group-status" role="status" aria-live="polite">正在汇总错误日志…</p>
               <div id="error-group-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在汇总错误日志…</span></div>
+              <section class="error-message-ranking" aria-label="完整错误消息排行">
+                <div class="exception-summary-heading"><strong>错误消息排行</strong><span>按完整消息精确统计，数字等动态内容保持不变</span></div>
+                <p id="error-message-ranking-status" class="error-group-status" role="status" aria-live="polite">正在汇总完整错误消息…</p>
+                <div id="error-message-ranking-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在汇总完整错误消息…</span></div>
+              </section>
               <div id="error-group-context" class="error-group-context" aria-live="polite" hidden></div>
               <section class="error-window-compare" aria-label="错误日志时间段比较">
                 <div class="error-window-compare-heading">

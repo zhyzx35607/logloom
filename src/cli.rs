@@ -7,8 +7,9 @@ use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export, render_markdown, SHARE_WARNING},
     error_groups::{
-        error_group_export, error_group_report, render_error_group_export_html, ErrorGroupFilter,
-        ErrorGroupReport,
+        error_group_export, error_group_report, error_message_ranking_report,
+        render_error_group_export_html, ErrorGroupFilter, ErrorGroupReport,
+        ErrorMessageRankingReport,
     },
     error_timeline::{build_error_timeline, ErrorTimeline, ErrorTimelineFilter},
     error_trend::{build_error_trend, ErrorTrendFilter},
@@ -111,6 +112,13 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
     }
     if matches!(command, "error-summary" | "errors" | "错误摘要") {
         run_error_summary(&args[1..])?;
+        return Ok(true);
+    }
+    if matches!(
+        command,
+        "error-message-rank" | "错误消息排行" | "error-message-ranking" | "错误消息排名"
+    ) {
+        run_error_message_ranking(&args[1..])?;
         return Ok(true);
     }
     if matches!(command, "error-timeline" | "错误时间线") {
@@ -3433,6 +3441,223 @@ fn run_error_summary(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Default)]
+struct ErrorMessageRankingOptions {
+    files: Vec<String>,
+    query: String,
+    source: Option<String>,
+    service: Option<String>,
+    level: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    top: Option<usize>,
+    json: bool,
+    help: bool,
+}
+
+fn run_error_message_ranking(args: &[String]) -> Result<(), String> {
+    let options = parse_error_message_ranking_options(args)?;
+    if options.help {
+        print_error_message_ranking_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "错误消息排名至少需要一个日志文件；运行 `logloom error-message-rank --help` 查看用法"
+                .to_string(),
+        );
+    }
+
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let report = filtered_error_message_ranking_report(&store, &options);
+    if options.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report)
+                .map_err(|error| format!("序列化错误消息排名失败：{error}"))?
+        );
+    } else {
+        print!("{}", render_error_message_ranking(&report));
+    }
+    Ok(())
+}
+
+fn parse_error_message_ranking_options(
+    args: &[String],
+) -> Result<ErrorMessageRankingOptions, String> {
+    let mut options = ErrorMessageRankingOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "-q" | "--query" | "--关键词" => {
+                options.query = next_value(args, &mut index, argument)?;
+                if options.query.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空关键词"));
+                }
+            }
+            "--source" | "--file" | "--来源" => {
+                let source = next_value(args, &mut index, argument)?;
+                if source.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空文件来源"));
+                }
+                options.source = Some(source);
+            }
+            "--service" | "--服务" => {
+                let service = next_value(args, &mut index, argument)?;
+                if service.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空服务名"));
+                }
+                options.service = Some(service);
+            }
+            "--level" | "--级别" => {
+                let level = next_value(args, &mut index, argument)?;
+                if level.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空级别"));
+                }
+                options.level = Some(level);
+            }
+            "--from" | "--起始时间" => {
+                options.from = Some(next_value(args, &mut index, argument)?);
+            }
+            "--to" | "--结束时间" => {
+                options.to = Some(next_value(args, &mut index, argument)?);
+            }
+            "--top" | "--前" => {
+                let value = next_value(args, &mut index, argument)?;
+                let count = value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|count| *count > 0)
+                    .ok_or_else(|| format!("选项 {argument} 需要大于 0 的整数"))?;
+                options.top = Some(count);
+            }
+            "--json" => options.json = true,
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知错误消息排名选项：{value}\n运行 `logloom error-message-rank --help` 查看用法"
+                ));
+            }
+            path => options.files.push(path.to_string()),
+        }
+        index += 1;
+    }
+
+    for (option, value) in [
+        ("--from", options.from.as_deref()),
+        ("--to", options.to.as_deref()),
+    ] {
+        if value.is_some_and(|value| logloom::time_navigation::parse_timestamp(value).is_none()) {
+            return Err(format!(
+                "{option} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+            ));
+        }
+    }
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
+    }
+    Ok(options)
+}
+
+fn filtered_error_message_ranking_report(
+    store: &LogStore,
+    options: &ErrorMessageRankingOptions,
+) -> ErrorMessageRankingReport {
+    let matching_entries = store
+        .search(&SearchFilter {
+            query: options.query.clone(),
+            ..SearchFilter::default()
+        })
+        .into_iter()
+        .filter_map(|id| store.entries.get(id).cloned())
+        .collect::<Vec<_>>();
+    let filter = ErrorGroupFilter {
+        source: options.source.clone(),
+        service: options.service.clone(),
+        level: options.level.clone(),
+        from: options.from.clone(),
+        to: options.to.clone(),
+    };
+    let mut report = error_message_ranking_report(&matching_entries, &filter);
+    if let Some(top) = options.top {
+        report.rankings.truncate(top);
+    }
+    report
+}
+
+fn render_error_message_ranking(report: &ErrorMessageRankingReport) -> String {
+    let mut output = String::new();
+    let _ = writeln!(
+        output,
+        "错误消息排名：{} 种消息，{} 条错误日志",
+        report.total, report.total_entries
+    );
+    if report.rankings.is_empty() {
+        output.push_str("没有匹配的 ERROR、FATAL 或 CRITICAL 日志。\n");
+        return output;
+    }
+
+    for (index, ranking) in report.rankings.iter().enumerate() {
+        let _ = writeln!(
+            output,
+            "\n{}. {} 次 — {}",
+            index + 1,
+            ranking.count,
+            ranking.message
+        );
+        let first_timestamp = ranking.first_timestamp.as_deref().unwrap_or("未解析");
+        let last_timestamp = ranking.last_timestamp.as_deref().unwrap_or("未解析");
+        let _ = writeln!(output, "   时间范围：{first_timestamp} 至 {last_timestamp}");
+        for entry in &ranking.entries {
+            let timestamp = entry.timestamp.as_deref().unwrap_or("未解析");
+            let _ = writeln!(
+                output,
+                "   {}:{} [{}] {}",
+                entry.source, entry.line_number, timestamp, entry.raw
+            );
+            let source = shell_quote(&entry.source);
+            let _ = writeln!(
+                output,
+                "   logloom context --file {source} --line {}",
+                entry.line_number
+            );
+        }
+    }
+    output
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn print_error_message_ranking_help() {
+    println!(
+        "logloom error-message-rank — 按原始错误消息统计排名\n\n用法：\n  logloom error-message-rank <日志文件...> [选项]\n  logloom 错误消息排行 <日志文件...> [选项]\n  logloom error-message-rank - [选项]\n\n选项：\n  --top <数量>        限制排行条目数（兼容 --前；默认显示全部）\n  --query <关键词>    按日志原文或消息搜索（兼容 -q、--关键词）\n  --source <文件>     仅统计指定日志来源（兼容 --file、--来源）\n  --service <服务>    仅统计指定服务（兼容 --服务）\n  --level <级别>      仅统计指定错误级别（兼容 --级别）\n  --from <时间>       包含此时间及之后的日志（兼容 --起始时间）\n  --to <时间>         包含此时间及之前的日志（兼容 --结束时间）\n  --json              输出 JSON\n  -h, --help          显示此帮助\n\n查询按不区分大小写的词项匹配日志原文或消息，多个词项必须全部命中。排名使用完整消息文本，不合并动态编号；按次数降序排列，并列时按消息文本升序排列。时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳，时间边界包含在结果中。文本结果列出每条日志的来源和行号，可用 logloom context --file <文件> --line <行号> 展开上下文。旧命令 error-message-ranking 和 错误消息排名 仍可使用。\n\n示例：\n  logloom error-message-rank ./app.log --level ERROR --top 10\n  logloom 错误消息排行 ./app.log ./worker.log --query 'connection timeout' --json\n  logloom error-message-rank - --from 2026-12-01"
+    );
+}
+
 /// Run a small, deterministic end-to-end check for the error grouping report.
 ///
 /// This command deliberately uses the checked-in fixtures so it can be run
@@ -4618,12 +4843,14 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::{
-        error_context_matches, error_events_from_store, format_error_timeline_timestamp,
-        parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
-        parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
-        parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
-        parse_incident_brief_options, parse_options, parse_saved_search_options,
-        render_bookmark_json, render_error_summary, render_error_timeline_markdown,
+        error_context_matches, error_events_from_store, filtered_error_message_ranking_report,
+        format_error_timeline_timestamp, parse_diagnostic_export_options,
+        parse_error_context_options, parse_error_events_options,
+        parse_error_message_ranking_options, parse_error_summary_options,
+        parse_error_timeline_options, parse_error_trend_options, parse_event_timeline_options,
+        parse_field_stats_options, parse_filtered_log_export_options, parse_incident_brief_options,
+        parse_options, parse_saved_search_options, render_bookmark_json,
+        render_error_message_ranking, render_error_summary, render_error_timeline_markdown,
         render_field_stats_csv, render_field_stats_json, validate_bookmark_export_path,
         validate_error_timeline_output_path, validate_event_timeline_output_path,
         validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
@@ -4634,6 +4861,134 @@ mod tests {
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
     use logloom::LogStore;
     use std::path::Path;
+
+    #[test]
+    fn parses_error_message_ranking_top_and_filters() {
+        let defaults = parse_error_message_ranking_options(&["api.log".to_string()]).unwrap();
+        assert_eq!(defaults.files, ["api.log"]);
+        assert_eq!(defaults.top, None);
+        assert!(!defaults.json);
+
+        let options = parse_error_message_ranking_options(
+            &[
+                "api.log",
+                "worker.log",
+                "--top",
+                "3",
+                "--query",
+                "charge failed",
+                "--source",
+                "api.log",
+                "--service",
+                "payments",
+                "--level",
+                "ERROR",
+                "--from",
+                "2026-12-14",
+                "--to",
+                "2026-12-15",
+                "--json",
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(options.files, ["api.log", "worker.log"]);
+        assert_eq!(options.top, Some(3));
+        assert_eq!(options.query, "charge failed");
+        assert_eq!(options.source.as_deref(), Some("api.log"));
+        assert_eq!(options.service.as_deref(), Some("payments"));
+        assert_eq!(options.level.as_deref(), Some("ERROR"));
+        assert_eq!(options.from.as_deref(), Some("2026-12-14"));
+        assert_eq!(options.to.as_deref(), Some("2026-12-15"));
+        assert!(options.json);
+
+        let alias =
+            parse_error_message_ranking_options(&["api.log", "--前", "2"].map(str::to_string))
+                .unwrap();
+        assert_eq!(alias.top, Some(2));
+    }
+
+    #[test]
+    fn error_message_ranking_rejects_invalid_top_values_and_filters() {
+        for args in [
+            vec!["api.log".to_string(), "--top".to_string()],
+            ["api.log", "--top", "0"].map(str::to_string).to_vec(),
+            ["api.log", "--top", "-1"].map(str::to_string).to_vec(),
+            ["api.log", "--前", "nope"].map(str::to_string).to_vec(),
+            ["api.log", "--query", " "].map(str::to_string).to_vec(),
+            ["api.log", "--from", "not-a-time"]
+                .map(str::to_string)
+                .to_vec(),
+            ["api.log", "--from", "2026-12-16", "--to", "2026-12-15"]
+                .map(str::to_string)
+                .to_vec(),
+        ] {
+            assert!(
+                parse_error_message_ranking_options(&args).is_err(),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn error_message_ranking_query_filters_and_top_preserve_full_totals() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            10,
+            r#"{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","service":"payments","message":"Charge 41 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            11,
+            r#"{"timestamp":"2026-12-14T10:00:01Z","level":"ERROR","service":"payments","message":"Charge 41 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            12,
+            r#"{"timestamp":"2026-12-14T10:00:02Z","level":"ERROR","service":"payments","message":"Charge 42 failed"}"#,
+        );
+        store.append_line(
+            "worker.log",
+            20,
+            r#"{"timestamp":"2026-12-14T10:00:03Z","level":"ERROR","service":"payments","message":"Charge 43 failed"}"#,
+        );
+        store.append_line(
+            "api.log",
+            13,
+            r#"{"timestamp":"2026-12-14T10:00:04Z","level":"WARN","service":"payments","message":"Charge 44 failed"}"#,
+        );
+
+        let options = parse_error_message_ranking_options(
+            &[
+                "--top",
+                "1",
+                "--query",
+                "charge failed",
+                "--source",
+                "api.log",
+                "--service",
+                "payments",
+                "--level",
+                "ERROR",
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        let report = filtered_error_message_ranking_report(&store, &options);
+
+        assert_eq!(report.total, 2);
+        assert_eq!(report.total_entries, 3);
+        assert_eq!(report.rankings.len(), 1);
+        assert_eq!(report.rankings[0].message, "Charge 41 failed");
+        assert_eq!(report.rankings[0].count, 2);
+        assert_eq!(report.rankings[0].entries[0].line_number, 10);
+
+        let rendered = render_error_message_ranking(&report);
+        assert!(rendered.contains("错误消息排名：2 种消息，3 条错误日志"));
+        assert!(rendered.contains("api.log:10"));
+        assert!(rendered.contains("logloom context --file 'api.log' --line 10"));
+    }
 
     #[test]
     fn parses_incident_brief_filters_and_aliases() {

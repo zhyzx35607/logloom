@@ -7,6 +7,7 @@ Logloom 是一个本地优先的日志排查工作台。它从命令行读取普
 - 按关键词、级别、来源、时间范围和 JSON 字段组合筛选日志。
 - 查看级别统计、时间分布、错误分组和异常堆栈。
 - 按时间窗口生成事件时间线，支持筛选、收藏线索以及 Markdown 或 JSON 导出。
+- 按完整错误消息精确排行，保留消息中的数字等动态内容，并可跳转查看原始上下文。
 - 展开命中行的前后文，并保留来源文件和原始行号。
 - 跟随文件追加内容，按当前筛选实时查看新增日志，也可以从标准输入接收持续日志。
 - 通过 `request_id` 或 `trace_id` 串联跨文件请求轨迹。
@@ -300,6 +301,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
 | `error-timeline` | 按时间窗口汇总错误日志，并保留原始记录位置 |
+| `error-message-rank`、`错误消息排行` | 按完整错误消息精确统计错误次数，并保留原始记录位置 |
 | `error-trend`、`错误趋势` | 按时间窗口统计错误数量变化，并排行常见错误消息 |
 | `event-timeline` | 按时间窗口整理和筛选事件，导出 Markdown 或 JSON 时间线 |
 | `context` | 按来源文件和行号查看前后文 |
@@ -611,6 +613,19 @@ logloom 错误趋势 examples/error_groups/api.jsonl examples/error_groups/worke
 | `--format table\|json`、`--json` | 选择表格或 JSON 输出 |
 | `--output <路径>` | 可选；将结果写入文件，省略时输出到标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
+
+## 精确错误消息排行
+
+`error-message-rank`（中文别名：`错误消息排行`）按完整错误消息统计 `ERROR`、`FATAL` 和 `CRITICAL` 记录。它保留消息中的数字和其他原文内容；例如 `request_id=41` 与 `request_id=42` 属于不同消息，不会像规范化错误分组那样合并易变化的值。结果按次数从高到低排列；次数相同时按完整消息升序排列。没有可解析时间的记录在时间栏显示“未解析”。
+
+CLI 示例：
+
+```sh
+logloom error-message-rank ./api.jsonl ./worker.log --top 10
+cat ./app.log | logloom error-message-rank - --top 5 --json
+```
+
+在网页工作台中载入日志后，打开“错误消息排行”并按需筛选；选择排行项可查看对应错误记录，再点击“查看前后文”跳转到原始来源和行号上下文。错误趋势和错误摘要中的规范化分组仍用于合并动态值相同的错误类型；精确排行则用于区分每条完整消息。
 
 ## 事件时间线
 

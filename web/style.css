@@ -247,6 +247,16 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .error-group-entry-meta { display: flex; min-width: 0; flex-wrap: wrap; grid-column: 1 / -1; gap: 4px 9px; color: #8a95a4; font-family: var(--mono); font-size: 8px; }
 .error-group-entry > code { min-width: 0; grid-column: 1 / -1; color: #596577; font-family: var(--mono); font-size: 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .error-group-entry .quiet-action { justify-self: start; min-height: 22px; font-size: 8px; }
+.error-message-ranking { padding-top: 11px; margin-top: 12px; border-top: 1px solid #edf0f4; }
+.error-message-ranking .exception-summary-list { display: grid; gap: 6px; }
+.error-message-ranking-card { min-width: 0; padding: 8px 9px; border: 1px solid #e7ebf0; border-radius: 6px; background: #fbfcfd; }
+.error-message-ranking-toggle { display: flex; width: 100%; min-width: 0; align-items: center; gap: 8px; padding: 0; border: 0; color: inherit; background: transparent; text-align: left; cursor: pointer; }
+.error-message-ranking-position { flex: 0 0 auto; color: #8290a2; font-family: var(--mono); font-size: 8px; }
+.error-message-ranking-message { min-width: 0; flex: 1 1 auto; color: #596577; font-family: var(--mono); font-size: 9px; overflow-wrap: anywhere; }
+.error-message-ranking-toggle .exception-summary-count { margin-left: auto; }
+.error-message-ranking-toggle[aria-expanded="true"] .error-group-chevron { transform: rotate(180deg); }
+.error-message-ranking-time-range { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 0 0 42px; color: #8b96a5; font-family: var(--mono); font-size: 8px; }
+.exception-summary-list[hidden] { display: none; }
 .error-group-context { display: grid; gap: 10px; }
 .error-group-context[hidden] { display: none; }
 .error-group-context-heading { display: flex; align-items: center; gap: 11px; }

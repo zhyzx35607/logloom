@@ -28,6 +28,9 @@ pub mod run_comparison;
 pub mod saved_searches;
 pub mod time_navigation;
 pub mod volume_timeline;
+pub use error_groups::{
+    error_message_ranking_report, ErrorMessageRanking, ErrorMessageRankingReport,
+};
 pub use error_timeline::{
     build_error_timeline, ErrorTimeline, ErrorTimelineBucket, ErrorTimelineFilter,
     ErrorTimelineRecord,

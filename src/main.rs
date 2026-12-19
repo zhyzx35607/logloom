@@ -2,8 +2,9 @@ use logloom::{
     context_window::context_for_line,
     diagnostic_exports::{build_diagnostic_export_from_ids, render_markdown},
     error_groups::{
-        error_group_export, error_group_report, matches_error_group,
+        error_group_export, error_group_report, error_message_ranking_report, matches_error_group,
         render_error_group_export_html, ErrorGroupFilter, ErrorGroupReport,
+        ErrorMessageRankingReport,
     },
     error_timeline::{build_error_timeline, ErrorTimelineFilter},
     event_timeline::{
@@ -336,7 +337,7 @@ fn print_help() {
         "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--关键词 <词>] [--级别 <级别>]\n  按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"
     );
     println!(
-        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告"
+        "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告\n  error-message-rank <日志文件...> [--top <数量>] [--json] — 按完整错误消息精确排行，并保留原始记录位置"
     );
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
     println!("\n错误上下文命令：\n  logloom error-context <日志文件...> [--before 数量] [--after 数量] [--query 关键词]\n  logloom 错误上下文 <日志文件...> [选项]\n  查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文；支持用 - 从标准输入读取。运行 `logloom error-context --help` 查看详情。");
@@ -1227,6 +1228,19 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 })),
             );
         }
+        (Method::Get, "/api/error-message-rankings") => {
+            let state = state.read().unwrap();
+            let (report, filter) = filtered_error_message_ranking_report(&state.store, &query);
+            respond(
+                request,
+                json_response(&json!({
+                    "total": report.total,
+                    "total_entries": report.total_entries,
+                    "filters": error_group_filter_metadata(&filter),
+                    "rankings": report.rankings,
+                })),
+            );
+        }
         (Method::Get, "/api/error-groups/report") => {
             let format = query.get("format").map(String::as_str).unwrap_or("json");
             if !matches!(format, "json" | "html") {
@@ -2038,6 +2052,14 @@ fn filtered_error_group_report(
 ) -> (ErrorGroupReport, ErrorGroupFilter) {
     let (entries, filter) = filtered_error_group_entries(store, query);
     (error_group_report(&entries, &filter), filter)
+}
+
+fn filtered_error_message_ranking_report(
+    store: &LogStore,
+    query: &HashMap<String, String>,
+) -> (ErrorMessageRankingReport, ErrorGroupFilter) {
+    let (entries, filter) = filtered_error_group_entries(store, query);
+    (error_message_ranking_report(&entries, &filter), filter)
 }
 
 #[cfg(test)]
