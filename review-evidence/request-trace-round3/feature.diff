@@ -1,0 +1,472 @@
+diff --git a/README.md b/README.md
+index 2db4a3904e58cf0d67aaa99911ecaf30991f3577..df4d4fdb6d9ea51f29707cb8dc7f79a8af95a0bb 100644
+--- a/README.md
++++ b/README.md
+@@ -336,7 +336,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
+ | `peaks` | 按 1 分钟或 5 分钟窗口统计错误高峰，并显示错误总数、时间识别情况和首条来源位置 |
+ | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
+ | `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
+-| `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
++| `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--field`、`--pattern` 和 `--json` |
+ | `error-timeline` | 按时间窗口汇总错误日志，并保留原始记录位置 |
+ | `error-message-rank`、`错误消息排行` | 按完整错误消息精确统计错误次数，并保留原始记录位置 |
+ | `error-trend`、`错误趋势` | 按时间窗口统计错误数量变化，并排行常见错误消息 |
+@@ -1077,7 +1077,7 @@ HTML 会包含匹配的日志内容和来源信息，因此应按原始日志的
+ 
+ 串联多个文件中的请求轨迹
+ 
+-工作台结果页的“按请求编号查看跨文件轨迹”会查询当前已载入的日志。输入 `request_id` 或 `trace_id` 后可选择自动匹配或指定编号类型，也可填写文本提取正则；日志结果中的 JSON 请求标识也可以直接打开关联轨迹。每条轨迹记录会显示服务名（从 `service` 或 `service.name` 字段读取）、级别、时间戳、来源和原始行号，可展开原始日志并跳回原文件查看上下文。查询成功后可导出 Markdown，导出内容同样保留服务名、级别、时间、来源行号及原始日志。
++网页入口是工作台结果页的“按请求编号查看跨文件轨迹”面板，可查询当前已载入的日志。输入 `request_id` 或 `trace_id` 后可选择自动匹配或指定编号类型，也可填写文本提取正则；日志结果中的 JSON 请求标识也可以直接打开关联轨迹。每条轨迹记录会显示服务名（从 `service` 或 `service.name` 字段读取）、级别、时间戳、来源和原始行号，可展开原始日志并跳回原文件查看上下文。查询成功后可导出 Markdown，导出内容同样保留服务名、级别、时间、来源行号及原始日志。
+ 
+ 命令行 `request-trail` 可查询指定的一个或多个文件，并输出文本或 JSON。它与上文的 `trace` 命令不同：`trace` 可生成独立 HTML 报告，`request-trail` 用于终端查询和结构化 JSON 输出。以下示例使用仓库中的样例日志：
+ 
+@@ -1088,7 +1088,19 @@ logloom request-trail trace-17 ./api.log ./jobs.log \
+   --pattern 'trace[=: ]+([A-Za-z0-9-]+)'
+ ```
+ 
+-`request-trail` 按编号精确匹配。默认同时查找请求 ID 和追踪 ID，可以用 `--kind request_id` 或 `--kind trace_id` 限定类型。`--json` 输出包含事件及来源行号的 JSON。
++`request-trail` 按编号精确匹配。默认同时查找请求 ID 和追踪 ID，可以用 `--kind request_id` 或 `--kind trace_id` 限定类型。对使用自定义字段的日志，可用 `--field` 指定字段名；JSON 嵌套字段使用点号路径，普通文本也支持 `key=value` 或 `key:value` 写法。字段和值均精确匹配，`--field` 不能与 `--kind` 或 `--pattern` 同时使用。`--json` 输出包含事件及来源行号的 JSON。
++
++以下示例在两个文件中使用嵌套 JSON 字段 `context.requestId`，并跨文件查询同一编号：
++
++```sh
++cat > api.jsonl <<'LOG'
++{"timestamp":"2026-12-10T10:00:01Z","context":{"requestId":"custom-42"},"message":"API 收到请求"}
++LOG
++cat > worker.jsonl <<'LOG'
++{"timestamp":"2026-12-10T10:00:02Z","context":{"requestId":"custom-42"},"message":"worker 完成处理"}
++LOG
++logloom request-trail custom-42 ./api.jsonl ./worker.jsonl --field context.requestId
++```
+ 
+ #### 导出请求时间线为 Markdown
+ 
+@@ -1116,6 +1128,13 @@ logloom timeline --request-id req-42 --input ./api.log --input ./worker-logs --o
+ python3 scripts/smoke_request_timeline.py
+ ```
+ 
++命令行跨文件时间线可用以下脚本验证；自定义字段匹配及 `--field` 与其他选择器的互斥规则可运行对应集成测试：
++
++```sh
++bash scripts/smoke_request_timeline.sh
++cargo test --test request_trail_smoke
++```
++
+ 查看指定来源和行号的上下文
+ 
+ ```sh
+diff --git a/scripts/smoke_request_timeline.py b/scripts/smoke_request_timeline.py
+index 8adae00e3ee776735847292b39c5a009e0040430..692dbece3cdb648da114c53ac3ea41c3368e2c9b 100755
+--- a/scripts/smoke_request_timeline.py
++++ b/scripts/smoke_request_timeline.py
+@@ -273,6 +273,10 @@ def stop_server(process):
+         process.wait(timeout=3)
+ 
+ 
++def escape_markdown(value):
++    return re.sub(r"([\\`*_{}\[\]()#+\-.!|>])", r"\\\1", str(value))
++
++
+ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
+     try:
+         from playwright.sync_api import sync_playwright
+@@ -329,14 +333,14 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
+             with page.expect_download() as download_info:
+                 page.locator("#request-trail-export").click()
+             download = download_info.value
+-            expected_filename = f"请求轨迹-{REQUEST_ID}.txt"
++            expected_filename = f"请求轨迹-{REQUEST_ID}.md"
+             if download.suggested_filename != expected_filename:
+                 raise AssertionError(f"网页导出文件名错误：{download.suggested_filename}")
+             export_path = screenshots_dir / expected_filename
+             download.save_as(str(export_path))
+             exported = export_path.read_text(encoding="utf-8")
+             exported_raw = [raw_lines[path][line - 1] for path, line in expected]
+-            raw_positions = [exported.index(f"  {raw}") for raw in exported_raw]
++            raw_positions = [exported.index(f"```\n{raw}\n```") for raw in exported_raw]
+             if raw_positions != sorted(raw_positions):
+                 raise AssertionError("导出文本未按时间顺序排列原始日志")
+             export_metadata = [
+@@ -345,11 +349,26 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
+                 (paths[1], 2, "WARN", "orders"),
+                 (paths[0], 1, "INFO", "gateway"),
+             ]
+-            if not exported.startswith(f"请求编号：{REQUEST_ID}\n"):
++            title = f"# {escape_markdown(f'请求轨迹：{REQUEST_ID}')}\n"
++            if not exported.startswith(title):
+                 raise AssertionError("导出文本缺少当前请求编号")
+-            if any(f"{source}:{line} · {level} · 服务：{service}" not in exported for source, line, level, service in export_metadata):
++            if any(
++                f"- 级别：{escape_markdown(level)}\n"
++                f"- 服务：{escape_markdown(service)}\n"
++                f"- 来源：{escape_markdown(source)} · 第 {escape_markdown(line)} 行"
++                not in exported
++                for source, line, level, service in export_metadata
++            ):
+                 raise AssertionError("导出文本缺少事件来源、行号、级别或服务")
+-            if f"[无时间] {paths[0]}:4 · WARN · 服务：gateway\n  {raw_lines[paths[0]][3]}" not in exported:
++            undated_metadata = (
++                f"- 级别：WARN\n"
++                f"- 服务：gateway\n"
++                f"- 来源：{escape_markdown(paths[0])} · 第 4 行"
++            )
++            if (
++                "## 缺少可识别时间的事件（未参与排序）" not in exported
++                or f"{undated_metadata}\n\n```\n{raw_lines[paths[0]][3]}\n```" not in exported
++            ):
+                 raise AssertionError("导出文本未保留无时间事件")
+             if "NEAR_MATCH_MARKER" in exported:
+                 raise AssertionError("导出文本混入相似请求编号")
+diff --git a/src/cli.rs b/src/cli.rs
+index 3f13b15590d632a7517a45fa449086cc51c16895..eb31438f0f55c3fbe826c428e46da3b4719a6a87 100644
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -2009,6 +2009,7 @@ fn print_markdown_request_timeline_help() {
+ fn run_request_trail(args: &[String]) -> Result<(), String> {
+     let mut request_id = None;
+     let mut files = Vec::new();
++    let mut field = None;
+     let mut text_pattern = None;
+     let mut identifier_kind = None;
+     let mut json = false;
+@@ -2018,6 +2019,14 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
+         match args[index].as_str() {
+             "-h" | "--help" => help = true,
+             "--json" => json = true,
++            "--field" | "--字段" => {
++                index += 1;
++                field = Some(
++                    args.get(index)
++                        .ok_or_else(|| "选项 --field 需要一个字段名".to_string())?
++                        .clone(),
++                );
++            }
+             "--pattern" | "--文本规则" => {
+                 index += 1;
+                 text_pattern = Some(
+@@ -2056,6 +2065,18 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
+     if files.is_empty() {
+         return Err("请求轨迹命令至少需要一个日志文件".to_string());
+     }
++    if field
++        .as_deref()
++        .is_some_and(|field| field.trim().is_empty())
++    {
++        return Err("--field 的字段名不能为空".to_string());
++    }
++    if field.is_some() && identifier_kind.is_some() {
++        return Err("--field 与 --kind 不能同时使用".to_string());
++    }
++    if field.is_some() && text_pattern.is_some() {
++        return Err("--field 与 --pattern 不能同时使用".to_string());
++    }
+     if text_pattern.is_some() && identifier_kind.is_some() {
+         return Err("--pattern 与 --kind 不能同时使用".to_string());
+     }
+@@ -2066,7 +2087,9 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
+             .load_path(std::path::Path::new(&path))
+             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+     }
+-    let trail = if let Some(pattern) = text_pattern.as_deref() {
++    let trail = if let Some(field) = field.as_deref() {
++        build_request_thread(&store, field, &request_id)
++    } else if let Some(pattern) = text_pattern.as_deref() {
+         build_request_trail(&store, &request_id, Some(pattern))
+             .map_err(|error| format!("解析文本编号规则失败：{error}"))?
+     } else if let Some(kind) = identifier_kind {
+@@ -3330,9 +3353,26 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
+ }
+ 
+ fn print_request_trail_help() {
+-    println!(
+-        "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n别名：trail、timeline、请求轨迹、请求时间线\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n  logloom request-timeline <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；记录会显示服务、级别、来源行号和原始日志；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-timeline trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求时间线 req-42 ./app.jsonl ./worker.jsonl --json"
+-    );
++    println!("{}", concat!(
++        "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n",
++        "别名：trail、timeline、请求轨迹、请求时间线\n\n",
++        "用法：\n",
++        "  logloom request-trail <编号> <日志文件...> [选项]\n",
++        "  logloom request-timeline <编号> <日志文件...> [选项]\n\n",
++        "选项：\n",
++        "  --field <字段>              按指定 JSON 或文本字段精确匹配编号\n",
++        "  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n",
++        "  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n",
++        "  --json                       以 JSON 输出事件及来源行号\n",
++        "  -h, --help                   显示此帮助\n\n",
++        "--field、--kind 和 --pattern 用于选择编号匹配方式，不能组合使用。默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；记录会显示服务、级别、来源行号和原始日志；无时间记录单独列出，不计算耗时。\n\n",
++        "示例：\n",
++        "  logloom request-trail req-42 ./app.log ./worker.log\n",
++        "  logloom request-trail req-42 ./app.jsonl --field context.requestId\n",
++        "  logloom request-timeline trace-17 ./api.log ./jobs.log --kind trace_id\n",
++        "  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n",
++        "  logloom 请求时间线 req-42 ./app.jsonl ./worker.jsonl --json"
++    ));
+ }
+ 
+ fn run_saved_searches(args: &[String]) -> Result<(), String> {
+diff --git a/src/main.rs b/src/main.rs
+index 5b909c379ab7fbd672601eb021289abce5cf914e..9205c78c38694a7b65f1b3588611896a98e88941 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -346,6 +346,7 @@ fn print_help() {
+     println!(
+         "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  trace            按请求编号汇总跨文件日志轨迹（兼容“追踪”）\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  -q, --query <关键词>  按日志内容全文查询（兼容 --关键词；多个词均需匹配）\n  --级别 <级别>         按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计            输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>     筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>     筛选此时间及之前的日志（兼容 --to）\n                       可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --before-context <数量>  每条命中日志前显示同一来源的上下文行（兼容 --context-before）\n  --after-context <数量>   每条命中日志后显示同一来源的上下文行（兼容 --context-after）\n                       上下文仅与查询、级别或时间筛选搭配使用；命中行以 > 标记\n  --follow              启动后自动进入实时跟随模式\n  --no-open             启动本地工作台但不自动打开浏览器\n  --check               加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help            显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --query '数据库 连接失败'\n  logloom --query timeout --level ERROR ./app.log\n  cat app.log | logloom - --query '连接超时'\n  logloom app.log --level ERROR --before-context 2 --after-context 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom trace --request-id req-42 ./logs\n  logloom 追踪 --请求编号 trace-42 --请求字段 trace_id ./api.log ./worker.log --json\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
+     );
++    println!("\n请求轨迹字段匹配用法：\n  logloom request-trail <编号> <日志文件...> [--field <字段>] [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--field <字段>] [--kind request_id|trace_id] [--pattern 正则] [--json]\n  --field、--kind 和 --pattern 不能组合使用。");
+     println!("\n发布前后错误对比命令：\n  logloom error-log-compare <发布前日志> <发布后日志> [--json | --output <报告路径>]\n  logloom 错误日志对比 <发布前日志> <发布后日志> [--json | --output <报告路径>]\n  对比新增、消失及次数变化的错误分组，保留原始日志、来源和行号；运行 `logloom error-log-compare --help` 查看详情。");
+     println!("\nJSON 字段筛选命令：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 ./logs --字段 context.service --值 payments\n  逐行筛选 JSON，并显示匹配记录的来源、原始行号和内容；运行 `logloom json-filter --help` 查看详情。");
+     println!("\n事件时间线命令：\n  logloom event-timeline <日志文件...> [选项]\n  logloom 事件时间线 <日志文件...> [选项]\n  使用 `logloom event-timeline --help` 查看详情。");
+@@ -885,6 +886,18 @@ fn serve_request(mut request: Request, state: &SharedState) {
+             };
+             let pattern = query.get("pattern").filter(|value| !value.is_empty());
+             let kind = query.get("kind").filter(|value| !value.is_empty());
++            let field = query
++                .get("field")
++                .map(|value| value.trim())
++                .filter(|value| !value.is_empty());
++            if field.is_some() && (pattern.is_some() || kind.is_some()) {
++                respond(
++                    request,
++                    Response::from_string("参数 field 不能与 kind 或 pattern 同时使用")
++                        .with_status_code(StatusCode(400)),
++                );
++                return;
++            }
+             if pattern.is_some() && kind.is_some() {
+                 respond(
+                     request,
+@@ -894,7 +907,13 @@ fn serve_request(mut request: Request, state: &SharedState) {
+                 return;
+             }
+             let state = state.read().unwrap();
+-            let timeline = if let Some(pattern) = pattern {
++            let timeline = if let Some(field) = field {
++                Ok(logloom::request_threads::build_request_thread(
++                    &state.store,
++                    field,
++                    request_id,
++                ))
++            } else if let Some(pattern) = pattern {
+                 logloom::request_trail::build_request_trail(&state.store, request_id, Some(pattern))
+                     .map_err(|error| format!("请求编号提取正则无效：{error}"))
+             } else if let Some(kind) = kind {
+diff --git a/tests/e2e.sh b/tests/e2e.sh
+index d0dc3cd149ddd43dbc5cdc9a7a886b411c63c28e..8a09e2c0131094c27a012744cb65afd6e870d0f8 100755
+--- a/tests/e2e.sh
++++ b/tests/e2e.sh
+@@ -574,7 +574,7 @@ try:
+     fixture_page = request_at(fixture_root, '/')
+     fixture_script = request_at(fixture_root, '/app.js')
+     assert 'id="request-trail-form"' in fixture_page, fixture_page
+-    assert 'request-trail-link' in fixture_script and 'loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind })' in fixture_script, fixture_script
++    assert 'request-trail-link' in fixture_script and 'loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind, field: \'\' })' in fixture_script, fixture_script
+     fixture_web = json.loads(request_at(fixture_root, '/api/request-trail?' + urllib.parse.urlencode({'id': 'checkout-17'})))
+     assert fixture_web == fixture_trail_cli, (fixture_web, fixture_trail_cli)
+     for event in fixture_web['events']:
+diff --git a/tests/request_trail_smoke.rs b/tests/request_trail_smoke.rs
+index 6ca7ee42cf1bc41b78f9b60fcb1ec19c05c5b054..82ad58ef0028794ffed9ee47e2572ff8489ac308 100644
+--- a/tests/request_trail_smoke.rs
++++ b/tests/request_trail_smoke.rs
+@@ -77,7 +77,7 @@ impl Drop for TempLogs {
+     }
+ }
+ 
+-fn request_command(logs: &TempLogs, command_name: &str, kind: Option<&str>) -> Value {
++fn request_output(logs: &TempLogs, command_name: &str, options: &[&str]) -> std::process::Output {
+     let mut command = Command::new(env!("CARGO_BIN_EXE_logloom"));
+     command
+         .arg(command_name)
+@@ -87,11 +87,21 @@ fn request_command(logs: &TempLogs, command_name: &str, kind: Option<&str>) -> V
+         .arg(&logs.undated)
+         .arg(&logs.notes)
+         .arg("--json");
+-    if let Some(kind) = kind {
+-        command.args(["--kind", kind]);
+-    }
++    command.args(options);
++    command.output().expect("运行请求轨迹 CLI")
++}
++
++fn request_command(logs: &TempLogs, command_name: &str, kind: Option<&str>) -> Value {
++    let options = kind.map(|kind| ["--kind", kind]);
++    request_command_with_options(
++        logs,
++        command_name,
++        options.as_ref().map_or(&[], |args| args),
++    )
++}
+ 
+-    let output = command.output().expect("运行请求轨迹 CLI");
++fn request_command_with_options(logs: &TempLogs, command_name: &str, options: &[&str]) -> Value {
++    let output = request_output(logs, command_name, options);
+     assert!(
+         output.status.success(),
+         "请求轨迹 CLI（{command_name}）失败：{}",
+@@ -204,3 +214,42 @@ fn cli_builds_exact_request_trail_across_files_and_identifier_kinds() {
+         Some(4.0)
+     );
+ }
++
++#[test]
++fn cli_matches_request_trail_by_field_and_rejects_conflicting_selectors() {
++    let logs = TempLogs::new();
++    logs.write();
++
++    let field_match =
++        request_command_with_options(&logs, "request-trail", &["--field", "context.requestId"]);
++    assert_eq!(field_match["request_id"], "req-42");
++    let events = field_match["events"]
++        .as_array()
++        .expect("字段查询结果包含有时间事件");
++    assert_eq!(events.len(), 1);
++    assert_path_line(&events[0], &logs.late, 1);
++    let undated = field_match["undated_events"]
++        .as_array()
++        .expect("字段查询结果包含无时间事件");
++    assert_eq!(undated.len(), 1);
++    assert_path_line(&undated[0], &logs.undated, 1);
++
++    for (options, expected_error) in [
++        (
++            &["--field", "context.requestId", "--kind", "request_id"][..],
++            "--field 与 --kind 不能同时使用",
++        ),
++        (
++            &["--field", "context.requestId", "--pattern", "req-42"][..],
++            "--field 与 --pattern 不能同时使用",
++        ),
++    ] {
++        let output = request_output(&logs, "request-trail", options);
++        assert!(!output.status.success(), "冲突选项应返回错误");
++        assert!(
++            String::from_utf8_lossy(&output.stderr).contains(expected_error),
++            "错误信息应包含 {expected_error}，实际为：{}",
++            String::from_utf8_lossy(&output.stderr)
++        );
++    }
++}
+diff --git a/web/app.js b/web/app.js
+index 246914a57e7158440601aedb7d1d3e74bc9a1cf8..9721db365e7a030649f47f12adbbc0aae4804961 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -90,6 +90,7 @@
+     fieldStats: null,
+     requestTrailVersion: 0,
+     requestTrail: null,
++    requestTrailQuery: null,
+     requestContextVersion: 0,
+     requestContextReturnState: null,
+     eventTimelineReport: null,
+@@ -260,6 +261,7 @@
+     requestTrailForm: document.querySelector('#request-trail-form'),
+     requestTrailId: document.querySelector('#request-trail-id'),
+     requestTrailKind: document.querySelector('#request-trail-kind'),
++    requestTrailField: document.querySelector('#request-trail-field'),
+     requestTrailPattern: document.querySelector('#request-trail-pattern'),
+     requestTrailStatus: document.querySelector('#request-trail-status'),
+     requestTrailEvents: document.querySelector('#request-trail-events'),
+@@ -1872,38 +1874,47 @@
+     </article>`;
+   }
+ 
+-  function renderRequestTrail(trail) {
++  function renderRequestTrail(trail, query) {
+     const events = asArray(trail.events);
+     const undated = asArray(trail.undated_events);
+     const total = events.length + undated.length;
+     state.requestTrail = total ? trail : null;
++    state.requestTrailQuery = total ? query : null;
+     elements.requestTrailExport.hidden = total === 0;
++    const queryLabel = query.field
++      ? `字段 ${query.field}=${query.value}`
++      : `编号 ${query.value}`;
+     const observedSpan = trail.observed_time_span;
+     const observedSpanSummary = observedSpan
+       ? `<div class="request-trail-group"><h3>观测时间跨度：${escapeHtml(formatRequestInterval(observedSpan.duration_seconds))}</h3><span>从 ${escapeHtml(formatTimestamp(observedSpan.start))} 到 ${escapeHtml(formatTimestamp(observedSpan.end))}；仅表示首末可识别日志时间戳之间的范围，并非请求准确耗时。</span></div>`
+       : '';
+     elements.requestTrailStatus.textContent = total
+-      ? `编号 ${trail.request_id}：找到 ${formatCount(total)} 条日志事件`
+-      : `编号 ${trail.request_id}：没有找到匹配日志`;
++      ? `${queryLabel}：找到 ${formatCount(total)} 条日志事件`
++      : `${queryLabel}：没有找到匹配日志`;
+     elements.requestTrailEvents.innerHTML = total
+       ? `${observedSpanSummary}${events.length ? `<div class="request-trail-group"><h3>按可识别时间排列</h3>${events.map((event) => renderRequestTrailEvent(event)).join('')}</div>` : ''}${undated.length ? `<div class="request-trail-group"><h3>缺少可识别时间 · 未参与排序</h3>${undated.map((event) => renderRequestTrailEvent(event, true)).join('')}</div>` : ''}`
+-      : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号或文本提取正则</span></div>';
++      : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号、字段名、字段值或文本提取正则</span></div>';
+   }
+ 
+-  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true, kind = elements.requestTrailKind.value } = {}) {
++  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true, kind = elements.requestTrailKind.value, field = elements.requestTrailField.value } = {}) {
+     const id = String(requestId || '').trim();
+     if (!id) return;
+-    const selectedKind = kind === 'request_id' || kind === 'trace_id' ? kind : '';
++    const selectedField = String(field || '').trim();
++    const selectedKind = !selectedField && (kind === 'request_id' || kind === 'trace_id') ? kind : '';
+     elements.requestTrailId.value = id;
+     elements.requestTrailKind.value = selectedKind;
++    elements.requestTrailField.value = selectedField;
+     elements.requestTrailTools.open = true;
+     elements.requestTrailStatus.textContent = '正在查询已载入日志…';
+     elements.requestTrailEvents.innerHTML = '';
+     state.requestTrail = null;
++    state.requestTrailQuery = null;
+     elements.requestTrailExport.hidden = true;
+     const version = ++state.requestTrailVersion;
+     const params = new URLSearchParams({ id });
+-    if (selectedKind) {
++    if (selectedField) {
++      params.set('field', selectedField);
++    } else if (selectedKind) {
+       params.set('kind', selectedKind);
+     } else if (usePattern && elements.requestTrailPattern.value.trim()) {
+       params.set('pattern', elements.requestTrailPattern.value.trim());
+@@ -1911,7 +1922,7 @@
+     try {
+       const trail = await api(`/api/request-trail?${params}`);
+       if (version !== state.requestTrailVersion) return;
+-      renderRequestTrail(trail);
++      renderRequestTrail(trail, { field: selectedField, value: id });
+     } catch (error) {
+       if (version !== state.requestTrailVersion) return;
+       elements.requestTrailStatus.textContent = `请求轨迹查询失败：${error.message}`;
+@@ -1922,7 +1933,11 @@
+     const trail = state.requestTrail;
+     if (!trail) return;
+     const escapeMarkdown = (value) => String(value ?? '').replace(/([\\`*_{}\[\]()#+\-.!|>])/g, '\\$1');
+-    const lines = [`# 请求轨迹：${escapeMarkdown(trail.request_id)}`, '', `- 匹配事件：${asArray(trail.events).length + asArray(trail.undated_events).length}`, ''];
++    const query = state.requestTrailQuery || { field: '', value: trail.request_id };
++    const title = query.field
++      ? `字段查询轨迹：${query.field}=${query.value}`
++      : `请求轨迹：${query.value}`;
++    const lines = [`# ${escapeMarkdown(title)}`, '', `- 匹配事件：${asArray(trail.events).length + asArray(trail.undated_events).length}`, ''];
+     const observedSpan = trail.observed_time_span;
+     if (observedSpan) {
+       lines.push('## 可识别时间跨度', '');
+@@ -3458,7 +3473,7 @@
+     if (!link) return;
+     event.preventDefault();
+     event.stopPropagation();
+-    loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind });
++    loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind, field: '' });
+   }, true);
+   elements.requestTrailEvents.addEventListener('click', (event) => {
+     const button = event.target.closest('.request-trail-jump');
+diff --git a/web/index.html b/web/index.html
+index 9a13d11e8eae10aed1dd8012c6db430165ad0ff5..49b4f8cb66a13b777c19bb651d5f475f038db436 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -222,11 +222,12 @@
+             <details id="request-trail-tools" class="request-trail-tools">
+               <summary>按请求编号查看跨文件轨迹</summary>
+               <form id="request-trail-form" class="request-trail-form">
+-                <label><span>请求编号</span><input id="request-trail-id" type="text" placeholder="输入 request_id 或 trace_id" required /></label>
++                <label><span>编号或字段值</span><input id="request-trail-id" type="text" placeholder="输入编号或字段值" required /></label>
+                 <label><span>编号类型</span><select id="request-trail-kind"><option value="">自动匹配</option><option value="request_id">请求 ID</option><option value="trace_id">追踪 ID</option></select></label>
++                <label><span>自定义字段（可选）</span><input id="request-trail-field" type="text" placeholder="如 context.tenant" /></label>
+                 <label class="request-trail-pattern"><span>文本提取正则（可选）</span><input id="request-trail-pattern" type="text" placeholder="如 request=([A-Za-z0-9-]+)" /></label>
+                 <button class="button button-secondary" type="submit">查询轨迹</button>
+-                <small>正则有捕获组时使用第一个捕获组提取编号。也可点击日志结果中的 request_id 或 trace_id 查看关联记录；自动关联仅识别 JSON 明确字段，不猜测普通文本编号。</small>
++                <small>填写自定义字段时按字段和值精确匹配，并优先于编号类型或正则。正则有捕获组时使用第一个捕获组提取编号。也可点击日志结果中的 request_id 或 trace_id 查看关联记录；自动关联仅识别 JSON 明确字段，不猜测普通文本编号。</small>
+               </form>
+               <button id="request-trail-export" class="button button-secondary request-trail-export" type="button" hidden>导出 Markdown</button>
+               <p id="request-trail-status" class="request-trail-status" role="status" aria-live="polite"></p>

@@ -43,10 +43,13 @@ def make_logs(directory):
             {"timestamp": "2026-12-15T10:00:04Z", "level": "INFO", "request_id": f"{REQUEST_ID}0", "service": "gateway", "message": "NEAR_MATCH_MARKER must stay separate"},
             {"timestamp": "2026-12-15T10:00:02Z", "level": "INFO", "request_id": REQUEST_ID, "service": "gateway", "message": "TIED_API_MARKER stable first"},
             {"level": "WARN", "request_id": REQUEST_ID, "service": "gateway", "message": "UNDATED_MARKER no timestamp"},
+            {"timestamp": "2026-12-15T10:00:07Z", "level": "INFO", "context": {"requestId": "custom-42"}, "service": "gateway", "message": "CUSTOM_API_MARKER exact custom field"},
+            {"timestamp": "2026-12-15T10:00:08Z", "level": "INFO", "context": {"requestId": "custom-420"}, "service": "gateway", "message": "CUSTOM_NEAR_MATCH_MARKER must stay separate"},
         ],
         "worker.jsonl": [
             {"timestamp": "2026-12-15T10:00:01Z", "level": "INFO", "request_id": REQUEST_ID, "service": "orders", "message": "WORKER_EVENT_MARKER accepted"},
             {"timestamp": "2026-12-15T10:00:02Z", "level": "WARN", "request_id": REQUEST_ID, "service": "orders", "message": "TIED_WORKER_MARKER stable second"},
+            {"timestamp": "2026-12-15T10:00:06Z", "level": "INFO", "context": {"requestId": "custom-42"}, "service": "orders", "message": "CUSTOM_WORKER_MARKER exact custom field"},
         ],
         "trace.jsonl": [
             {"timestamp": "2026-12-15T10:00:05Z", "level": "INFO", "trace_id": REQUEST_ID, "service": "payments", "message": "TRACE_ONLY_MARKER different field"},
@@ -405,6 +408,29 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
                 raise AssertionError("网页原文展开定位的文件行号错误")
             page.screenshot(path=str(screenshots_dir / "request-timeline-context.png"), full_page=True)
 
+            page.locator("#request-trail-field").fill("context.requestId")
+            page.locator("#request-trail-id").fill("custom-42")
+            page.get_by_role("button", name="查询轨迹").click()
+            page.get_by_text("字段 context.requestId=custom-42：找到 2 条日志事件", exact=True).wait_for()
+            custom_locations = [f"{paths[1]} · 第 3 行", f"{paths[0]} · 第 5 行"]
+            if events.locator(".request-trail-location").all_text_contents() != custom_locations:
+                raise AssertionError("网页自定义字段未跨文件精确匹配来源和行号")
+            if events.locator(".request-trail-raw").all_text_contents() != [
+                raw_lines[paths[1]][2],
+                raw_lines[paths[0]][4],
+            ]:
+                raise AssertionError("网页自定义字段查询混入相似字段值或原始日志错误")
+
+            page.locator("#request-trail-id").fill("custom-missing-42")
+            page.get_by_role("button", name="查询轨迹").click()
+            page.get_by_text("字段 context.requestId=custom-missing-42：没有找到匹配日志", exact=True).wait_for()
+            if page.locator(".request-trail-events .empty-state strong").inner_text() != "没有找到相关日志":
+                raise AssertionError("网页无结果状态缺少中文提示")
+            if "请检查编号、字段名、字段值或文本提取正则" not in page.locator(".request-trail-events .empty-state").inner_text():
+                raise AssertionError("网页无结果状态缺少查询建议")
+            if page.locator("#request-trail-export").is_visible():
+                raise AssertionError("网页无结果时不应显示 Markdown 下载")
+
             if console_errors or page_errors or server_errors:
                 raise AssertionError(f"浏览器错误：console={console_errors}, page={page_errors}, HTTP 5xx={server_errors}")
         except Exception:
@@ -415,7 +441,7 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
             raise
         finally:
             browser.close()
-    print("浏览器通过：时间顺序、来源行号、字段选择、相似编号隔离、原文展开及时间线下载导出。")
+    print("浏览器通过：时间顺序、来源行号、字段选择、自定义字段精确匹配、中文无结果提示、原文展开及 Markdown 下载。")
     print(f"导出通过：{expected_filename}，包含排序后的级别/来源/行号/原文和无时间事件。")
 
 
