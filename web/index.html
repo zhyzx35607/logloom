@@ -222,11 +222,12 @@
             <details id="request-trail-tools" class="request-trail-tools">
               <summary>按请求编号查看跨文件轨迹</summary>
               <form id="request-trail-form" class="request-trail-form">
-                <label><span>请求编号</span><input id="request-trail-id" type="text" placeholder="输入 request_id 或 trace_id" required /></label>
+                <label><span>编号或字段值</span><input id="request-trail-id" type="text" placeholder="输入编号或字段值" required /></label>
                 <label><span>编号类型</span><select id="request-trail-kind"><option value="">自动匹配</option><option value="request_id">请求 ID</option><option value="trace_id">追踪 ID</option></select></label>
+                <label><span>自定义字段（可选）</span><input id="request-trail-field" type="text" placeholder="如 context.tenant" /></label>
                 <label class="request-trail-pattern"><span>文本提取正则（可选）</span><input id="request-trail-pattern" type="text" placeholder="如 request=([A-Za-z0-9-]+)" /></label>
                 <button class="button button-secondary" type="submit">查询轨迹</button>
-                <small>正则有捕获组时使用第一个捕获组提取编号。也可点击日志结果中的 request_id 或 trace_id 查看关联记录；自动关联仅识别 JSON 明确字段，不猜测普通文本编号。</small>
+                <small>填写自定义字段时按字段和值精确匹配，并优先于编号类型或正则。正则有捕获组时使用第一个捕获组提取编号。也可点击日志结果中的 request_id 或 trace_id 查看关联记录；自动关联仅识别 JSON 明确字段，不猜测普通文本编号。</small>
               </form>
               <button id="request-trail-export" class="button button-secondary request-trail-export" type="button" hidden>导出 Markdown</button>
               <p id="request-trail-status" class="request-trail-status" role="status" aria-live="polite"></p>

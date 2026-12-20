@@ -90,6 +90,7 @@
     fieldStats: null,
     requestTrailVersion: 0,
     requestTrail: null,
+    requestTrailQuery: null,
     requestContextVersion: 0,
     requestContextReturnState: null,
     eventTimelineReport: null,
@@ -260,6 +261,7 @@
     requestTrailForm: document.querySelector('#request-trail-form'),
     requestTrailId: document.querySelector('#request-trail-id'),
     requestTrailKind: document.querySelector('#request-trail-kind'),
+    requestTrailField: document.querySelector('#request-trail-field'),
     requestTrailPattern: document.querySelector('#request-trail-pattern'),
     requestTrailStatus: document.querySelector('#request-trail-status'),
     requestTrailEvents: document.querySelector('#request-trail-events'),
@@ -1872,38 +1874,47 @@
     </article>`;
   }
 
-  function renderRequestTrail(trail) {
+  function renderRequestTrail(trail, query) {
     const events = asArray(trail.events);
     const undated = asArray(trail.undated_events);
     const total = events.length + undated.length;
     state.requestTrail = total ? trail : null;
+    state.requestTrailQuery = total ? query : null;
     elements.requestTrailExport.hidden = total === 0;
+    const queryLabel = query.field
+      ? `字段 ${query.field}=${query.value}`
+      : `编号 ${query.value}`;
     const observedSpan = trail.observed_time_span;
     const observedSpanSummary = observedSpan
       ? `<div class="request-trail-group"><h3>观测时间跨度：${escapeHtml(formatRequestInterval(observedSpan.duration_seconds))}</h3><span>从 ${escapeHtml(formatTimestamp(observedSpan.start))} 到 ${escapeHtml(formatTimestamp(observedSpan.end))}；仅表示首末可识别日志时间戳之间的范围，并非请求准确耗时。</span></div>`
       : '';
     elements.requestTrailStatus.textContent = total
-      ? `编号 ${trail.request_id}：找到 ${formatCount(total)} 条日志事件`
-      : `编号 ${trail.request_id}：没有找到匹配日志`;
+      ? `${queryLabel}：找到 ${formatCount(total)} 条日志事件`
+      : `${queryLabel}：没有找到匹配日志`;
     elements.requestTrailEvents.innerHTML = total
       ? `${observedSpanSummary}${events.length ? `<div class="request-trail-group"><h3>按可识别时间排列</h3>${events.map((event) => renderRequestTrailEvent(event)).join('')}</div>` : ''}${undated.length ? `<div class="request-trail-group"><h3>缺少可识别时间 · 未参与排序</h3>${undated.map((event) => renderRequestTrailEvent(event, true)).join('')}</div>` : ''}`
-      : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号或文本提取正则</span></div>';
+      : '<div class="empty-state"><strong>没有找到相关日志</strong><span>请检查编号、字段名、字段值或文本提取正则</span></div>';
   }
 
-  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true, kind = elements.requestTrailKind.value } = {}) {
+  async function loadRequestTrail(requestId = elements.requestTrailId.value.trim(), { usePattern = true, kind = elements.requestTrailKind.value, field = elements.requestTrailField.value } = {}) {
     const id = String(requestId || '').trim();
     if (!id) return;
-    const selectedKind = kind === 'request_id' || kind === 'trace_id' ? kind : '';
+    const selectedField = String(field || '').trim();
+    const selectedKind = !selectedField && (kind === 'request_id' || kind === 'trace_id') ? kind : '';
     elements.requestTrailId.value = id;
     elements.requestTrailKind.value = selectedKind;
+    elements.requestTrailField.value = selectedField;
     elements.requestTrailTools.open = true;
     elements.requestTrailStatus.textContent = '正在查询已载入日志…';
     elements.requestTrailEvents.innerHTML = '';
     state.requestTrail = null;
+    state.requestTrailQuery = null;
     elements.requestTrailExport.hidden = true;
     const version = ++state.requestTrailVersion;
     const params = new URLSearchParams({ id });
-    if (selectedKind) {
+    if (selectedField) {
+      params.set('field', selectedField);
+    } else if (selectedKind) {
       params.set('kind', selectedKind);
     } else if (usePattern && elements.requestTrailPattern.value.trim()) {
       params.set('pattern', elements.requestTrailPattern.value.trim());
@@ -1911,7 +1922,7 @@
     try {
       const trail = await api(`/api/request-trail?${params}`);
       if (version !== state.requestTrailVersion) return;
-      renderRequestTrail(trail);
+      renderRequestTrail(trail, { field: selectedField, value: id });
     } catch (error) {
       if (version !== state.requestTrailVersion) return;
       elements.requestTrailStatus.textContent = `请求轨迹查询失败：${error.message}`;
@@ -1922,7 +1933,11 @@
     const trail = state.requestTrail;
     if (!trail) return;
     const escapeMarkdown = (value) => String(value ?? '').replace(/([\\`*_{}\[\]()#+\-.!|>])/g, '\\$1');
-    const lines = [`# 请求轨迹：${escapeMarkdown(trail.request_id)}`, '', `- 匹配事件：${asArray(trail.events).length + asArray(trail.undated_events).length}`, ''];
+    const query = state.requestTrailQuery || { field: '', value: trail.request_id };
+    const title = query.field
+      ? `字段查询轨迹：${query.field}=${query.value}`
+      : `请求轨迹：${query.value}`;
+    const lines = [`# ${escapeMarkdown(title)}`, '', `- 匹配事件：${asArray(trail.events).length + asArray(trail.undated_events).length}`, ''];
     const observedSpan = trail.observed_time_span;
     if (observedSpan) {
       lines.push('## 可识别时间跨度', '');
@@ -3458,7 +3473,7 @@
     if (!link) return;
     event.preventDefault();
     event.stopPropagation();
-    loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind });
+    loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind, field: '' });
   }, true);
   elements.requestTrailEvents.addEventListener('click', (event) => {
     const button = event.target.closest('.request-trail-jump');

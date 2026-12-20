@@ -2009,6 +2009,7 @@ fn print_markdown_request_timeline_help() {
 fn run_request_trail(args: &[String]) -> Result<(), String> {
     let mut request_id = None;
     let mut files = Vec::new();
+    let mut field = None;
     let mut text_pattern = None;
     let mut identifier_kind = None;
     let mut json = false;
@@ -2018,6 +2019,14 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
         match args[index].as_str() {
             "-h" | "--help" => help = true,
             "--json" => json = true,
+            "--field" | "--字段" => {
+                index += 1;
+                field = Some(
+                    args.get(index)
+                        .ok_or_else(|| "选项 --field 需要一个字段名".to_string())?
+                        .clone(),
+                );
+            }
             "--pattern" | "--文本规则" => {
                 index += 1;
                 text_pattern = Some(
@@ -2056,6 +2065,18 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
     if files.is_empty() {
         return Err("请求轨迹命令至少需要一个日志文件".to_string());
     }
+    if field
+        .as_deref()
+        .is_some_and(|field| field.trim().is_empty())
+    {
+        return Err("--field 的字段名不能为空".to_string());
+    }
+    if field.is_some() && identifier_kind.is_some() {
+        return Err("--field 与 --kind 不能同时使用".to_string());
+    }
+    if field.is_some() && text_pattern.is_some() {
+        return Err("--field 与 --pattern 不能同时使用".to_string());
+    }
     if text_pattern.is_some() && identifier_kind.is_some() {
         return Err("--pattern 与 --kind 不能同时使用".to_string());
     }
@@ -2066,7 +2087,9 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
             .load_path(std::path::Path::new(&path))
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
-    let trail = if let Some(pattern) = text_pattern.as_deref() {
+    let trail = if let Some(field) = field.as_deref() {
+        build_request_thread(&store, field, &request_id)
+    } else if let Some(pattern) = text_pattern.as_deref() {
         build_request_trail(&store, &request_id, Some(pattern))
             .map_err(|error| format!("解析文本编号规则失败：{error}"))?
     } else if let Some(kind) = identifier_kind {
@@ -3330,9 +3353,26 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
 }
 
 fn print_request_trail_help() {
-    println!(
-        "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n别名：trail、timeline、请求轨迹、请求时间线\n\n用法：\n  logloom request-trail <编号> <日志文件...> [选项]\n  logloom request-timeline <编号> <日志文件...> [选项]\n\n选项：\n  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n  --json                       以 JSON 输出事件及来源行号\n  -h, --help                   显示此帮助\n\n默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；记录会显示服务、级别、来源行号和原始日志；无时间记录单独列出，不计算耗时。\n\n示例：\n  logloom request-trail req-42 ./app.log ./worker.log\n  logloom request-timeline trace-17 ./api.log ./jobs.log --kind trace_id\n  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n  logloom 请求时间线 req-42 ./app.jsonl ./worker.jsonl --json"
-    );
+    println!("{}", concat!(
+        "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n",
+        "别名：trail、timeline、请求轨迹、请求时间线\n\n",
+        "用法：\n",
+        "  logloom request-trail <编号> <日志文件...> [选项]\n",
+        "  logloom request-timeline <编号> <日志文件...> [选项]\n\n",
+        "选项：\n",
+        "  --field <字段>              按指定 JSON 或文本字段精确匹配编号\n",
+        "  --kind <request_id|trace_id> 精确指定标识类型，避免同值混淆\n",
+        "  --pattern <正则>             使用自定义文本规则提取编号，优先取第一个捕获组\n",
+        "  --json                       以 JSON 输出事件及来源行号\n",
+        "  -h, --help                   显示此帮助\n\n",
+        "--field、--kind 和 --pattern 用于选择编号匹配方式，不能组合使用。默认识别 JSON 的 request_id、trace_id 字段，以及文本中的 request_id=、trace_id=、request=、trace= 等常见键值写法。可识别时间的事件按时间排列并显示相邻间隔；记录会显示服务、级别、来源行号和原始日志；无时间记录单独列出，不计算耗时。\n\n",
+        "示例：\n",
+        "  logloom request-trail req-42 ./app.log ./worker.log\n",
+        "  logloom request-trail req-42 ./app.jsonl --field context.requestId\n",
+        "  logloom request-timeline trace-17 ./api.log ./jobs.log --kind trace_id\n",
+        "  logloom trail trace-17 ./api.log ./jobs.log --pattern 'trace[=: ]+([A-Za-z0-9-]+)'\n",
+        "  logloom 请求时间线 req-42 ./app.jsonl ./worker.jsonl --json"
+    ));
 }
 
 fn run_saved_searches(args: &[String]) -> Result<(), String> {
