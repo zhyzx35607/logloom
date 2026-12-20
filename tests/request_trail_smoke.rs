@@ -77,7 +77,7 @@ impl Drop for TempLogs {
     }
 }
 
-fn request_command(logs: &TempLogs, command_name: &str, kind: Option<&str>) -> Value {
+fn request_output(logs: &TempLogs, command_name: &str, options: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_logloom"));
     command
         .arg(command_name)
@@ -87,11 +87,21 @@ fn request_command(logs: &TempLogs, command_name: &str, kind: Option<&str>) -> V
         .arg(&logs.undated)
         .arg(&logs.notes)
         .arg("--json");
-    if let Some(kind) = kind {
-        command.args(["--kind", kind]);
-    }
+    command.args(options);
+    command.output().expect("运行请求轨迹 CLI")
+}
 
-    let output = command.output().expect("运行请求轨迹 CLI");
+fn request_command(logs: &TempLogs, command_name: &str, kind: Option<&str>) -> Value {
+    let options = kind.map(|kind| ["--kind", kind]);
+    request_command_with_options(
+        logs,
+        command_name,
+        options.as_ref().map_or(&[], |args| args),
+    )
+}
+
+fn request_command_with_options(logs: &TempLogs, command_name: &str, options: &[&str]) -> Value {
+    let output = request_output(logs, command_name, options);
     assert!(
         output.status.success(),
         "请求轨迹 CLI（{command_name}）失败：{}",
@@ -203,4 +213,46 @@ fn cli_builds_exact_request_trail_across_files_and_identifier_kinds() {
         request_only["observed_time_span"]["duration_seconds"].as_f64(),
         Some(4.0)
     );
+}
+
+#[test]
+fn cli_matches_request_trail_by_field_and_rejects_conflicting_selectors() {
+    let logs = TempLogs::new();
+    logs.write();
+
+    let field_match = request_command_with_options(
+        &logs,
+        "request-trail",
+        &["--field", "context.requestId"],
+    );
+    assert_eq!(field_match["request_id"], "req-42");
+    let events = field_match["events"]
+        .as_array()
+        .expect("字段查询结果包含有时间事件");
+    assert_eq!(events.len(), 1);
+    assert_path_line(&events[0], &logs.late, 1);
+    let undated = field_match["undated_events"]
+        .as_array()
+        .expect("字段查询结果包含无时间事件");
+    assert_eq!(undated.len(), 1);
+    assert_path_line(&undated[0], &logs.undated, 1);
+
+    for (options, expected_error) in [
+        (
+            &["--field", "context.requestId", "--kind", "request_id"][..],
+            "--field 与 --kind 不能同时使用",
+        ),
+        (
+            &["--field", "context.requestId", "--pattern", "req-42"][..],
+            "--field 与 --pattern 不能同时使用",
+        ),
+    ] {
+        let output = request_output(&logs, "request-trail", options);
+        assert!(!output.status.success(), "冲突选项应返回错误");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected_error),
+            "错误信息应包含 {expected_error}，实际为：{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

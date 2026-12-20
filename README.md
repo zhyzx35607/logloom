@@ -336,7 +336,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `peaks` | 按 1 分钟或 5 分钟窗口统计错误高峰，并显示错误总数、时间识别情况和首条来源位置 |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
-| `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--pattern` 和 `--json` |
+| `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--field`、`--pattern` 和 `--json` |
 | `error-timeline` | 按时间窗口汇总错误日志，并保留原始记录位置 |
 | `error-message-rank`、`错误消息排行` | 按完整错误消息精确统计错误次数，并保留原始记录位置 |
 | `error-trend`、`错误趋势` | 按时间窗口统计错误数量变化，并排行常见错误消息 |
@@ -1077,7 +1077,7 @@ HTML 会包含匹配的日志内容和来源信息，因此应按原始日志的
 
 串联多个文件中的请求轨迹
 
-工作台结果页的“按请求编号查看跨文件轨迹”会查询当前已载入的日志。输入 `request_id` 或 `trace_id` 后可选择自动匹配或指定编号类型，也可填写文本提取正则；日志结果中的 JSON 请求标识也可以直接打开关联轨迹。每条轨迹记录会显示服务名（从 `service` 或 `service.name` 字段读取）、级别、时间戳、来源和原始行号，可展开原始日志并跳回原文件查看上下文。查询成功后可导出 Markdown，导出内容同样保留服务名、级别、时间、来源行号及原始日志。
+网页入口是工作台结果页的“按请求编号查看跨文件轨迹”面板，可查询当前已载入的日志。输入 `request_id` 或 `trace_id` 后可选择自动匹配或指定编号类型，也可填写文本提取正则；日志结果中的 JSON 请求标识也可以直接打开关联轨迹。每条轨迹记录会显示服务名（从 `service` 或 `service.name` 字段读取）、级别、时间戳、来源和原始行号，可展开原始日志并跳回原文件查看上下文。查询成功后可导出 Markdown，导出内容同样保留服务名、级别、时间、来源行号及原始日志。
 
 命令行 `request-trail` 可查询指定的一个或多个文件，并输出文本或 JSON。它与上文的 `trace` 命令不同：`trace` 可生成独立 HTML 报告，`request-trail` 用于终端查询和结构化 JSON 输出。以下示例使用仓库中的样例日志：
 
@@ -1088,7 +1088,19 @@ logloom request-trail trace-17 ./api.log ./jobs.log \
   --pattern 'trace[=: ]+([A-Za-z0-9-]+)'
 ```
 
-`request-trail` 按编号精确匹配。默认同时查找请求 ID 和追踪 ID，可以用 `--kind request_id` 或 `--kind trace_id` 限定类型。`--json` 输出包含事件及来源行号的 JSON。
+`request-trail` 按编号精确匹配。默认同时查找请求 ID 和追踪 ID，可以用 `--kind request_id` 或 `--kind trace_id` 限定类型。对使用自定义字段的日志，可用 `--field` 指定字段名；JSON 嵌套字段使用点号路径，普通文本也支持 `key=value` 或 `key:value` 写法。字段和值均精确匹配，`--field` 不能与 `--kind` 或 `--pattern` 同时使用。`--json` 输出包含事件及来源行号的 JSON。
+
+以下示例在两个文件中使用嵌套 JSON 字段 `context.requestId`，并跨文件查询同一编号：
+
+```sh
+cat > api.jsonl <<'LOG'
+{"timestamp":"2026-12-10T10:00:01Z","context":{"requestId":"custom-42"},"message":"API 收到请求"}
+LOG
+cat > worker.jsonl <<'LOG'
+{"timestamp":"2026-12-10T10:00:02Z","context":{"requestId":"custom-42"},"message":"worker 完成处理"}
+LOG
+logloom request-trail custom-42 ./api.jsonl ./worker.jsonl --field context.requestId
+```
 
 #### 导出请求时间线为 Markdown
 
@@ -1114,6 +1126,13 @@ logloom timeline --request-id req-42 --input ./api.log --input ./worker-logs --o
 
 ```sh
 python3 scripts/smoke_request_timeline.py
+```
+
+命令行跨文件时间线可用以下脚本验证；自定义字段匹配及 `--field` 与其他选择器的互斥规则可运行对应集成测试：
+
+```sh
+bash scripts/smoke_request_timeline.sh
+cargo test --test request_trail_smoke
 ```
 
 查看指定来源和行号的上下文

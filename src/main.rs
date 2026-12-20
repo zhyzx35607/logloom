@@ -346,6 +346,7 @@ fn print_help() {
     println!(
         "logloom — 本地日志快速排查工作台\n\n用法：\n  logloom <文件> [文件...] [选项]\n  命令 | logloom - [选项]\n  logloom --follow <文件> [文件...]\n  logloom stacktraces <日志文件...> [--summary <摘要>] [--json]\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n  logloom context --file <文件> --line <行号> [--before 数量] [--after 数量]\n  logloom request --field <字段> --value <值> <日志文件或目录...>\n  logloom trace --request-id <编号> [--field <字段>] [--json] <日志文件或目录...>\n  logloom request-trail <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--kind request_id|trace_id] [--pattern 正则] [--json]\n\n命令：\n  stacktraces      按异常摘要查看 Python 与 Java 多行堆栈（兼容“堆栈”）\n  compare          比较两次运行的日志（兼容 diff）\n  error-window-compare  比较两个时间窗口内的错误组\n  request          按字段和值精确查找跨文件请求记录\n  trace            按请求编号汇总跨文件日志轨迹（兼容“追踪”）\n  request-trail    汇总跨文件的请求轨迹（兼容 trail、request-timeline、timeline、请求轨迹、请求时间线）\n  context          查看指定日志行的前后上下文\n  saved-searches   查看或执行已保存搜索\n  bookmarks        查看排查线索（兼容 clues）\n  使用 logloom <命令> --help 查看命令详情\n\n选项：\n  -q, --query <关键词>  按日志内容全文查询（兼容 --关键词；多个词均需匹配）\n  --级别 <级别>         按 DEBUG、INFO、WARN、ERROR 等级筛选并打印原始日志行（兼容 --level）\n  --级别统计            输出各级别数量和时间段峰值（兼容 --level-stats）\n  --起始时间 <时间>     筛选此时间及之后的日志（兼容 --from）\n  --结束时间 <时间>     筛选此时间及之前的日志（兼容 --to）\n                       可用 YYYY-MM-DD、ISO 时间或 Unix 时间戳；筛选选项会打印命中日志并退出\n  --before-context <数量>  每条命中日志前显示同一来源的上下文行（兼容 --context-before）\n  --after-context <数量>   每条命中日志后显示同一来源的上下文行（兼容 --context-after）\n                       上下文仅与查询、级别或时间筛选搭配使用；命中行以 > 标记\n  --follow              启动后自动进入实时跟随模式\n  --no-open             启动本地工作台但不自动打开浏览器\n  --check               加载日志并验证索引、搜索、筛选和堆栈事件后退出\n  -h, --help            显示此帮助\n\n示例：\n  logloom app.log\n  logloom app.log --query '数据库 连接失败'\n  logloom --query timeout --level ERROR ./app.log\n  cat app.log | logloom - --query '连接超时'\n  logloom app.log --level ERROR --before-context 2 --after-context 3\n  logloom stacktraces ./app.log --summary 'ValueError: invalid input'\n  logloom context --file app.log --line 42 --before 10 --after 10\n  logloom request --field request_id --value req-42 ./logs\n  logloom trace --request-id req-42 ./logs\n  logloom 追踪 --请求编号 trace-42 --请求字段 trace_id ./api.log ./worker.log --json\n  logloom request-trail req-42 ./api.log ./worker.log\n  logloom request-trail trace-42 ./api.log ./worker.log --kind trace_id\n  logloom request-timeline trace-42 ./api.log ./worker.log --kind trace_id\n  logloom stacktraces ./worker.log --summary 'TimeoutError'\n  logloom app.log --级别统计 --起始时间 2025-03-01 --结束时间 2025-03-02\n  cat app.log | logloom - --from 2025-03-01T10:00:00Z\n  logloom --follow app.log worker.log"
     );
+    println!("\n请求轨迹字段匹配用法：\n  logloom request-trail <编号> <日志文件...> [--field <字段>] [--kind request_id|trace_id] [--pattern 正则] [--json]\n  logloom request-timeline <编号> <日志文件...> [--field <字段>] [--kind request_id|trace_id] [--pattern 正则] [--json]\n  --field、--kind 和 --pattern 不能组合使用。");
     println!("\n发布前后错误对比命令：\n  logloom error-log-compare <发布前日志> <发布后日志> [--json | --output <报告路径>]\n  logloom 错误日志对比 <发布前日志> <发布后日志> [--json | --output <报告路径>]\n  对比新增、消失及次数变化的错误分组，保留原始日志、来源和行号；运行 `logloom error-log-compare --help` 查看详情。");
     println!("\nJSON 字段筛选命令：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 ./logs --字段 context.service --值 payments\n  逐行筛选 JSON，并显示匹配记录的来源、原始行号和内容；运行 `logloom json-filter --help` 查看详情。");
     println!("\n事件时间线命令：\n  logloom event-timeline <日志文件...> [选项]\n  logloom 事件时间线 <日志文件...> [选项]\n  使用 `logloom event-timeline --help` 查看详情。");
@@ -885,6 +886,18 @@ fn serve_request(mut request: Request, state: &SharedState) {
             };
             let pattern = query.get("pattern").filter(|value| !value.is_empty());
             let kind = query.get("kind").filter(|value| !value.is_empty());
+            let field = query
+                .get("field")
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty());
+            if field.is_some() && (pattern.is_some() || kind.is_some()) {
+                respond(
+                    request,
+                    Response::from_string("参数 field 不能与 kind 或 pattern 同时使用")
+                        .with_status_code(StatusCode(400)),
+                );
+                return;
+            }
             if pattern.is_some() && kind.is_some() {
                 respond(
                     request,
@@ -894,7 +907,13 @@ fn serve_request(mut request: Request, state: &SharedState) {
                 return;
             }
             let state = state.read().unwrap();
-            let timeline = if let Some(pattern) = pattern {
+            let timeline = if let Some(field) = field {
+                Ok(logloom::request_threads::build_request_thread(
+                    &state.store,
+                    field,
+                    request_id,
+                ))
+            } else if let Some(pattern) = pattern {
                 logloom::request_trail::build_request_trail(&state.store, request_id, Some(pattern))
                     .map_err(|error| format!("请求编号提取正则无效：{error}"))
             } else if let Some(kind) = kind {
