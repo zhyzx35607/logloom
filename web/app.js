@@ -108,6 +108,8 @@
     timeWindowContextVersion: 0,
     timeWindowContextParams: '',
   };
+  let resultScrollAnchorVersion = 0;
+  let resultScrollAnchorStyle = null;
 
   const elements = {
     sources: document.querySelector('#source-list'),
@@ -827,10 +829,10 @@
         const expanded = state.expandedErrorGroups.has(groupKey);
         const active = state.errorGroup?.level === level && state.errorGroup?.message === normalizedMessage;
         const entries = asArray(item.entries);
-        const firstEntry = entries[0];
-        const firstLocation = firstEntry
-          ? `<div class="error-group-first-location"><span>首次出现</span><strong>${escapeHtml(firstEntry.source || '日志')} · 第 ${escapeHtml(firstEntry.line_number ?? '未知')} 行</strong><time>${escapeHtml(formatTimestamp(firstEntry.timestamp) || '时间未知')}</time></div>`
-          : '';
+        const locations = [['first', '首次出现'], ['last', '最近出现']].map(([prefix, label]) => {
+          const location = `${item[`${prefix}_source`] || '日志'} · 第 ${item[`${prefix}_line_number`] ?? '未知'} 行`;
+          return `<div class="error-group-location error-group-${prefix}-location"><span>${label}</span><strong title="${escapeHtml(location)}">${escapeHtml(location)}</strong><time>${escapeHtml(formatTimestamp(item[`${prefix}_timestamp`]) || '时间未知')}</time></div>`;
+        }).join('');
         const entryList = entries.length
           ? entries.map((entry, entryIndex) => {
             const raw = entry.raw || entry.message || '';
@@ -848,7 +850,7 @@
             </button>
             <button class="quiet-action error-group-filter${active ? ' selected' : ''}" type="button" data-error-group-filter="${groupIndex}" data-error-group-level="${escapeHtml(level)}" data-error-group-message="${escapeHtml(normalizedMessage)}" aria-pressed="${active}">${active ? '清除组筛选' : '筛选此组'}</button>
           </div>
-          ${firstLocation}
+          ${locations}
           ${expanded ? `<div class="error-group-entries">${entryList}</div>` : ''}
         </article>`;
       }).join('')
@@ -2092,6 +2094,30 @@
     return ranges.get(key) || { before: 5, after: 5 };
   }
 
+  function updateResultWithoutScrollAnchoring(update) {
+    const anchorBoundary = document.documentElement;
+    if (!resultScrollAnchorStyle) {
+      resultScrollAnchorStyle = {
+        value: anchorBoundary.style.getPropertyValue('overflow-anchor'),
+        priority: anchorBoundary.style.getPropertyPriority('overflow-anchor'),
+      };
+    }
+    const version = ++resultScrollAnchorVersion;
+    anchorBoundary.style.setProperty('overflow-anchor', 'none');
+    update();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (version !== resultScrollAnchorVersion) return;
+        if (resultScrollAnchorStyle.value) {
+          anchorBoundary.style.setProperty('overflow-anchor', resultScrollAnchorStyle.value, resultScrollAnchorStyle.priority);
+        } else {
+          anchorBoundary.style.removeProperty('overflow-anchor');
+        }
+        resultScrollAnchorStyle = null;
+      });
+    });
+  }
+
   function renderContextControls(range, action, idAttribute) {
     const expandable = range.before < 100 || range.after < 100;
     return `<div class="context-toolbar"><span>前后各 ${formatCount(range.before)} 行</span>${expandable ? `<button type="button" class="quiet-action" data-action="${action}" ${idAttribute}>扩大查看范围</button>` : '<span class="context-range-limit">已显示最大范围</span>'}</div>`;
@@ -2119,12 +2145,17 @@
     };
   }
 
+  function renderResultDetails(entry) {
+    const id = number(entry.id);
+    const range = contextRange(state.contextRanges, id);
+    return `<div class="log-details">${renderContextControls(range, 'expand-context', `data-id="${id}"`)}<div class="context-content"><div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div></div>${renderBookmarkNote(bookmarkFor(entry))}${renderFields(entry.fields)}</div>`;
+  }
+
   function card(entry) {
     if (entry.event) return eventCard(entry);
     const expanded = state.expanded.has(number(entry.id));
     const level = entry.level || 'LOG';
     const rawMessage = entry.message || entry.raw || '';
-    const range = contextRange(state.contextRanges, number(entry.id));
     return `<article class="log-card${expanded ? ' expanded' : ''}" data-id="${number(entry.id)}">
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '查看'} ${escapeHtml(level)} 日志前后文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
@@ -2133,7 +2164,7 @@
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起前后文' : '查看前后文'}"><span>${expanded ? '收起前后文' : '查看前后文'}</span><span class="chevron">⌄</span></button></div>
       </div>
-      ${expanded ? `<div class="log-details">${renderContextControls(range, 'expand-context', `data-id="${number(entry.id)}"`)}<div class="context-content"><div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div></div>${renderBookmarkNote(bookmarkFor(entry))}${renderFields(entry.fields)}</div>` : ''}
+      ${expanded ? renderResultDetails(entry) : ''}
     </article>`;
   }
 
@@ -3059,10 +3090,14 @@
     try {
       const response = await api(`/api/context?id=${encodeURIComponent(entry.id)}&${params}`);
       if (!state.expanded.has(id) || state.contextVersions.get(id) !== version) return;
-      target.innerHTML = renderResultContext(response, entry);
+      updateResultWithoutScrollAnchoring(() => {
+        target.innerHTML = renderResultContext(response, entry);
+      });
     } catch (error) {
       if (state.contextVersions.get(id) !== version) return;
-      target.innerHTML = `<div class="result-context-unavailable" role="status">上下文载入失败：${escapeHtml(error.message)}</div>`;
+      updateResultWithoutScrollAnchoring(() => {
+        target.innerHTML = `<div class="result-context-unavailable" role="status">上下文载入失败：${escapeHtml(error.message)}</div>`;
+      });
     }
   }
 
@@ -3122,7 +3157,11 @@
     const toolbar = cardElement.querySelector('.context-toolbar');
     if (toolbar) toolbar.outerHTML = renderContextControls(contextRange(state.contextRanges, id), 'expand-context', `data-id="${id}"`);
     const target = cardElement.querySelector('.context-content');
-    if (target) target.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div>';
+    if (target) {
+      updateResultWithoutScrollAnchoring(() => {
+        target.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在载入上下文…</span></div>';
+      });
+    }
     loadContext(entry, cardElement);
   }
 
@@ -3142,10 +3181,17 @@
       return;
     }
     state.expanded.add(id);
-    cardElement.outerHTML = card(entry);
-    const updatedCard = elements.list.querySelector(`.log-card[data-id="${id}"]`);
-    updatedCard.querySelector('.log-row').setAttribute('aria-expanded', 'true');
-    loadContext(entry, updatedCard);
+    const row = cardElement.querySelector('.log-row');
+    const button = cardElement.querySelector('.expand-hint');
+    updateResultWithoutScrollAnchoring(() => {
+      cardElement.classList.add('expanded');
+      row.setAttribute('aria-expanded', 'true');
+      row.setAttribute('aria-label', `收起 ${entry.level || 'LOG'} 日志前后文`);
+      button.setAttribute('aria-label', '收起前后文');
+      button.querySelector('span').textContent = '收起前后文';
+      cardElement.insertAdjacentHTML('beforeend', renderResultDetails(entry));
+    });
+    loadContext(entry, cardElement);
   }
 
   function toggleEvent(entry, cardElement) {

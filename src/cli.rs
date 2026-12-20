@@ -123,8 +123,12 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_diagnostic_export(&args[1..])?;
         return Ok(true);
     }
+    if matches!(command, "error-clusters" | "错误归并") {
+        run_error_summary(&args[1..], ErrorSummaryCommand::Clusters)?;
+        return Ok(true);
+    }
     if matches!(command, "error-summary" | "errors" | "错误摘要") {
-        run_error_summary(&args[1..])?;
+        run_error_summary(&args[1..], ErrorSummaryCommand::Summary)?;
         return Ok(true);
     }
     if matches!(
@@ -2359,12 +2363,12 @@ fn render_error_trend_table(trend: &logloom::error_trend::ErrorTrend) -> String 
                 table,
                 "{} | {} | {} | {} | {}:{} | {}",
                 error.rank,
-                escape_error_trend_cell(&error.levels.join("/")),
-                escape_error_trend_cell(&error.error_type),
+                escape_text_table_cell(&error.levels.join("/")),
+                escape_text_table_cell(&error.error_type),
                 error.count,
-                escape_error_trend_cell(&error.first_source),
+                escape_text_table_cell(&error.first_source),
                 error.first_line_number,
-                escape_error_trend_cell(&error.message)
+                escape_text_table_cell(&error.message)
             );
         }
     }
@@ -2380,11 +2384,11 @@ fn render_error_trend_table(trend: &logloom::error_trend::ErrorTrend) -> String 
             let _ = writeln!(
                 table,
                 "{}:{} | {} | {} | {}",
-                escape_error_trend_cell(&record.source),
+                escape_text_table_cell(&record.source),
                 record.line_number,
-                escape_error_trend_cell(timestamp),
-                escape_error_trend_cell(&record.level),
-                escape_error_trend_cell(&record.raw)
+                escape_text_table_cell(timestamp),
+                escape_text_table_cell(&record.level),
+                escape_text_table_cell(&record.raw)
             );
         }
     }
@@ -2392,7 +2396,7 @@ fn render_error_trend_table(trend: &logloom::error_trend::ErrorTrend) -> String 
     table
 }
 
-fn escape_error_trend_cell(value: &str) -> String {
+fn escape_text_table_cell(value: &str) -> String {
     value
         .replace('\\', "\\\\")
         .replace('|', "\\|")
@@ -3924,6 +3928,23 @@ fn print_error_context_help() {
     );
 }
 
+const EMPTY_ERROR_SUMMARY_MESSAGE: &str = "没有匹配的 ERROR、FATAL 或 CRITICAL 日志。";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ErrorSummaryCommand {
+    Summary,
+    Clusters,
+}
+
+impl ErrorSummaryCommand {
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Summary => ("error-summary", "错误摘要"),
+            Self::Clusters => ("error-clusters", "错误归并"),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ErrorSummaryOptions {
     files: Vec<String>,
@@ -3937,22 +3958,25 @@ struct ErrorSummaryOptions {
     help: bool,
 }
 
-fn run_error_summary(args: &[String]) -> Result<(), String> {
-    let options = parse_error_summary_options(args)?;
+fn run_error_summary(args: &[String], command: ErrorSummaryCommand) -> Result<(), String> {
+    let options = parse_error_summary_options(args, command)?;
     if options.help {
-        print_error_summary_help();
+        match command {
+            ErrorSummaryCommand::Summary => print_error_summary_help(),
+            ErrorSummaryCommand::Clusters => print_error_clusters_help(),
+        }
         return Ok(());
     }
 
+    let (name, label) = command.names();
     let format = options
         .format
         .as_deref()
         .expect("error-summary parser validates --format");
     if options.files.is_empty() {
-        return Err(
-            "错误摘要至少需要一个日志文件；运行 `logloom error-summary --help` 查看用法"
-                .to_string(),
-        );
+        return Err(format!(
+            "{label}至少需要一个日志文件；运行 `logloom {name} --help` 查看用法"
+        ));
     }
 
     let mut store = LogStore::new();
@@ -3985,8 +4009,10 @@ fn run_error_summary(args: &[String]) -> Result<(), String> {
 
     if let Some(output) = options.output {
         std::fs::write(&output, rendered)
-            .map_err(|error| format!("写入错误摘要文件 {} 失败：{error}", output.display()))?;
-        println!("错误摘要已输出到 {}", output.display());
+            .map_err(|error| format!("写入{label}文件 {} 失败：{error}", output.display()))?;
+        println!("{label}已输出到 {}", output.display());
+    } else if format == "text" {
+        print!("{rendered}");
     } else {
         println!("{rendered}");
     }
@@ -4311,15 +4337,19 @@ fn run_smoke_error_groups(args: &[String]) -> Result<(), String> {
 
     let empty_report = error_group_report(&[], &ErrorGroupFilter::default());
     let empty_markdown = render_error_summary_markdown(&empty_report, &ErrorGroupFilter::default());
-    let empty_message = "没有匹配的 ERROR、FATAL 或 CRITICAL 日志。";
-    if !empty_markdown.contains(empty_message) {
+    if !empty_markdown.contains(EMPTY_ERROR_SUMMARY_MESSAGE) {
         return Err("无分组错误摘要缺少简体中文提示".to_string());
     }
-    println!("无分组提示：{empty_message}");
+    println!("无分组提示：{EMPTY_ERROR_SUMMARY_MESSAGE}");
     Ok(())
 }
 
-fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, String> {
+fn parse_error_summary_options(
+    args: &[String],
+    command: ErrorSummaryCommand,
+) -> Result<ErrorSummaryOptions, String> {
+    let (name, label) = command.names();
+    let accepts_text = command == ErrorSummaryCommand::Clusters;
     let mut options = ErrorSummaryOptions::default();
     let mut index = 0;
     while index < args.len() {
@@ -4354,7 +4384,7 @@ fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, S
             "-" => options.files.push(argument.to_string()),
             value if value.starts_with('-') => {
                 return Err(format!(
-                    "未知错误摘要选项：{value}\n运行 `logloom error-summary --help` 查看用法"
+                    "未知{label}选项：{value}\n运行 `logloom {name} --help` 查看用法"
                 ));
             }
             value => options.files.push(value.to_string()),
@@ -4364,22 +4394,31 @@ fn parse_error_summary_options(args: &[String]) -> Result<ErrorSummaryOptions, S
 
     if let Some(format) = options.format.as_mut() {
         *format = format.trim().to_ascii_lowercase();
-        if !matches!(format.as_str(), "json" | "markdown" | "html") {
-            return Err(format!(
-                "错误摘要格式必须是 json、markdown 或 html，收到：{format}"
-            ));
+        let is_report_format = matches!(format.as_str(), "json" | "markdown" | "html");
+        let is_text_format = accepts_text && format == "text";
+        if !(is_report_format || is_text_format) {
+            let supported = if accepts_text {
+                "text、json、markdown 或 html"
+            } else {
+                "json、markdown 或 html"
+            };
+            return Err(format!("{label}格式必须是 {supported}，收到：{format}"));
         }
     } else if !options.help {
-        return Err(
-            "错误摘要需要 --format json|markdown|html；运行 `logloom error-summary --help` 查看用法"
-                .to_string(),
-        );
+        if !accepts_text {
+            return Err(
+                "错误摘要需要 --format json|markdown|html；运行 `logloom error-summary --help` 查看用法"
+                    .to_string(),
+            );
+        }
+        options.format = Some("text".to_string());
     }
-    if options.share && options.format.as_deref() == Some("markdown") {
-        return Err(
-            "--share 不支持 markdown；请使用 --format json --share 或 --format html 导出脱敏摘要"
-                .to_string(),
-        );
+    if options.share {
+        if let Some(format @ ("text" | "markdown")) = options.format.as_deref() {
+            return Err(format!(
+                "--share 不支持 {format}；请使用 --format json --share 或 --format html 导出脱敏摘要"
+            ));
+        }
     }
 
     for (option, value) in [
@@ -4414,6 +4453,9 @@ fn render_error_summary(
     share: bool,
 ) -> Result<String, String> {
     match format {
+        "text" => Ok(render_error_clusters_table(&error_group_report(
+            entries, filter,
+        ))),
         "json" if share => serde_json::to_string_pretty(&error_group_export(entries, filter))
             .map_err(|error| format!("序列化错误摘要失败：{error}")),
         "json" => serde_json::to_string_pretty(&error_group_report(entries, filter))
@@ -4427,6 +4469,35 @@ fn render_error_summary(
         ))),
         _ => unreachable!("error-summary parser validates --format"),
     }
+}
+
+fn render_error_clusters_table(report: &ErrorGroupReport) -> String {
+    if report.groups.is_empty() {
+        return format!("{EMPTY_ERROR_SUMMARY_MESSAGE}\n");
+    }
+
+    let mut table = String::from(
+        "次数 | 级别 | 首次出现时间 | 最近出现时间 | 首次位置 | 最近位置 | 规范化消息\n\
+         ---: | --- | --- | --- | --- | --- | ---\n",
+    );
+    for group in &report.groups {
+        let first_timestamp = group.first_timestamp.as_deref().unwrap_or("无可识别时间");
+        let last_timestamp = group.last_timestamp.as_deref().unwrap_or("无可识别时间");
+        let _ = writeln!(
+            table,
+            "{} | {} | {} | {} | {}:{} | {}:{} | {}",
+            group.count,
+            escape_text_table_cell(&group.level),
+            escape_text_table_cell(first_timestamp),
+            escape_text_table_cell(last_timestamp),
+            escape_text_table_cell(&group.first_source),
+            group.first_line_number,
+            escape_text_table_cell(&group.last_source),
+            group.last_line_number,
+            escape_text_table_cell(&group.normalized_message)
+        );
+    }
+    table
 }
 
 fn render_error_summary_markdown(report: &ErrorGroupReport, filter: &ErrorGroupFilter) -> String {
@@ -4458,7 +4529,7 @@ fn render_error_summary_markdown(report: &ErrorGroupReport, filter: &ErrorGroupF
     let _ = writeln!(markdown, "- 级别：{level}");
     let _ = writeln!(markdown, "- 服务：{service}\n");
     if report.groups.is_empty() {
-        markdown.push_str("没有匹配的 ERROR、FATAL 或 CRITICAL 日志。\n");
+        let _ = writeln!(markdown, "{EMPTY_ERROR_SUMMARY_MESSAGE}");
         return markdown;
     }
 
@@ -4553,6 +4624,12 @@ fn service_for_entry(entry: &LogEntry) -> Option<&str> {
 fn print_error_summary_help() {
     println!(
         "logloom error-summary — 汇总 ERROR、FATAL 和 CRITICAL 日志\n\n用法：\n  logloom error-summary <日志文件...> --format json|markdown|html [选项]\n  logloom 错误摘要 <日志文件...> --format json|markdown|html [选项]\n\n选项：\n  --format <格式>      输出 json、markdown 或 html\n  --share              导出脱敏 JSON（仅 json、html 支持；HTML 始终自动脱敏）\n  --output <路径>      写入指定文件，省略时输出到标准输出（兼容 -o）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --level <级别>        仅汇总指定级别（兼容 --级别）\n  --service <服务>      仅汇总指定服务（兼容 --服务）\n  -h, --help            显示此帮助\n\n时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳，边界包含在结果中。分组会归一化 request_id、trace_id 等动态编号，并保留每条日志的来源和行号。\nJSON 默认包含完整原始日志、服务和来源位置；分享 JSON 必须加 --share。HTML 自动脱敏，每组最多保留 3 条安全样例，不包含原始日志和完整来源路径。Markdown 保留完整原始日志，不支持 --share，请勿直接分享。\n\n示例：\n  logloom error-summary ./api.log ./worker.log --format json --output ./errors.json\n  logloom error-summary ./app.log --format json --share --output ./errors-share.json\n  logloom error-summary ./app.log --format markdown --level ERROR --service api\n  logloom error-summary ./app.log --format html --output ./errors.html"
+    );
+}
+
+fn print_error_clusters_help() {
+    println!(
+        "logloom error-clusters — 归并 ERROR、FATAL 和 CRITICAL 日志\n\n用法：\n  logloom error-clusters <日志文件...> [选项]\n  logloom 错误归并 <日志文件...> [选项]\n\n选项：\n  --format <格式>      输出 text、json、markdown 或 html，省略时使用 text\n  --share              导出脱敏 JSON（仅 json、html 支持；HTML 始终自动脱敏）\n  --output <路径>      写入指定文件，省略时输出到标准输出（兼容 -o）\n  --from <时间>        包含此时间及之后的日志\n  --to <时间>          包含此时间及之前的日志\n  --level <级别>        仅汇总指定级别（兼容 --级别）\n  --service <服务>      仅汇总指定服务（兼容 --服务）\n  -h, --help            显示此帮助\n\n文本表格按出现次数从高到低显示每组的次数、级别、时间和来源位置。时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。"
     );
 }
 
@@ -5427,7 +5504,7 @@ mod tests {
         render_field_stats_json, run_error_log_compare, run_filtered_log_export, run_follow,
         try_run, validate_bookmark_export_path, validate_error_timeline_output_path,
         validate_event_timeline_output_path, validate_field_stats_output_path,
-        validate_incident_brief_output_path, Bookmark, ErrorEventsOptions,
+        validate_incident_brief_output_path, Bookmark, ErrorEventsOptions, ErrorSummaryCommand,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
@@ -5974,18 +6051,23 @@ mod tests {
     fn parses_error_summary_share_as_an_explicit_option() {
         for format in ["json", "JSON", "html", "HTML"] {
             let args = ["api.log", "--format", format].map(str::to_string);
-            let defaults = parse_error_summary_options(&args).unwrap();
+            let defaults =
+                parse_error_summary_options(&args, ErrorSummaryCommand::Summary).unwrap();
             assert!(!defaults.share);
             assert_eq!(defaults.format, Some(format.to_ascii_lowercase()));
 
             let args = ["--share", "api.log", "--format", format].map(str::to_string);
-            let shared = parse_error_summary_options(&args).unwrap();
+            let shared = parse_error_summary_options(&args, ErrorSummaryCommand::Summary).unwrap();
             assert!(shared.share);
             assert_eq!(shared.files, ["api.log"]);
             assert_eq!(shared.format, Some(format.to_ascii_lowercase()));
         }
 
-        let help = parse_error_summary_options(&["--help", "--share"].map(str::to_string)).unwrap();
+        let help = parse_error_summary_options(
+            &["--help", "--share"].map(str::to_string),
+            ErrorSummaryCommand::Summary,
+        )
+        .unwrap();
         assert!(help.help);
     }
 
@@ -5993,10 +6075,11 @@ mod tests {
     fn error_summary_rejects_markdown_share() {
         for format in ["markdown", " MARKDOWN "] {
             let args = ["api.log", "--format", format].map(str::to_string);
-            assert!(parse_error_summary_options(&args).is_ok());
+            assert!(parse_error_summary_options(&args, ErrorSummaryCommand::Summary).is_ok());
 
             let args = ["api.log", "--format", format, "--share"].map(str::to_string);
-            let error = parse_error_summary_options(&args).unwrap_err();
+            let error =
+                parse_error_summary_options(&args, ErrorSummaryCommand::Summary).unwrap_err();
             assert!(error.contains("--share 不支持 markdown"));
             assert!(error.contains("--format json --share"));
             assert!(error.contains("--format html"));

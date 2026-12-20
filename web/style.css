@@ -223,6 +223,9 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .exception-summary-text { overflow: hidden; color: #596577; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .exception-summary-count { flex: 0 0 auto; padding-left: 6px; border-left: 1px solid #e3e7ed; color: #8490a0; font-family: var(--mono); font-size: 8px; white-space: nowrap; }
 .exception-summary-empty { display: block; padding: 4px 1px; color: #9ba4b0; font-size: 9px; }
+.error-group-heading { flex-wrap: wrap; align-items: baseline; }
+.error-group-heading > strong { flex: 0 0 auto; }
+.error-group-heading > span { flex: 1 1 260px; line-height: 1.6; }
 .error-group-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 9px; margin: 10px 0; }
 .error-group-actions { display: flex; grid-column: 1 / -1; flex-wrap: wrap; align-items: center; gap: 8px; }
 .error-group-actions .reset-button { margin-right: auto; }
@@ -239,9 +242,9 @@ kbd { padding: 2px 5px; border: 1px solid #e3e7ed; border-radius: 3px; color: #9
 .error-group-chevron { flex: 0 0 auto; color: #8994a3; font-size: 12px; transition: transform .15s; }
 .error-group-toggle[aria-expanded="true"] .error-group-chevron { transform: rotate(180deg); }
 .error-group-filter { flex: 0 0 auto; }
-.error-group-first-location { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 0 0 31px; color: #8791a0; font-size: 8px; }
-.error-group-first-location strong { overflow: hidden; color: #657184; font-family: var(--mono); font-size: 8px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.error-group-first-location time { color: #8b96a5; font-family: var(--mono); font-size: 8px; }
+.error-group-location { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 0 0 31px; color: #8791a0; font-size: 8px; }
+.error-group-location strong { overflow: hidden; color: #657184; font-family: var(--mono); font-size: 8px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.error-group-location time { color: #8b96a5; font-family: var(--mono); font-size: 8px; }
 .error-group-entries { display: grid; gap: 6px; padding: 8px 0 0 30px; }
 .error-group-entry { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 7px; border: 1px solid #edf0f4; border-radius: 5px; background: #fff; }
 .error-group-entry-meta { display: flex; min-width: 0; flex-wrap: wrap; grid-column: 1 / -1; gap: 4px 9px; color: #8a95a4; font-family: var(--mono); font-size: 8px; }
