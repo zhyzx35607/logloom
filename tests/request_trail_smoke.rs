@@ -220,11 +220,8 @@ fn cli_matches_request_trail_by_field_and_rejects_conflicting_selectors() {
     let logs = TempLogs::new();
     logs.write();
 
-    let field_match = request_command_with_options(
-        &logs,
-        "request-trail",
-        &["--field", "context.requestId"],
-    );
+    let field_match =
+        request_command_with_options(&logs, "request-trail", &["--field", "context.requestId"]);
     assert_eq!(field_match["request_id"], "req-42");
     let events = field_match["events"]
         .as_array()

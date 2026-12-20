@@ -273,6 +273,10 @@ def stop_server(process):
         process.wait(timeout=3)
 
 
+def escape_markdown(value):
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|>])", r"\\\1", str(value))
+
+
 def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
     try:
         from playwright.sync_api import sync_playwright
@@ -329,14 +333,14 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
             with page.expect_download() as download_info:
                 page.locator("#request-trail-export").click()
             download = download_info.value
-            expected_filename = f"请求轨迹-{REQUEST_ID}.txt"
+            expected_filename = f"请求轨迹-{REQUEST_ID}.md"
             if download.suggested_filename != expected_filename:
                 raise AssertionError(f"网页导出文件名错误：{download.suggested_filename}")
             export_path = screenshots_dir / expected_filename
             download.save_as(str(export_path))
             exported = export_path.read_text(encoding="utf-8")
             exported_raw = [raw_lines[path][line - 1] for path, line in expected]
-            raw_positions = [exported.index(f"  {raw}") for raw in exported_raw]
+            raw_positions = [exported.index(f"```\n{raw}\n```") for raw in exported_raw]
             if raw_positions != sorted(raw_positions):
                 raise AssertionError("导出文本未按时间顺序排列原始日志")
             export_metadata = [
@@ -345,11 +349,26 @@ def check_browser(base_url, paths, raw_lines, screenshots_dir, timeout):
                 (paths[1], 2, "WARN", "orders"),
                 (paths[0], 1, "INFO", "gateway"),
             ]
-            if not exported.startswith(f"请求编号：{REQUEST_ID}\n"):
+            title = f"# {escape_markdown(f'请求轨迹：{REQUEST_ID}')}\n"
+            if not exported.startswith(title):
                 raise AssertionError("导出文本缺少当前请求编号")
-            if any(f"{source}:{line} · {level} · 服务：{service}" not in exported for source, line, level, service in export_metadata):
+            if any(
+                f"- 级别：{escape_markdown(level)}\n"
+                f"- 服务：{escape_markdown(service)}\n"
+                f"- 来源：{escape_markdown(source)} · 第 {escape_markdown(line)} 行"
+                not in exported
+                for source, line, level, service in export_metadata
+            ):
                 raise AssertionError("导出文本缺少事件来源、行号、级别或服务")
-            if f"[无时间] {paths[0]}:4 · WARN · 服务：gateway\n  {raw_lines[paths[0]][3]}" not in exported:
+            undated_metadata = (
+                f"- 级别：WARN\n"
+                f"- 服务：gateway\n"
+                f"- 来源：{escape_markdown(paths[0])} · 第 4 行"
+            )
+            if (
+                "## 缺少可识别时间的事件（未参与排序）" not in exported
+                or f"{undated_metadata}\n\n```\n{raw_lines[paths[0]][3]}\n```" not in exported
+            ):
                 raise AssertionError("导出文本未保留无时间事件")
             if "NEAR_MATCH_MARKER" in exported:
                 raise AssertionError("导出文本混入相似请求编号")

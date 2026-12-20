@@ -574,7 +574,7 @@ try:
     fixture_page = request_at(fixture_root, '/')
     fixture_script = request_at(fixture_root, '/app.js')
     assert 'id="request-trail-form"' in fixture_page, fixture_page
-    assert 'request-trail-link' in fixture_script and 'loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind })' in fixture_script, fixture_script
+    assert 'request-trail-link' in fixture_script and 'loadRequestTrail(link.dataset.requestTrail, { usePattern: false, kind: link.dataset.requestTrailKind, field: \'\' })' in fixture_script, fixture_script
     fixture_web = json.loads(request_at(fixture_root, '/api/request-trail?' + urllib.parse.urlencode({'id': 'checkout-17'})))
     assert fixture_web == fixture_trail_cli, (fixture_web, fixture_trail_cli)
     for event in fixture_web['events']:

@@ -2065,7 +2065,10 @@ fn run_request_trail(args: &[String]) -> Result<(), String> {
     if files.is_empty() {
         return Err("请求轨迹命令至少需要一个日志文件".to_string());
     }
-    if field.as_deref().is_some_and(|field| field.trim().is_empty()) {
+    if field
+        .as_deref()
+        .is_some_and(|field| field.trim().is_empty())
+    {
         return Err("--field 的字段名不能为空".to_string());
     }
     if field.is_some() && identifier_kind.is_some() {
