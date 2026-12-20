@@ -22,7 +22,10 @@ EXPECTED_FATAL_MESSAGES = [
     "worker startup failed after retries attempt 32",
     "worker startup failed after retries attempt 33",
 ]
-EMPTY_GROUPS_MESSAGE = "当前查询结果中没有可分组的 ERROR、FATAL 或 CRITICAL 日志"
+EMPTY_GROUPS_MESSAGE = (
+    "没有匹配当前条件的错误日志。请调整服务、级别或时间范围，"
+    "或重置分组条件；同时检查上方日志搜索条件。"
+)
 
 
 def fixture_hashes():
@@ -190,6 +193,14 @@ def run_smoke(binary, screenshots_dir):
                 "首次出现 api.jsonl · 第 2 行 2026-12-10 10:00:00Z",
                 "first ERROR location",
             )
+            last_location = page.locator("#error-group-list .error-group-card").first.locator(
+                ".error-group-last-location"
+            )
+            assert_equal(
+                " ".join(last_location.inner_text().split()),
+                "最近出现 worker.jsonl · 第 4 行 2026-12-10 10:11:00Z",
+                "most recent ERROR location",
+            )
 
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.locator('section[aria-label="错误日志分组筛选"]').screenshot(path=str(group_screenshot))
@@ -286,9 +297,9 @@ def run_smoke(binary, screenshots_dir):
             target_card.locator(".log-row").click()
             raw_line = FIXTURES[0].read_text(encoding="utf-8").splitlines()[4]
             target_card.locator(".context-content").get_by_text(raw_line, exact=True).wait_for(timeout=10_000)
-            line_number = target_card.locator(".context-line.current .context-number").inner_text()
-            assert_equal(line_number, "5", "expanded context source line number")
-            context_raw = target_card.locator(".context-line.current .context-raw").inner_text()
+            line_number = target_card.locator(".result-context-line.is-match .result-context-number").inner_text()
+            assert_equal(line_number, "第 5 行", "expanded context source line number")
+            context_raw = target_card.locator(".result-context-line.is-match .result-context-raw").inner_text()
             assert_equal(context_raw, raw_line, "expanded original log line")
             restored_card_top = target_card.bounding_box()["y"]
             if abs(restored_card_top - target_card_top) > 2:
@@ -314,6 +325,7 @@ def run_smoke(binary, screenshots_dir):
         print(f"Started: {shlex.join(command)}")
         print("PASS: all-source error groups and their counts match the fixtures")
         print("PASS: the most frequent ERROR first appeared in api.jsonl line 2")
+        print("PASS: the most frequent ERROR last appeared in worker.jsonl line 4")
         print("PASS: expanding the group exposes the original JSONL line and its context")
         print("PASS: source, group, and timestamp filters return the expected locations")
         print("PASS: the ordinary result card opens its original line without shifting position")

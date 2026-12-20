@@ -570,8 +570,10 @@ fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
             let (error_type, _) = error_type_and_body(first);
             let services = distinct_services(&group.entries);
             let service = (services.len() == 1).then(|| services[0].clone());
-            let first_timestamp = timestamp_extreme(&group.entries, true);
-            let last_timestamp = timestamp_extreme(&group.entries, false);
+            let first_timestamp_entry = timestamp_extreme_entry(&group.entries, true);
+            let last_timestamp_entry = timestamp_extreme_entry(&group.entries, false);
+            let first_source_entry = first_timestamp_entry.unwrap_or(first);
+            let last_source_entry = last_timestamp_entry.unwrap_or(last);
             ErrorGroup {
                 level,
                 error_type,
@@ -582,14 +584,14 @@ fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
                 count: group.entries.len(),
                 first_id: first.id,
                 last_id: last.id,
-                first_timestamp,
-                last_timestamp,
+                first_timestamp: first_timestamp_entry.and_then(|entry| entry.timestamp.clone()),
+                last_timestamp: last_timestamp_entry.and_then(|entry| entry.timestamp.clone()),
                 service,
                 services,
-                first_source: first.source.clone(),
-                first_line_number: first.line_number,
-                last_source: last.source.clone(),
-                last_line_number: last.line_number,
+                first_source: first_source_entry.source.clone(),
+                first_line_number: first_source_entry.line_number,
+                last_source: last_source_entry.source.clone(),
+                last_line_number: last_source_entry.line_number,
                 entries: group.entries,
             }
         })
@@ -606,18 +608,23 @@ fn build_error_groups(entries: &[LogEntry]) -> Vec<ErrorGroup> {
 }
 
 fn timestamp_extreme(entries: &[LogEntry], earliest: bool) -> Option<String> {
+    timestamp_extreme_entry(entries, earliest).and_then(|entry| entry.timestamp.clone())
+}
+
+fn timestamp_extreme_entry(entries: &[LogEntry], earliest: bool) -> Option<&LogEntry> {
     let timestamps = entries.iter().filter_map(|entry| {
         entry
             .timestamp
             .as_deref()
-            .and_then(|timestamp| parse_timestamp(timestamp).map(|instant| (instant, timestamp)))
+            .and_then(parse_timestamp)
+            .map(|instant| (instant, entry))
     });
     let selected = if earliest {
         timestamps.min_by(|(left, _), (right, _)| left.total_cmp(right))
     } else {
         timestamps.max_by(|(left, _), (right, _)| left.total_cmp(right))
     };
-    selected.map(|(_, timestamp)| timestamp.to_string())
+    selected.map(|(_, entry)| entry)
 }
 
 fn matches_error_filter(entry: &LogEntry, filter: &ErrorGroupFilter) -> bool {
@@ -942,6 +949,121 @@ mod tests {
             groups[0].last_timestamp.as_deref(),
             Some("2026-12-14T10:00:05Z")
         );
+    }
+
+    #[test]
+    fn group_locations_follow_timestamp_extrema_across_sources() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "invalid.log",
+            11,
+            r#"{"timestamp":"invalid","level":"ERROR","msg":"connection failed request_id=one"}"#,
+        );
+        store.append_line(
+            "latest.log",
+            23,
+            r#"{"timestamp":"2026-12-14T10:00:05Z","level":"ERROR","msg":"connection failed request_id=two"}"#,
+        );
+        store.append_line(
+            "earliest.log",
+            37,
+            r#"{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","msg":"connection failed request_id=three"}"#,
+        );
+        store.append_line(
+            "missing.log",
+            49,
+            r#"{"level":"ERROR","msg":"connection failed request_id=four"}"#,
+        );
+        let entries = store.entries.iter().rev().cloned().collect::<Vec<_>>();
+
+        let groups = error_groups(&entries, None);
+
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        assert_eq!(group.first_id, 0);
+        assert_eq!(group.last_id, 3);
+        assert_eq!(
+            group.first_timestamp.as_deref(),
+            Some("2026-12-14T10:00:00Z")
+        );
+        assert_eq!(group.first_source, "earliest.log");
+        assert_eq!(group.first_line_number, 37);
+        assert_eq!(
+            group.last_timestamp.as_deref(),
+            Some("2026-12-14T10:00:05Z")
+        );
+        assert_eq!(group.last_source, "latest.log");
+        assert_eq!(group.last_line_number, 23);
+        assert_eq!(
+            group
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2, 3]
+        );
+    }
+
+    #[test]
+    fn group_locations_fall_back_to_id_extrema_without_valid_timestamps() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "first.log",
+            11,
+            r#"{"level":"ERROR","msg":"connection failed request_id=one"}"#,
+        );
+        store.append_line(
+            "last.log",
+            23,
+            r#"{"timestamp":"invalid","level":"ERROR","msg":"connection failed request_id=two"}"#,
+        );
+        let entries = store.entries.iter().rev().cloned().collect::<Vec<_>>();
+
+        let groups = error_groups(&entries, None);
+
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        assert_eq!(group.first_id, 0);
+        assert_eq!(group.last_id, 1);
+        assert_eq!(group.first_timestamp, None);
+        assert_eq!(group.last_timestamp, None);
+        assert_eq!(group.first_source, "first.log");
+        assert_eq!(group.first_line_number, 11);
+        assert_eq!(group.last_source, "last.log");
+        assert_eq!(group.last_line_number, 23);
+    }
+
+    #[test]
+    fn equal_timestamp_locations_use_first_and_last_ids() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "first.log",
+            11,
+            r#"{"timestamp":"2026-12-14T10:00:00Z","level":"ERROR","msg":"connection failed request_id=one"}"#,
+        );
+        store.append_line(
+            "last.log",
+            23,
+            r#"{"timestamp":"2026-12-14T11:00:00+01:00","level":"ERROR","msg":"connection failed request_id=two"}"#,
+        );
+        let entries = store.entries.iter().rev().cloned().collect::<Vec<_>>();
+
+        let groups = error_groups(&entries, None);
+
+        assert_eq!(groups.len(), 1);
+        let group = &groups[0];
+        assert_eq!(
+            group.first_timestamp.as_deref(),
+            Some("2026-12-14T10:00:00Z")
+        );
+        assert_eq!(group.first_source, "first.log");
+        assert_eq!(group.first_line_number, 11);
+        assert_eq!(
+            group.last_timestamp.as_deref(),
+            Some("2026-12-14T11:00:00+01:00")
+        );
+        assert_eq!(group.last_source, "last.log");
+        assert_eq!(group.last_line_number, 23);
     }
 
     #[test]

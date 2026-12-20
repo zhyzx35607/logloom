@@ -1,0 +1,36 @@
+本地 CI 工作流验证记录
+日期：2026-12-20（UTC）
+工作流：.github/workflows/ci.yml
+执行说明：按工作流中的原命令逐项执行；清除本机预设的 CARGO_TARGET_DIR，确保 target/release/logloom 指向本次构建产物。
+
+[PASS] cargo fmt --check
+[PASS] cargo test
+[PASS] cargo clippy -- -D warnings
+[PASS] cargo build --release
+[PASS] python3 scripts/smoke_error_clusters.py --bin target/release/logloom
+[PASS] python3 scripts/smoke_error_diff.py --bin target/release/logloom
+[PASS] python3 scripts/smoke_request_trace.py target/release/logloom
+[PASS] python3 scripts/smoke_log_incident_brief.py target/release/logloom
+[PASS] python3 scripts/smoke_log_field_filter.py target/release/logloom
+[PASS] bash scripts/smoke_error_context_view.sh target/release/logloom
+[PASS] bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
+[PASS] python3 scripts/smoke_log_query_recovery.py target/release/logloom
+[PASS] sh scripts/smoke_error_timeline.sh target/release/logloom
+[PASS] bash scripts/smoke_field_stats.sh target/release/logloom
+[PASS] python3 scripts/smoke_live_log_follow.py target/release/logloom
+[PASS] bash scripts/smoke_log_bookmarks.sh
+[PASS] bash scripts/smoke_request_timeline.sh
+[PASS] bash scripts/smoke_event_timeline.sh
+[PASS] python3 scripts/smoke_log_context.py target/release/logloom
+[PASS] bash scripts/smoke_result_context.sh
+[PASS] bash scripts/smoke_filtered_log_export.sh
+[PASS] bash scripts/smoke_log_range_export.sh target/release/logloom
+[PASS] python3 scripts/smoke_time_window_context.py --bin target/release/logloom
+[PASS] python3 scripts/smoke_filtered_log_csv_export.py target/release/logloom
+[PASS] python3 scripts/smoke_error_summary.py target/release/logloom
+[PASS] bash scripts/smoke_log_filter_report.sh target/release/logloom
+[PASS] bash scripts/smoke_error_trend_report.sh target/release/logloom
+[PASS] python3 scripts/smoke_error_time_peaks.py --binary target/release/logloom
+[PASS] bash tests/e2e.sh target/release/logloom
+
+结果：29/29 条工作流命令通过，无失败项。

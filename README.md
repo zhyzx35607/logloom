@@ -6,7 +6,7 @@ Logloom 是一个本地优先的日志排查工作台，帮助开发者在发布
 | --- | --- |
 | 发布后的错误相较发布前有什么变化？ | [`error-log-compare`：比较两份日志](#发布前后错误日志对比) |
 | 同一批日志中，两个时间段的错误有什么变化？ | [`error-window-compare`：比较两个时间窗口](#错误日志时间段比较) |
-| 一份或多份日志中有哪些重复错误？ | [`error-summary`：错误分组摘要](#错误分组摘要) |
+| 一份或多份日志中有哪些重复错误？ | [`error-clusters` 归并重复异常](#错误分组摘要) |
 | 哪些分钟或五分钟窗口出现了错误高峰？ | [`peaks`：统计错误高峰](#错误高峰) |
 | 某条错误或某个请求究竟发生了什么？ | [`trace`、`context`：请求、堆栈和上下文排查](#请求堆栈和上下文排查) |
 
@@ -81,6 +81,13 @@ cargo build --release --locked
 ```
 
 结果应包含“新增 1，消失 1，次数增加 1，次数减少 1，未变化 1”。[发布前后错误日志对比](#发布前后错误日志对比)说明了分组规则、完整预期结果和 JSON 报告导出方式。首次构建可能需要下载依赖，后续运行对比不需要网络。
+
+查看多份日志中的重复异常时，可使用 `error-clusters`。下列样例共 5 组、16 条错误日志，出现最多的是数据库连接池错误，共 12 次。[错误分组摘要](#错误分组摘要)
+
+```sh
+./target/release/logloom error-clusters \
+  examples/error_groups/api.jsonl examples/error_groups/worker.jsonl
+```
 
 若要打开网页工作台，可继续运行以下命令；程序会载入三个样例日志并在终端打印本机访问地址：
 
@@ -337,6 +344,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `context` | 按来源文件和行号查看前后文 |
 | `diagnostic-export` | 生成带上下文的 Markdown 诊断报告 |
 | `export` | 按筛选条件生成 JSONL 或 CSV |
+| `error-clusters`、`错误归并` | 归并多份日志的重复异常，显示出现次数、首次及最近出现的时间和原始位置 |
 | `error-summary` | 按规范化错误消息汇总多份日志，并输出 JSON、Markdown 或 HTML 报告 |
 | `saved-searches` | 列出或执行已保存搜索 |
 | `bookmarks` | 查询已保存的排查线索 |
@@ -483,7 +491,30 @@ logloom follow --file ./app.log --file ./worker.log --query timeout --level ERRO
 
 ## 错误分组摘要
 
-`error-summary` 合并多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录，按级别、规范化错误类型和规范化消息正文分组，即 `(level, normalized_type, normalized_body)`；不同级别不会合并。请求编号等易变化的值会归一化。未加 `--share` 的 JSON 保留原有结构、完整 `entries` 和原文，Markdown 也保留原始记录；需要分享时，使用 `--format json --share` 或始终脱敏的 `--format html`。
+`error-clusters`（中文别名 `错误归并`）将多份日志中的 `ERROR`、`FATAL` 和 `CRITICAL` 记录按级别、规范化错误类型和规范化消息正文分组。归一化会处理请求编号等易变化的值。终端表格按出现次数从高到低排列，显示级别、规范化消息、首次与最近出现的时间及对应的 `来源文件:行号`。组内时间均无法解析时，位置按读取顺序确定。
+
+在仓库根目录运行以下命令可查看跨文件的连接池错误，并按级别与包含边界的时间范围筛选。
+
+```sh
+logloom error-clusters examples/error_groups/api.jsonl examples/error_groups/worker.jsonl
+
+logloom 错误归并 examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
+  --level ERROR --from '2026-12-10T10:00:00Z' --to '2026-12-10T10:10:00Z'
+```
+
+第一条命令得到 5 组、16 条错误日志。数据库连接池错误出现 12 次，首次位于 `api.jsonl:2`，最近一次位于 `worker.jsonl:4`。第二条命令得到同一组的 11 条记录，筛选后的最近位置为 `worker.jsonl:3`。
+
+从仓库根目录一键验证归并结果。脚本使用 Cargo 构建当前代码，检查分组计数、首次和最近位置，以及中文别名的空结果提示。
+
+```sh
+python3 scripts/smoke_error_clusters.py
+```
+
+可用 `--bin target/release/logloom` 验证已构建的可执行文件。
+
+### 分组报告
+
+`error-clusters` 默认使用 `--format text`，也可选用 JSON、Markdown 或 HTML 报告。`error-summary` 使用相同的分组规则，调用时需显式指定 `--format json|markdown|html`。
 
 ```sh
 logloom error-summary examples/error_groups/api.jsonl examples/error_groups/worker.jsonl \
@@ -509,8 +540,8 @@ logloom error-summary ./app.jsonl --service api \
 | `--from <时间>`、`--to <时间>` | 按包含边界限定时间范围 |
 | `--level <级别>` | 只保留指定级别，例如 `ERROR` |
 | `--service <服务>` | 按 JSON 中的 `service` 或 `service.name` 字段筛选 |
-| `--format json\|markdown\|html` | 选择 JSON、Markdown 或 HTML 报告格式 |
-| `--share` | 将 JSON 改为脱敏共享报告；HTML 无需此项，与 Markdown 组合时报错 |
+| `--format text\|json\|markdown\|html` | 选择文本表格或报告格式。`text` 适用于 `error-clusters` 和 `错误归并` |
+| `--share` | 将 JSON 改为脱敏共享报告；HTML 无需此项，与 `text` 或 Markdown 组合时报错 |
 | `--output <路径>` | 可选；指定报告文件，省略时输出到标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
 
@@ -520,23 +551,29 @@ logloom error-summary ./app.jsonl --service api \
 
 无匹配时仍会生成零计数报告：JSON 的 `groups` 为空，HTML 和 Markdown 显示没有匹配错误的空状态。省略 `--output` 时，所选格式内容直接写到标准输出，便于管道处理。
 
-从仓库根目录启动网页工作台并载入同一组样例：
+### 网页工作台与 API
+
+从仓库根目录启动网页工作台并载入同一组样例。
 
 ```sh
 logloom ./examples/error_groups/api.jsonl ./examples/error_groups/worker.jsonl
 ```
 
-浏览器打开终端打印的本机地址后，在结果区的“错误日志”面板操作：
+在浏览器中打开终端打印的本机地址，进入结果区的“重复异常归并”面板。
 
 - 按需填写服务、错误级别、开始时间和结束时间，再点击“筛选错误分组”。服务精确匹配 `service` 或 `service.name`；错误级别可选全部、`ERROR`、`FATAL` 或 `CRITICAL`；时间输入使用浏览器本地时区，结束时间不能早于开始时间。
 - 查看“当前分组条件”和“命中 N 组、M 条错误日志”。分组专用条件还会叠加上方日志搜索的关键词、级别、来源、时间和字段筛选；点击“重置分组条件”只清空分组专用条件，不清除上方搜索条件。
-- 展开分组查看原始记录的来源、行号和内容；点击“查看前后原文”打开上下文，点击“筛选此组”将日志结果限制为该错误组。网页内的原文查看不等同于脱敏报告。
+- 每组显示出现次数和首次、最近出现的时间及位置。展开分组可查看原始记录的来源、行号和内容。点击“查看前后原文”打开上下文，点击“筛选此组”将日志结果限制为该错误组。
 - 点击“下载 JSON 报告”或“下载 HTML 报告”，按当前已应用的条件导出脱敏共享报告，分别保存为 `logloom-error-groups.json` 或 `logloom-error-groups.html`。下载不包含完整原始记录；加载或导出过程中按钮暂时禁用。
 - 没有匹配错误时显示零组、零条和空状态提示，可调整服务、级别或时间范围，或重置分组条件并检查上方搜索条件。零命中也能下载报告，用于记录此次筛选结果。
 
-本机工作台的错误分组 API 也支持独立的服务、级别和时间筛选。`/api/error-groups` 返回分组数 `total_groups`、错误条目数 `total_entries`、筛选条件和各组原始记录，不能当作脱敏导出使用；`/api/error-groups/report` 始终导出脱敏共享 JSON 或 HTML 报告，不需要 CLI 的 `--share` 参数。报告接口接受 `format=json|html`（默认 JSON）以及 `group_service`、`group_level`、`group_from`、`group_to` 参数，仍需遵循前述分享前人工检查的提醒。下面将匹配条件下的报告保存为 HTML；请将地址中的端口替换为工作台启动时打印的端口：
+`GET /api/error-groups` 返回 `total_groups`、`total_entries`、`filters` 和 `groups`。每组包含出现次数、首尾时间和位置，以及原始记录 `entries`。`GET /api/error-groups/report` 导出脱敏共享报告，接受 `format=json|html`，默认输出 JSON。两个接口都接受 `group_service`、`group_level`、`group_from` 和 `group_to`。
+
+将以下命令中的 `8080` 替换为终端打印的端口。第一条查询与命令行筛选示例相同的 1 组、11 条错误日志，第二条将相同条件下的 HTML 报告保存到本地。
 
 ```sh
+curl 'http://127.0.0.1:8080/api/error-groups?group_level=ERROR&group_from=2026-12-10T10%3A00%3A00Z&group_to=2026-12-10T10%3A10%3A00Z'
+
 curl -o ./error-groups.html \
   'http://127.0.0.1:8080/api/error-groups/report?format=html&group_level=ERROR&group_from=2026-12-10T10%3A00%3A00Z&group_to=2026-12-10T10%3A10%3A00Z'
 ```
@@ -1297,6 +1334,7 @@ cargo fmt --check
 cargo test
 cargo clippy -- -D warnings
 cargo build --release
+python3 scripts/smoke_error_clusters.py --bin target/release/logloom
 python3 scripts/smoke_error_diff.py --bin target/release/logloom
 python3 scripts/smoke_request_trace.py target/release/logloom
 python3 scripts/smoke_log_incident_brief.py target/release/logloom

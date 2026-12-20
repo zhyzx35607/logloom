@@ -175,7 +175,7 @@
               <div id="exception-summary-list" class="exception-summary-list" aria-live="polite"><span class="exception-summary-empty">正在识别异常堆栈…</span></div>
             </section>
             <section class="exception-summary-panel" aria-label="错误日志分组筛选">
-              <div class="exception-summary-heading"><strong>错误日志分组</strong><span>按 ERROR、FATAL、CRITICAL 消息模式归一化分组</span><button id="clear-error-group-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
+              <div class="exception-summary-heading error-group-heading"><strong>重复异常归并</strong><span>按 ERROR、FATAL、CRITICAL 级别、异常类型和消息模式归并；展开查看每条原文与来源行号</span><button id="clear-error-group-filter" class="quiet-action" type="button" hidden>清除筛选</button></div>
               <form id="error-group-form" class="error-group-form">
                 <label class="filter-control"><span>服务</span><input id="error-group-service" type="text" placeholder="service 或 service.name，精确匹配" /></label>
                 <label class="filter-control"><span>错误级别</span><select id="error-group-level"><option value="">全部错误级别</option><option value="ERROR">ERROR</option><option value="FATAL">FATAL</option><option value="CRITICAL">CRITICAL</option></select></label>
