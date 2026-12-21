@@ -1425,6 +1425,16 @@ python3 scripts/smoke_logloom_ci_recovery.py
 LOGLOOM_BIN=/path/to/logloom python3 scripts/smoke_logloom_ci_recovery.py
 ```
 
+### 验证关键词检索与上下文恢复
+
+以下烟测使用临时日志启动正式命令行程序，分别检查错误关键词命中、无匹配提示、命中行前后文、原始来源与行号，并确认输入日志字节未改变。脚本会在缺少发布版程序时自动构建：
+
+```sh
+python3 scripts/smoke_logloom_search_ci_recovery.py
+```
+
+运行日志会逐项打印实际执行的命令、退出码和完整标准输出，便于复核真实 CLI 返回的内容。
+
 ### 验证筛选命中上下文
 
 已安装 Python Playwright 和 Chromium 时，从仓库根目录运行以下命令，验证 CLI 和网页中的匹配行及前后文：
