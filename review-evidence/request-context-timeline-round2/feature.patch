@@ -1,0 +1,54 @@
+diff --git a/scripts/smoke_request_context_timeline.py b/scripts/smoke_request_context_timeline.py
+index e6948dd902d73d9d43451993bdad4610f7c37f40..1a47f795944ce8c9dc8ea7a9be8726920baddea8 100644
+--- a/scripts/smoke_request_context_timeline.py
++++ b/scripts/smoke_request_context_timeline.py
+@@ -51,0 +52,4 @@ def log(message: str, smoke_log) -> None:
++def markdown_escape(value: str) -> str:
++    return re.sub(r"([\\`*_{}\[\]()#+\-.!|>])", r"\\\1", value)
++
++
+@@ -380 +384,4 @@ def verify_browser(
+-                if f"- 来源：{source}" not in section or f"- 原始行号：{line_number}" not in section:
++                if (
++                    f"- 来源：{markdown_escape(source)}" not in section
++                    or f"- 原始行号：{line_number}" not in section
++                ):
+diff --git a/src/request_timeline/mod.rs b/src/request_timeline/mod.rs
+index 0a6b3c2319740949e72bb74f3f24d2ecf67a1c10..ffd04d51f2fc39c482b0b74d225d5957a361ac16 100644
+--- a/src/request_timeline/mod.rs
++++ b/src/request_timeline/mod.rs
+@@ -155 +155 @@ pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -
+-        .filter(|(_, entry)| extract_request_identifiers(entry).contains(identifier))
++        .filter(|(_, entry)| json_has_request_identifier(&entry.raw, identifier))
+@@ -194,0 +195,31 @@ pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -
++fn json_has_request_identifier(raw: &str, identifier: &RequestIdentifier) -> bool {
++    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
++        return false;
++    };
++    json_value_has_request_identifier(&value, identifier)
++}
++
++fn json_value_has_request_identifier(
++    value: &serde_json::Value,
++    identifier: &RequestIdentifier,
++) -> bool {
++    match value {
++        serde_json::Value::Object(object) => object.iter().any(|(key, value)| {
++            let matching_key = match identifier.kind {
++                RequestIdentifierKind::RequestId => key == "request_id",
++                RequestIdentifierKind::TraceId => key == "trace_id",
++            };
++            let matching_value = match value {
++                serde_json::Value::String(value) => value == &identifier.value,
++                serde_json::Value::Number(value) => value.to_string() == identifier.value,
++                _ => false,
++            };
++            (matching_key && matching_value) || json_value_has_request_identifier(value, identifier)
++        }),
++        serde_json::Value::Array(values) => values
++            .iter()
++            .any(|value| json_value_has_request_identifier(value, identifier)),
++        _ => false,
++    }
++}
++
