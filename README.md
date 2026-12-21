@@ -1390,6 +1390,7 @@ python3 scripts/smoke_log_field_filter.py target/release/logloom
 bash scripts/smoke_error_context_view.sh target/release/logloom
 bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
 python3 scripts/smoke_log_query_recovery.py target/release/logloom
+python3 scripts/smoke_logloom_search_ci_recovery.py
 sh scripts/smoke_error_timeline.sh target/release/logloom
 bash scripts/smoke_field_stats.sh target/release/logloom
 python3 scripts/smoke_live_log_follow.py target/release/logloom
