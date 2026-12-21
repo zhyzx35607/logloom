@@ -14,8 +14,6 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: 2
-      TMPDIR: ${{ runner.temp }}
-      PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -80,6 +78,9 @@ jobs:
       - name: 错误高峰统计端到端冒烟验证
         run: python3 scripts/smoke_error_time_peaks.py --binary target/release/logloom
       - name: 准备错误频次浏览器冒烟依赖
+        env:
+          TMPDIR: ${{ runner.temp }}
+          PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
         run: |
           python3 -m venv "$TMPDIR/error-frequency-venv"
           "$TMPDIR/error-frequency-venv/bin/python" -m pip install playwright==1.65.3
@@ -87,6 +88,8 @@ jobs:
           CHROME_PATH="$(command -v google-chrome)"
           echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$CHROME_PATH" >> "$GITHUB_ENV"
       - name: 错误频次真实二进制与浏览器冒烟验证
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: python3 scripts/smoke_logloom_error_frequency.py --binary target/release/logloom --artifact-dir "$TMPDIR/error-frequency-evidence"
       - name: 端到端冒烟验证
         run: bash tests/e2e.sh target/release/logloom

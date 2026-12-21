@@ -2883,11 +2883,9 @@ mod tests {
     #[test]
     fn error_timeline_applies_structured_field_search_before_aggregation() {
         let store = error_store();
-        let timeline = filtered_error_timeline(
-            &store,
-            &query(&[("field", "OWNER"), ("value", "REEN")]),
-        )
-        .unwrap();
+        let timeline =
+            filtered_error_timeline(&store, &query(&[("field", "OWNER"), ("value", "REEN")]))
+                .unwrap();
 
         assert_eq!(timeline.matched_count, 4);
         assert_eq!(timeline.timestamped_count, 3);
@@ -2903,11 +2901,9 @@ mod tests {
         );
         assert_eq!(timeline.untimestamped_records[0].line_number, 3);
 
-        let timeline = filtered_error_timeline(
-            &store,
-            &query(&[("field", "owner"), ("value", "missing")]),
-        )
-        .unwrap();
+        let timeline =
+            filtered_error_timeline(&store, &query(&[("field", "owner"), ("value", "missing")]))
+                .unwrap();
         assert_eq!(timeline.matched_count, 0);
         assert!(timeline.buckets.is_empty());
         assert!(timeline.untimestamped_records.is_empty());
@@ -2923,8 +2919,7 @@ mod tests {
         assert_eq!(timeline.buckets[0].records[0].line_number, 1);
         assert_eq!(timeline.untimestamped_count, 0);
 
-        let timeline =
-            filtered_error_timeline(&store, &query(&[("level", "fatal")])).unwrap();
+        let timeline = filtered_error_timeline(&store, &query(&[("level", "fatal")])).unwrap();
         assert_eq!(timeline.matched_count, 1);
         assert_eq!(timeline.buckets[0].records[0].line_number, 4);
         assert_eq!(timeline.buckets[0].records[0].level, "FATAL");
