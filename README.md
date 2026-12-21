@@ -744,12 +744,7 @@ logloom 错误趋势 examples/error_groups/api.jsonl examples/error_groups/worke
 
 时间桶统一按 UTC 边界对齐，使用左闭右开的 `[start, end)` 区间：起点上的错误属于当前桶，终点上的错误属于下一个桶。例如 `10:05:00Z` 的错误不计入 `[10:00:00Z, 10:05:00Z)`。CLI 只列出至少包含一条错误的桶，不输出没有错误的分钟；结果按错误数降序排列，错误数相同时按桶起点升序排列。每个桶保留首条错误的来源路径和原始行号，便于回查原文。
 
-```text
-cargo run --locked -- peaks --granularity 1m <日志文件>...
-cargo run --locked -- peaks --granularity 5m <日志文件>...
-```
-
-下面使用仓库中的固定 JSONL 样例，分别查看 1 分钟和 5 分钟错误高峰。样例共有 11 行，其中 10 条错误包含 8 条有效时间记录、1 条无效时间记录和 1 条缺失时间记录；另有 1 条 `INFO` 不计入错误。样例覆盖分钟和五分钟边界、跨多个分钟的错误及没有错误的间隔。
+从仓库根目录运行以下命令，可以分别查看 1 分钟和 5 分钟错误高峰。样例共有 11 行，其中 10 条错误包含 8 条有效时间记录、1 条无效时间记录和 1 条缺失时间记录；另有 1 条 `INFO` 不计入错误。样例覆盖分钟和五分钟边界、跨多个分钟的错误及没有错误的间隔。
 
 ```sh
 cargo run --locked -- peaks --granularity 1m examples/error_frequency/peaks.jsonl
@@ -764,12 +759,12 @@ cargo run --locked -- peaks --granularity 5m examples/error_frequency/peaks.json
 无有效时间错误记录：2
 统计时区：UTC
 错误高峰（1m）：
-2026-12-19T10:00:00Z | 2 条 | 首条来源：examples/error_frequency/peaks.jsonl:1
+2026-12-19T10:00:00Z | 3 条 | 首条来源：examples/error_frequency/peaks.jsonl:1
   时间区间：[2026-12-19T10:00:00Z, 2026-12-19T10:01:00Z)
-2026-12-19T10:01:00Z | 2 条 | 首条来源：examples/error_frequency/peaks.jsonl:3
-  时间区间：[2026-12-19T10:01:00Z, 2026-12-19T10:02:00Z)
 2026-12-19T10:05:00Z | 2 条 | 首条来源：examples/error_frequency/peaks.jsonl:6
   时间区间：[2026-12-19T10:05:00Z, 2026-12-19T10:06:00Z)
+2026-12-19T10:01:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:4
+  时间区间：[2026-12-19T10:01:00Z, 2026-12-19T10:02:00Z)
 2026-12-19T10:06:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:8
   时间区间：[2026-12-19T10:06:00Z, 2026-12-19T10:07:00Z)
 2026-12-19T10:10:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:9
@@ -798,7 +793,7 @@ cargo run --locked -- peaks --granularity 5m examples/error_frequency/peaks.json
 cargo run --locked -- examples/error_frequency/peaks.jsonl --no-open
 ```
 
-在“错误频次”中切换 1 分钟或 5 分钟粒度；统计沿用主检索已有的关键词、级别、时间、来源和字段过滤，点击时间桶查看结果时也保留这些过滤。以未加过滤的样例为例，点击 1 分钟的 `[10:05, 10:06)` 桶应显示原文件第 6、7 行，点击 5 分钟的 `[10:05, 10:10)` 桶应显示第 6、7、8 行；每条结果都能核对原文、来源 `examples/error_frequency/peaks.jsonl` 和原始行号。以上时间均为 `2026-12-19` UTC。
+“错误频次”面板通过 `#error-frequency-granularity` 下拉控件切换 `1m` 或 `5m`。页面使用 `GET /api/error-frequency?granularity=1m` 请求 `ErrorPeaks` JSON，其中包含统计粒度、错误记录总数、有效和无效时间记录数，以及每个桶的起点、条数、首条来源和行号。统计沿用主检索已有的关键词、级别、时间、来源和字段筛选。点击时间桶会按左闭右开边界请求 `/api/search`，并保留这些筛选。以未加过滤的样例为例，点击 1 分钟的 `[10:05, 10:06)` 桶应显示原文件第 6、7 行，点击 5 分钟的 `[10:05, 10:10)` 桶应显示第 6、7、8 行；每条结果都能核对原文、来源 `examples/error_frequency/peaks.jsonl` 和原始行号。以上时间均为 `2026-12-19` UTC。
 
 已安装 Python Playwright 和 Chromium 时，可从仓库根目录复跑浏览器冒烟验证：
 

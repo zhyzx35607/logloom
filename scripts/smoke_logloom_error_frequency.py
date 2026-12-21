@@ -23,8 +23,8 @@ FIXTURE = ROOT / "examples/error_frequency/peaks.jsonl"
 FIXTURE_SOURCE = "examples/error_frequency/peaks.jsonl"
 EXPECTED_BUCKETS = {
     "1m": [
-        ("2026-12-19T10:00:00Z", 2),
-        ("2026-12-19T10:01:00Z", 2),
+        ("2026-12-19T10:00:00Z", 3),
+        ("2026-12-19T10:01:00Z", 1),
         ("2026-12-19T10:05:00Z", 2),
         ("2026-12-19T10:06:00Z", 1),
         ("2026-12-19T10:10:00Z", 1),
@@ -35,7 +35,7 @@ EXPECTED_BUCKETS = {
         ("2026-12-19T10:10:00Z", 1),
     ],
 }
-EXPECTED_FIRST_LINES = {"1m": [1, 3, 6, 8, 9], "5m": [1, 6, 9]}
+EXPECTED_FIRST_LINES = {"1m": [1, 4, 6, 8, 9], "5m": [1, 6, 9]}
 LOCAL_ADDRESS = re.compile(
     r"(?<![\w.])(?:https?://)?(?:127(?:\.\d{1,3}){3}|localhost|\[::1\]|::1)"
     r"(?::\d+)?(?![\w.])",
@@ -130,20 +130,23 @@ def verify_cli(binary: Path, environment: dict[str, str], timeout: float, messag
                 r"^(\S+) \| (\d+) 条 \| 首条来源：(.+):(\d+)$", result.stdout, re.MULTILINE
             )
         ]
-        expected_rows = [
+        chronological_rows = [
             (start, count, FIXTURE_SOURCE, line_number)
             for (start, count), line_number in zip(expected, EXPECTED_FIRST_LINES[granularity])
         ]
+        expected_rows = sorted(chronological_rows, key=lambda row: (-row[1], timestamp_seconds(row[0])))
         if actual != expected_rows:
             raise AssertionError(f"{granularity} CLI 桶或来源行号错误：{actual!r}，预期 {expected_rows!r}")
         width = 60 if granularity == "1m" else 300
         expected_intervals = [
             f"  时间区间：[{start}, {utc_timestamp(timestamp_seconds(start) + width)})"
-            for start, _ in expected
+            for start, _, _, _ in expected_rows
         ]
         actual_intervals = [line for line in result.stdout.splitlines() if line.startswith("  时间区间：")]
         if actual_intervals != expected_intervals:
             raise AssertionError(f"{granularity} CLI UTC 半开区间错误：{actual_intervals!r}")
+        if granularity == "1m" and sum(count == max(count for _, count in expected) for _, count in expected) != 1:
+            raise AssertionError("1m 样例应有唯一错误峰值桶")
         record(messages, f"通过：{granularity} 正式 CLI 的计数、非空桶、UTC 半开区间和首条来源行号。")
 
 
@@ -420,7 +423,8 @@ def run_browser(base_url: str, artifacts: Path, timeout: float, messages: list[s
                 animations="disabled",
             )
             for granularity, start, expected_lines in (
-                ("1m", "2026-12-19T10:01:00Z", [3, 4]),
+                ("1m", "2026-12-19T10:00:00Z", [1, 2, 3]),
+                ("1m", "2026-12-19T10:01:00Z", [4]),
                 ("5m", "2026-12-19T10:00:00Z", [1, 2, 3, 4]),
                 ("5m", "2026-12-19T10:10:00Z", [9]),
             ):

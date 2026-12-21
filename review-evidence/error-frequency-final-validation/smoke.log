@@ -1,0 +1,442 @@
+错误频次真实 CLI + 服务 + Chromium 冒烟验证；所有时间均为 UTC。
+书签、已保存搜索与原始服务日志均隔离在系统临时目录，不写入证据目录。
+实际 CLI 命令：<工作区>/target/release/logloom peaks --granularity 1m examples/error_frequency/peaks.jsonl
+--- CLI stdout（完整输出）---
+错误记录总数：10
+有效时间错误记录：8
+无有效时间错误记录：2
+统计时区：UTC
+错误高峰（1m）：
+2026-12-19T10:00:00Z | 3 条 | 首条来源：examples/error_frequency/peaks.jsonl:1
+  时间区间：[2026-12-19T10:00:00Z, 2026-12-19T10:01:00Z)
+2026-12-19T10:05:00Z | 2 条 | 首条来源：examples/error_frequency/peaks.jsonl:6
+  时间区间：[2026-12-19T10:05:00Z, 2026-12-19T10:06:00Z)
+2026-12-19T10:01:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:4
+  时间区间：[2026-12-19T10:01:00Z, 2026-12-19T10:02:00Z)
+2026-12-19T10:06:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:8
+  时间区间：[2026-12-19T10:06:00Z, 2026-12-19T10:07:00Z)
+2026-12-19T10:10:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:9
+  时间区间：[2026-12-19T10:10:00Z, 2026-12-19T10:11:00Z)
+--- CLI stderr（完整输出）---
+
+CLI 退出码：0
+通过：1m 正式 CLI 的计数、非空桶、UTC 半开区间和首条来源行号。
+实际 CLI 命令：<工作区>/target/release/logloom peaks --granularity 5m examples/error_frequency/peaks.jsonl
+--- CLI stdout（完整输出）---
+错误记录总数：10
+有效时间错误记录：8
+无有效时间错误记录：2
+统计时区：UTC
+错误高峰（5m）：
+2026-12-19T10:00:00Z | 4 条 | 首条来源：examples/error_frequency/peaks.jsonl:1
+  时间区间：[2026-12-19T10:00:00Z, 2026-12-19T10:05:00Z)
+2026-12-19T10:05:00Z | 3 条 | 首条来源：examples/error_frequency/peaks.jsonl:6
+  时间区间：[2026-12-19T10:05:00Z, 2026-12-19T10:10:00Z)
+2026-12-19T10:10:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:9
+  时间区间：[2026-12-19T10:10:00Z, 2026-12-19T10:15:00Z)
+--- CLI stderr（完整输出）---
+
+CLI 退出码：0
+通过：5m 正式 CLI 的计数、非空桶、UTC 半开区间和首条来源行号。
+实际服务命令：<工作区>/target/release/logloom examples/error_frequency/peaks.jsonl --no-open
+真实服务已就绪：<本地地址>
+浏览器：复用已有 Chromium（chrome），不安装、不下载。
+清理：浏览器上下文及 Chromium 已关闭。
+浏览器检查：console.error=1，pageerror=0，HTTP 5xx=0。
+Failed to load resource: the server responded with a status of 404 (Not Found) ({'url': '<本地地址>/favicon.ico', 'line': 0, 'column': 0, 'lineNumber': 0, 'columnNumber': 0})
+失败：AssertionError: Locator expected to be visible
+Actual value: None
+Error: element(s) not found 
+Call log:
+  - Expect "to_be_visible" locator("#error-frequency-granularity") with timeout 5000ms
+  - waiting for locator("#error-frequency-granularity")
+
+Aria snapshot:
+- complementary "日志导航":
+  - link "Logloom 首页":
+    - /url: /
+    - strong: logloom
+    - text: 本地日志工作台
+  - navigation "工作区页面":
+    - button "日志分析"
+    - button "事件时间线"
+    - button "错误时间线"
+    - button "时间窗口上下文"
+    - button "日志对比"
+    - button "排查线索 0"
+  - text: 当前日志 1
+  - list:
+    - listitem "examples/error_frequency/peaks.jsonl": ▤ examples/error_frequency/peaks.jsonl 11
+  - text: 异常关键词
+  - button "error7"
+  - button "failed1"
+  - button "fatal2"
+  - text: 最近打开
+  - button "清除"
+  - list:
+    - listitem "examples/error_frequency/peaks.jsonl": ↗examples/error_frequency/peaks.jsonl
+  - text: 日志仅在本机处理
+- main:
+  - text: 工作区 /
+  - strong: 日志分析
+  - text: 本地会话 更新于 15:40:43 LOG INVESTIGATION
+  - heading "日志分析" [level=1]
+  - paragraph: 已载入 11 条日志，覆盖 1 个文件
+  - button "事件时间线"
+  - button "错误时间线"
+  - button "排查线索"
+  - button "日志对比"
+  - button "导出 JSONL"
+  - button "导出 CSV"
+  - button "下载诊断摘录"
+  - button "开始实时追踪"
+  - button "暂停" [disabled]
+  - region "搜索与筛选":
+    - searchbox "搜索日志内容"
+    - text: Enter 级别
+    - combobox "级别":
+      - option "全部级别" [selected]
+      - option "CRITICAL (2)"
+      - option "ERROR (6)"
+      - option "FATAL (2)"
+      - option "INFO (1)"
+    - text: 开始时间
+    - textbox "开始时间"
+    - text: 结束时间
+    - textbox "结束时间"
+    - text: 结构化字段
+    - textbox "结构化字段":
+      - /placeholder: 如 service
+    - text: 字段值
+    - textbox "字段值":
+      - /placeholder: 输入匹配值
+    - text: 来源
+    - combobox "来源":
+      - option "全部来源" [selected]
+      - option "examples/error_frequency/peaks.jsonl"
+    - button "重置筛选"
+    - strong: 导出窗口
+    - text: 导出当前筛选的全部命中及前后文，不受分页影响 摘录保留原文，未自动脱敏，分享前请检查敏感信息。 前文
+    - spinbutton "前文 行": "5"
+    - text: 行 后文
+    - spinbutton "后文 行": "5"
+    - text: 行
+    - region "已保存的搜索":
+      - strong: 常用搜索
+      - button "保存当前搜索"
+      - status
+      - text: 还没有保存的搜索
+  - region "日志时间分布":
+    - strong: 日志时间轴
+    - text: 柱高表示日志量，红色表示异常；概览覆盖当前关键词、级别、来源和字段条件下的全部时段 粒度
+    - combobox "时间轴粒度":
+      - option "自动" [selected]
+      - option "分钟"
+      - option "小时"
+    - button "查看未识别时间戳 2"
+    - paragraph: 实际粒度：分钟（自动） · 有时间戳 9 条 · 异常 9 条 · 未识别 2 条（无时间戳 1 条，解析失败 1 条） · 本地时区：UTC；时间桶含起点、不含终点
+    - group "按时间段分布的日志条数":
+      - button "2026/12/19 10:00:00 至 2026/12/19 10:01:00（含起点、不含终点）：3 条日志，异常 3 条": 总 3 异常 3
+      - button "2026/12/19 10:01:00 至 2026/12/19 10:02:00（含起点、不含终点）：1 条日志，异常 1 条": 总 1 异常 1
+      - button "2026/12/19 10:02:00 至 2026/12/19 10:03:00（含起点、不含终点）：1 条日志，异常 1 条": 总 1 异常 1
+      - button "2026/12/19 10:03:00 至 2026/12/19 10:04:00（含起点、不含终点）：0 条日志，异常 0 条" [disabled]: 总 0 异常 0
+      - button "2026/12/19 10:04:00 至 2026/12/19 10:05:00（含起点、不含终点）：0 条日志，异常 0 条" [disabled]: 总 0 异常 0
+      - button "2026/12/19 10:05:00 至 2026/12/19 10:06:00（含起点、不含终点）：2 条日志，异常 2 条": 总 2 异常 2
+      - button "2026/12/19 10:06:00 至 2026/12/19 10:07:00（含起点、不含终点）：1 条日志，异常 1 条": 总 1 异常 1
+      - button "2026/12/19 10:07:00 至 2026/12/19 10:08:00（含起点、不含终点）：0 条日志，异常 0 条" [disabled]: 总 0 异常 0
+      - button "2026/12/19 10:08:00 至 2026/12/19 10:09:00（含起点、不含终点）：0 条日志，异常 0 条" [disabled]: 总 0 异常 0
+      - button "2026/12/19 10:09:00 至 2026/12/19 10:10:00（含起点、不含终点）：0 条日志，异常 0 条" [disabled]: 总 0 异常 0
+      - button "2026/12/19 10:10:00 至 2026/12/19 10:11:00（含起点、不含终点）：1 条日志，异常 1 条": 总 1 异常 1
+    - text: 其他日志 异常日志 2026/12/19 10:00:00 2026/12/19 10:11:00
+    - paragraph: 点击任一有日志的柱状区间，可在保留其他筛选的同时查看该时段日志并跳转到异常上下文。
+  - region "日志级别统计与异常峰值":
+    - strong: 级别统计与异常峰值
+    - text: 11 条日志 · 全部来源 · 统计不受关键词、级别和字段筛选影响
+    - button "CRITICAL 2 条日志 · 查看首条":
+      - text: CRITICAL
+      - strong: "2"
+      - text: 条日志 · 查看首条
+    - button "ERROR 6 条日志 · 查看首条":
+      - text: ERROR
+      - strong: "6"
+      - text: 条日志 · 查看首条
+    - button "FATAL 2 条日志 · 查看首条":
+      - text: FATAL
+      - strong: "2"
+      - text: 条日志 · 查看首条
+    - button "INFO 1 条日志 · 查看首条":
+      - text: INFO
+      - strong: "1"
+      - text: 条日志 · 查看首条
+    - strong: 时间段峰值
+    - text: 点击保留已有筛选并定位原始日志；未选择级别时使用峰值主导级别
+    - button "保留现有筛选，查看 2026/12/19 10:00:05 至 2026/12/19 10:00:54（含起点、不含终点） 的峰值日志并展开上下文":
+      - text: 峰值 1 2026/12/19 10:00:05 至 2026/12/19 10:00:54（含起点、不含终点）
+      - strong: "2"
+      - text: 条 ERROR ERROR 2 查看峰值上下文 ↗
+    - button "保留现有筛选，查看 2026/12/19 10:00:54 至 2026/12/19 10:01:44（含起点、不含终点） 的峰值日志并展开上下文":
+      - text: 峰值 2 2026/12/19 10:00:54 至 2026/12/19 10:01:44（含起点、不含终点）
+      - strong: "2"
+      - text: 条 FATAL ERROR 1 · FATAL 1 查看峰值上下文 ↗
+    - button "保留现有筛选，查看 2026/12/19 10:01:44 至 2026/12/19 10:02:33（含起点、不含终点） 的峰值日志并展开上下文":
+      - text: 峰值 3 2026/12/19 10:01:44 至 2026/12/19 10:02:33（含起点、不含终点）
+      - strong: "1"
+      - text: 条 INFO INFO 1 查看峰值上下文 ↗
+    - button "保留现有筛选，查看 2026/12/19 10:04:12 至 2026/12/19 10:05:02（含起点、不含终点） 的峰值日志并展开上下文":
+      - text: 峰值 4 2026/12/19 10:04:12 至 2026/12/19 10:05:02（含起点、不含终点）
+      - strong: "1"
+      - text: 条 ERROR ERROR 1 查看峰值上下文 ↗
+    - button "保留现有筛选，查看 2026/12/19 10:05:02 至 2026/12/19 10:05:52（含起点、不含终点） 的峰值日志并展开上下文":
+      - text: 峰值 5 2026/12/19 10:05:02 至 2026/12/19 10:05:52（含起点、不含终点）
+      - strong: "1"
+      - text: 条 CRITICAL CRITICAL 1 查看峰值上下文 ↗
+    - button "保留现有筛选，查看 2026/12/19 10:05:52 至 2026/12/19 10:06:41（含起点、不含终点） 的峰值日志并展开上下文":
+      - text: 峰值 6 2026/12/19 10:05:52 至 2026/12/19 10:06:41（含起点、不含终点）
+      - strong: "1"
+      - text: 条 ERROR ERROR 1 查看峰值上下文 ↗
+  - region "结构化字段值统计，支持 JSON 与 key=value":
+    - strong: 字段值分布
+    - text: 统计不受关键词、级别和字段值筛选影响
+    - button "导出 JSON" [disabled]
+    - button "导出 CSV" [disabled]
+    - status: 输入结构化字段名称以查看值分布（支持 JSON 与 key=value）。
+  - region "日志搜索结果":
+    - strong: "11"
+    - text: 条匹配日志 显示 1–11 条
+    - checkbox "跟随最新" [checked]
+    - text: 跟随最新 / 聚焦搜索
+    - region "异常堆栈摘要筛选":
+      - strong: 异常堆栈
+      - text: 按异常摘要筛选，查看每次发生位置 当前日志中没有识别到 Python 或 Java 异常堆栈
+    - region "错误日志分组筛选":
+      - strong: 重复异常归并
+      - text: 按 ERROR、FATAL、CRITICAL 级别、异常类型和消息模式归并；展开查看每条原文与来源行号 服务
+      - textbox "服务":
+        - /placeholder: service 或 service.name，精确匹配
+      - text: 错误级别
+      - combobox "错误级别":
+        - option "全部错误级别" [selected]
+        - option "ERROR"
+        - option "FATAL"
+        - option "CRITICAL"
+      - text: 开始时间
+      - textbox "开始时间"
+      - text: 结束时间
+      - textbox "结束时间"
+      - button "筛选错误分组"
+      - button "重置分组条件"
+      - button "下载 JSON 报告"
+      - button "下载 HTML 报告"
+      - paragraph: 当前分组条件：不限服务、错误级别和时间；同时应用上方日志搜索条件。
+      - status: 命中 10 组、10 条错误日志
+      - article:
+        - button "CRITICAL database timeout without timestamp 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 11 行
+        - time: 时间未知
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 11 行
+        - time: 时间未知
+      - article:
+        - button "CRITICAL database unavailable 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 7 行
+        - time: 2026-12-19 10:05:50Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 7 行
+        - time: 2026-12-19 10:05:50Z
+      - article:
+        - button "ERROR database timeout after five-minute boundary 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 6 行
+        - time: 2026-12-19 10:05:00Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 6 行
+        - time: 2026-12-19 10:05:00Z
+      - article:
+        - button "ERROR database timeout after minute boundary 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 8 行
+        - time: 2026-12-19 10:06:10Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 8 行
+        - time: 2026-12-19 10:06:10Z
+      - article:
+        - button "ERROR database timeout one 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 1 行
+        - time: 2026-12-19 10:00:05Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 1 行
+        - time: 2026-12-19 10:00:05Z
+      - article:
+        - button "ERROR database timeout three 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 3 行
+        - time: 2026-12-19 10:00:59Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 3 行
+        - time: 2026-12-19 10:00:59Z
+      - article:
+        - button "ERROR database timeout two 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 2 行
+        - time: 2026-12-19 10:00:35Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 2 行
+        - time: 2026-12-19 10:00:35Z
+      - article:
+        - button "ERROR database timeout with invalid timestamp 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 10 行
+        - time: 时间未知
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 10 行
+        - time: 时间未知
+      - article:
+        - button "FATAL database connection lost 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 4 行
+        - time: 2026-12-19 10:01:00Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 4 行
+        - time: 2026-12-19 10:01:00Z
+      - article:
+        - button "FATAL database recovery failed 1 次"
+        - button "筛选此组"
+        - text: 首次出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 9 行
+        - time: 2026-12-19 10:10:00Z
+        - text: 最近出现
+        - strong: examples/error_frequency/peaks.jsonl · 第 9 行
+        - time: 2026-12-19 10:10:00Z
+      - region "完整错误消息排行":
+        - strong: 错误消息排行
+        - text: 按完整消息精确统计，数字等动态内容保持不变
+        - status: 命中 10 条完整消息、10 条错误日志
+        - article:
+          - button "第 1 名 database connection lost 1 次"
+          - text: 首次出现：2026-12-19 10:01:00Z 最近出现：2026-12-19 10:01:00Z
+        - article:
+          - button "第 2 名 database recovery failed 1 次"
+          - text: 首次出现：2026-12-19 10:10:00Z 最近出现：2026-12-19 10:10:00Z
+        - article:
+          - button "第 3 名 database timeout after five-minute boundary 1 次"
+          - text: 首次出现：2026-12-19 10:05:00Z 最近出现：2026-12-19 10:05:00Z
+        - article:
+          - button "第 4 名 database timeout after minute boundary 1 次"
+          - text: 首次出现：2026-12-19 10:06:10Z 最近出现：2026-12-19 10:06:10Z
+        - article:
+          - button "第 5 名 database timeout one 1 次"
+          - text: 首次出现：2026-12-19 10:00:05Z 最近出现：2026-12-19 10:00:05Z
+        - article:
+          - button "第 6 名 database timeout three 1 次"
+          - text: 首次出现：2026-12-19 10:00:59Z 最近出现：2026-12-19 10:00:59Z
+        - article:
+          - button "第 7 名 database timeout two 1 次"
+          - text: 首次出现：2026-12-19 10:00:35Z 最近出现：2026-12-19 10:00:35Z
+        - article:
+          - button "第 8 名 database timeout with invalid timestamp 1 次"
+          - text: 首次出现：未解析 最近出现：未解析
+        - article:
+          - button "第 9 名 database timeout without timestamp 1 次"
+          - text: 首次出现：未解析 最近出现：未解析
+        - article:
+          - button "第 10 名 database unavailable 1 次"
+          - text: 首次出现：2026-12-19 10:05:50Z 最近出现：2026-12-19 10:05:50Z
+      - region "错误日志时间段比较":
+        - strong: 比较两个时间段
+        - text: 时间范围按闭区间统计，同级别且归一化消息一致时视为同一错误指纹
+        - group "左侧时间段":
+          - text: 左侧时间段 开始时间
+          - textbox "开始时间"
+          - text: 结束时间
+          - textbox "结束时间"
+        - group "右侧时间段":
+          - text: 右侧时间段 开始时间
+          - textbox "开始时间"
+          - text: 结束时间
+          - textbox "结束时间"
+        - button "比较错误日志"
+        - status: 请选择两侧的开始和结束时间。
+    - group: 按请求编号查看跨文件轨迹
+    - article:
+      - button "查看 ERROR 日志前后文":
+        - text: "ERROR database timeout one 2026-12-19 10:00:05Z · examples/error_frequency/peaks.jsonl #1 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 ERROR 日志前后文":
+        - text: "ERROR database timeout two 2026-12-19 10:00:35Z · examples/error_frequency/peaks.jsonl #2 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 ERROR 日志前后文":
+        - text: "ERROR database timeout three 2026-12-19 10:00:59Z · examples/error_frequency/peaks.jsonl #3 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 FATAL 日志前后文":
+        - text: "FATAL database connection lost 2026-12-19 10:01:00Z · examples/error_frequency/peaks.jsonl #4 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 INFO 日志前后文":
+        - text: "INFO request accepted between error buckets 2026-12-19 10:02:15Z · examples/error_frequency/peaks.jsonl #5"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 ERROR 日志前后文":
+        - text: "ERROR database timeout after five-minute boundary 2026-12-19 10:05:00Z · examples/error_frequency/peaks.jsonl #6 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 CRITICAL 日志前后文":
+        - text: "CRITICAL database unavailable 2026-12-19 10:05:50Z · examples/error_frequency/peaks.jsonl #7 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 ERROR 日志前后文":
+        - text: "ERROR database timeout after minute boundary 2026-12-19 10:06:10Z · examples/error_frequency/peaks.jsonl #8 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 FATAL 日志前后文":
+        - text: "FATAL database recovery failed 2026-12-19 10:10:00Z · examples/error_frequency/peaks.jsonl #9 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 ERROR 日志前后文":
+        - text: "ERROR database timeout with invalid timestamp not-a-time · examples/error_frequency/peaks.jsonl #10 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+    - article:
+      - button "查看 CRITICAL 日志前后文":
+        - text: "CRITICAL database timeout without timestamp · examples/error_frequency/peaks.jsonl #11 此错误行未解析出 request_id 或 trace_id，无法打开请求上下文"
+        - button "收藏"
+        - button "备注"
+        - button "查看前后文": 查看前后文 ⌄
+  - text: Logloom · 本地索引，无需上传 11 条日志已建立索引
+清理：向真实 Logloom 服务发送 terminate。
+清理：服务已退出并回收，退出码 -15。
+完整服务输出已保存到 server.log，仅替换本地地址和绝对工作区路径。
+最终退出码：1；证据目录：<工作区>/review-evidence/error-frequency-final-validation

@@ -153,6 +153,21 @@
             </div>
           </section>
 
+          <section id="error-frequency-panel" class="error-frequency-panel" aria-label="错误日志频次">
+            <div class="error-frequency-heading">
+              <div><strong>错误日志频次</strong><span>按来源和时间范围统计 ERROR、FATAL、CRITICAL 等错误级别；不受关键词、级别和字段筛选影响</span></div>
+              <label class="error-frequency-granularity">粒度
+                <select id="error-frequency-granularity" aria-label="错误频次粒度">
+                  <option value="1m">每分钟</option>
+                  <option value="5m" selected>每五分钟</option>
+                </select>
+              </label>
+            </div>
+            <p id="error-frequency-summary" class="error-frequency-summary">正在统计错误日志频次…</p>
+            <div id="error-frequency-chart" class="error-frequency-chart" role="group" aria-label="按时间顺序排列的错误日志时间桶"></div>
+            <p id="error-frequency-status" class="error-frequency-status" role="status" aria-live="polite">正在读取错误频次…</p>
+          </section>
+
           <section id="field-stats-panel" class="field-stats-panel" aria-label="结构化字段值统计，支持 JSON 与 key=value">
             <div class="field-stats-heading">
               <div><strong>字段值分布</strong><span id="field-stats-summary">随上方字段名、来源和时间范围更新；不受关键词、级别和字段值筛选影响</span></div>
