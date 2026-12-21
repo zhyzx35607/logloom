@@ -6,7 +6,7 @@ use logloom::{
         render_error_group_export_html, ErrorGroupFilter, ErrorGroupReport,
         ErrorMessageRankingReport,
     },
-    error_timeline::{build_error_timeline, ErrorTimelineFilter},
+    error_timeline::{build_error_timeline, ErrorTimeline, ErrorTimelineFilter},
     event_timeline::{
         build_event_timeline, parse_window_seconds, render_event_timeline_markdown,
         EventTimelineFilter,
@@ -753,18 +753,8 @@ fn serve_request(mut request: Request, state: &SharedState) {
             respond(request, json_response(&timeline));
         }
         (Method::Get, "/api/error-timeline") => {
-            let filter = match error_timeline_filter(&query) {
-                Ok(filter) => filter,
-                Err(error) => {
-                    respond(
-                        request,
-                        Response::from_string(error).with_status_code(StatusCode(400)),
-                    );
-                    return;
-                }
-            };
             let state = state.read().unwrap();
-            match build_error_timeline(&state.store.entries, &filter) {
+            match filtered_error_timeline(&state.store, &query) {
                 Ok(timeline) => respond(request, json_response(&timeline)),
                 Err(error) => respond(
                     request,
@@ -2234,6 +2224,19 @@ fn event_timeline_filter(query: &HashMap<String, String>) -> Result<EventTimelin
     Ok(filter)
 }
 
+fn filtered_error_timeline(
+    store: &LogStore,
+    query: &HashMap<String, String>,
+) -> Result<ErrorTimeline, String> {
+    let filter = error_timeline_filter(query)?;
+    let entries = store
+        .search(&search_filter(query))
+        .into_iter()
+        .filter_map(|id| store.entries.get(id).cloned())
+        .collect::<Vec<_>>();
+    build_error_timeline(&entries, &filter)
+}
+
 fn error_timeline_filter(query: &HashMap<String, String>) -> Result<ErrorTimelineFilter, String> {
     let optional = |key: &str| query.get(key).filter(|value| !value.is_empty()).cloned();
     let window = query
@@ -2483,8 +2486,8 @@ fn open_browser(url: &str) {
 mod tests {
     use super::{
         acknowledge_tailer_events, context_results, event_aware_search, filtered_error_groups,
-        parse_options_from, search_result_matches_ids, tail_page, update_tailer_status, LogStore,
-        TailerStatus,
+        filtered_error_timeline, parse_options_from, search_result_matches_ids, tail_page,
+        update_tailer_status, LogStore, TailerStatus,
     };
     use logloom::{live_tail::TailStatus, SearchFilter};
     use std::collections::{HashMap, HashSet};
@@ -2853,5 +2856,163 @@ mod tests {
             (groups[0].count, groups[0].first_id, groups[0].last_id),
             (1, 3, 3)
         );
+    }
+
+    #[test]
+    fn error_timeline_applies_keyword_search_before_aggregation() {
+        let store = error_store();
+        let timeline =
+            filtered_error_timeline(&store, &query(&[("q", "VALUEERROR REQ-2")])).unwrap();
+
+        assert_eq!(timeline.matched_count, 1);
+        assert_eq!(timeline.timestamped_count, 1);
+        assert_eq!(timeline.untimestamped_count, 0);
+        assert_eq!(timeline.buckets.len(), 1);
+        assert_eq!(timeline.buckets[0].count, 1);
+        assert_eq!(timeline.buckets[0].records[0].source, "api.log");
+        assert_eq!(timeline.buckets[0].records[0].line_number, 2);
+        assert_eq!(timeline.buckets[0].records[0].raw, store.entries[1].raw);
+
+        let timeline =
+            filtered_error_timeline(&store, &query(&[("q", "no-matching-error")])).unwrap();
+        assert_eq!(timeline.matched_count, 0);
+        assert!(timeline.buckets.is_empty());
+        assert!(timeline.untimestamped_records.is_empty());
+    }
+
+    #[test]
+    fn error_timeline_applies_structured_field_search_before_aggregation() {
+        let store = error_store();
+        let timeline = filtered_error_timeline(
+            &store,
+            &query(&[("field", "OWNER"), ("value", "REEN")]),
+        )
+        .unwrap();
+
+        assert_eq!(timeline.matched_count, 4);
+        assert_eq!(timeline.timestamped_count, 3);
+        assert_eq!(timeline.untimestamped_count, 1);
+        assert_eq!(
+            timeline
+                .buckets
+                .iter()
+                .flat_map(|bucket| &bucket.records)
+                .map(|record| (record.source.as_str(), record.line_number))
+                .collect::<Vec<_>>(),
+            [("api.log", 2), ("worker.log", 1), ("api.log", 4)]
+        );
+        assert_eq!(timeline.untimestamped_records[0].line_number, 3);
+
+        let timeline = filtered_error_timeline(
+            &store,
+            &query(&[("field", "owner"), ("value", "missing")]),
+        )
+        .unwrap();
+        assert_eq!(timeline.matched_count, 0);
+        assert!(timeline.buckets.is_empty());
+        assert!(timeline.untimestamped_records.is_empty());
+    }
+
+    #[test]
+    fn error_timeline_applies_source_and_level_search_filters() {
+        let store = error_store();
+        let timeline =
+            filtered_error_timeline(&store, &query(&[("source", "worker.log")])).unwrap();
+        assert_eq!(timeline.matched_count, 1);
+        assert_eq!(timeline.buckets[0].records[0].source, "worker.log");
+        assert_eq!(timeline.buckets[0].records[0].line_number, 1);
+        assert_eq!(timeline.untimestamped_count, 0);
+
+        let timeline =
+            filtered_error_timeline(&store, &query(&[("level", "fatal")])).unwrap();
+        assert_eq!(timeline.matched_count, 1);
+        assert_eq!(timeline.buckets[0].records[0].line_number, 4);
+        assert_eq!(timeline.buckets[0].records[0].level, "FATAL");
+
+        let timeline = filtered_error_timeline(
+            &store,
+            &query(&[("source", "worker.log"), ("level", "fatal")]),
+        )
+        .unwrap();
+        assert_eq!(timeline.matched_count, 0);
+    }
+
+    #[test]
+    fn error_timeline_preserves_inclusive_time_search_boundaries() {
+        let store = error_store();
+        for bounds in [
+            query(&[
+                ("from", "2026-12-11T09:00:00Z"),
+                ("to", "2026-12-11T10:00:00Z"),
+            ]),
+            query(&[("from", "2026-12-11"), ("to", "2026-12-11")]),
+        ] {
+            let timeline = filtered_error_timeline(&store, &bounds).unwrap();
+            assert_eq!(timeline.matched_count, 2);
+            assert_eq!(timeline.timestamped_count, 2);
+            assert_eq!(timeline.untimestamped_count, 0);
+            assert_eq!(
+                timeline
+                    .buckets
+                    .iter()
+                    .flat_map(|bucket| &bucket.records)
+                    .map(|record| (record.source.as_str(), record.line_number))
+                    .collect::<Vec<_>>(),
+                [("api.log", 2), ("worker.log", 1)]
+            );
+        }
+
+        let timeline = filtered_error_timeline(
+            &store,
+            &query(&[
+                ("from", "2026-12-11T09:00:00Z"),
+                ("to", "2026-12-11T09:00:00Z"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(timeline.matched_count, 1);
+        assert_eq!(timeline.buckets[0].records[0].line_number, 2);
+    }
+
+    #[test]
+    fn error_timeline_preserves_service_filter_with_search_filters() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-11T09:00:00Z","level":"ERROR","service":"api","msg":"request failed","owner":"green"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2026-12-11T09:00:00Z","level":"ERROR","service":"worker","msg":"request failed","owner":"green"}"#,
+        );
+        let timeline = filtered_error_timeline(
+            &store,
+            &query(&[
+                ("service", " API "),
+                ("q", "request"),
+                ("field", "owner"),
+                ("value", "green"),
+            ]),
+        )
+        .unwrap();
+
+        assert_eq!(timeline.matched_count, 1);
+        assert_eq!(timeline.buckets[0].records[0].line_number, 1);
+        assert_eq!(timeline.buckets[0].records[0].raw, store.entries[0].raw);
+    }
+
+    #[test]
+    fn error_timeline_rejects_invalid_filter_parameters() {
+        let store = error_store();
+        for filters in [
+            query(&[("window", "0")]),
+            query(&[("from", "invalid")]),
+            query(&[("to", "invalid")]),
+            query(&[("from", "2026-12-12"), ("to", "2026-12-11")]),
+        ] {
+            assert!(filtered_error_timeline(&store, &filters).is_err());
+        }
     }
 }

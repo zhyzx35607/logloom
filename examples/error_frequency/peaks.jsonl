@@ -1,0 +1,11 @@
+{"timestamp":"2026-12-19T10:00:05Z","level":"ERROR","message":"database timeout one"}
+{"timestamp":"2026-12-19T10:00:35Z","level":"ERROR","message":"database timeout two"}
+{"timestamp":"2026-12-19T10:01:00Z","level":"ERROR","message":"database timeout three"}
+{"timestamp":"2026-12-19T10:01:45Z","level":"FATAL","message":"database connection lost"}
+{"timestamp":"2026-12-19T10:02:15Z","level":"INFO","message":"request accepted between error buckets"}
+{"timestamp":"2026-12-19T10:05:00Z","level":"ERROR","message":"database timeout after five-minute boundary"}
+{"timestamp":"2026-12-19T10:05:50Z","level":"CRITICAL","message":"database unavailable"}
+{"timestamp":"2026-12-19T10:06:10Z","level":"ERROR","message":"database timeout after minute boundary"}
+{"timestamp":"2026-12-19T10:10:00Z","level":"FATAL","message":"database recovery failed"}
+{"timestamp":"not-a-time","level":"ERROR","message":"database timeout with invalid timestamp"}
+{"level":"CRITICAL","message":"database timeout without timestamp"}

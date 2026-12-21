@@ -740,40 +740,77 @@ logloom 错误趋势 examples/error_groups/api.jsonl examples/error_groups/worke
 
 ## 错误高峰
 
-`peaks` 按固定的 1 分钟或 5 分钟窗口统计 `ERROR`、`FATAL` 和 `CRITICAL` 记录，显示错误记录总数、可解析时间戳的错误数、无有效时间戳的错误数，以及错误高峰桶中的记录数和首条来源行号。错误记录没有可解析时间时仍计入总数，但不会进入时间桶。时间桶按 UTC 边界对齐；结果可用于快速定位高峰，再用来源和行号查看原始日志。没有错误时会输出“未发现错误记录。”
+`peaks` 按固定的 1 分钟或 5 分钟窗口统计 `ERROR`、`FATAL` 和 `CRITICAL` 记录，显示错误记录总数、可解析时间戳的错误数、无有效时间戳的错误数，以及错误高峰桶中的记录数和首条来源行号。错误记录没有可解析时间时仍计入总数，但不会进入时间桶。没有错误时会输出“未发现错误记录。”
+
+时间桶统一按 UTC 边界对齐，使用左闭右开的 `[start, end)` 区间：起点上的错误属于当前桶，终点上的错误属于下一个桶。例如 `10:05:00Z` 的错误不计入 `[10:00:00Z, 10:05:00Z)`。CLI 只列出至少包含一条错误的桶，不输出没有错误的分钟；结果按错误数降序排列，错误数相同时按桶起点升序排列。每个桶保留首条错误的来源路径和原始行号，便于回查原文。
 
 ```text
 cargo run --locked -- peaks --granularity 1m <日志文件>...
 cargo run --locked -- peaks --granularity 5m <日志文件>...
 ```
 
-下面创建一份临时 JSONL 日志并统计 1 分钟错误高峰：
+下面使用仓库中的固定 JSONL 样例，分别查看 1 分钟和 5 分钟错误高峰。样例共有 11 行，其中 10 条错误包含 8 条有效时间记录、1 条无效时间记录和 1 条缺失时间记录；另有 1 条 `INFO` 不计入错误。样例覆盖分钟和五分钟边界、跨多个分钟的错误及没有错误的间隔。
 
 ```sh
-demo_file="$(mktemp "${TMPDIR:-/tmp}/logloom-peaks.XXXXXX")"
-trap 'unlink "$demo_file"' EXIT
-cat > "$demo_file" <<'EOF'
-{"timestamp":"2026-12-19T10:00:05Z","level":"ERROR","message":"database timeout one"}
-{"timestamp":"2026-12-19T10:00:20Z","level":"FATAL","message":"database timeout two"}
-{"timestamp":"2026-12-19T10:00:59Z","level":"ERROR","message":"database timeout three"}
-{"level":"ERROR","message":"database timeout without timestamp"}
-{"timestamp":"2026-12-19T10:00:30Z","level":"INFO","message":"request accepted"}
-EOF
-cargo run --locked -- peaks --granularity 1m "$demo_file"
-cargo run --locked -- peaks --granularity 5m "$demo_file"
+cargo run --locked -- peaks --granularity 1m examples/error_frequency/peaks.jsonl
+cargo run --locked -- peaks --granularity 5m examples/error_frequency/peaks.jsonl
 ```
 
-1 分钟命令的输出应包含以下内容；`<临时文件路径>` 会显示为本次运行创建的实际路径，首次运行时 Cargo 也可能先输出构建信息：
+1 分钟命令的输出如下；首次运行时 Cargo 也可能先输出构建信息：
 
 ```text
-错误记录总数：4
-有效时间错误记录：3
-无有效时间错误记录：1
+错误记录总数：10
+有效时间错误记录：8
+无有效时间错误记录：2
+统计时区：UTC
 错误高峰（1m）：
-2026-12-19T10:00:00Z | 3 条 | 首条来源：<临时文件路径>:1
+2026-12-19T10:00:00Z | 2 条 | 首条来源：examples/error_frequency/peaks.jsonl:1
+  时间区间：[2026-12-19T10:00:00Z, 2026-12-19T10:01:00Z)
+2026-12-19T10:01:00Z | 2 条 | 首条来源：examples/error_frequency/peaks.jsonl:3
+  时间区间：[2026-12-19T10:01:00Z, 2026-12-19T10:02:00Z)
+2026-12-19T10:05:00Z | 2 条 | 首条来源：examples/error_frequency/peaks.jsonl:6
+  时间区间：[2026-12-19T10:05:00Z, 2026-12-19T10:06:00Z)
+2026-12-19T10:06:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:8
+  时间区间：[2026-12-19T10:06:00Z, 2026-12-19T10:07:00Z)
+2026-12-19T10:10:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:9
+  时间区间：[2026-12-19T10:10:00Z, 2026-12-19T10:11:00Z)
 ```
 
-5 分钟命令也会得到 3 条高峰，时间桶为 `2026-12-19T10:00:00Z`。
+5 分钟命令的输出如下；`10:00` 至 `10:05` 的窗口包含 4 条错误，`10:05` 至 `10:10` 包含 3 条错误：
+
+```text
+错误记录总数：10
+有效时间错误记录：8
+无有效时间错误记录：2
+统计时区：UTC
+错误高峰（5m）：
+2026-12-19T10:00:00Z | 4 条 | 首条来源：examples/error_frequency/peaks.jsonl:1
+  时间区间：[2026-12-19T10:00:00Z, 2026-12-19T10:05:00Z)
+2026-12-19T10:05:00Z | 3 条 | 首条来源：examples/error_frequency/peaks.jsonl:6
+  时间区间：[2026-12-19T10:05:00Z, 2026-12-19T10:10:00Z)
+2026-12-19T10:10:00Z | 1 条 | 首条来源：examples/error_frequency/peaks.jsonl:9
+  时间区间：[2026-12-19T10:10:00Z, 2026-12-19T10:15:00Z)
+```
+
+网页操作路径为“主检索 → 错误频次 → 点击时间桶进入原文与来源行号”。从仓库根目录运行以下命令，再打开终端打印的本机地址：
+
+```sh
+cargo run --locked -- examples/error_frequency/peaks.jsonl --no-open
+```
+
+在“错误频次”中切换 1 分钟或 5 分钟粒度；统计沿用主检索已有的关键词、级别、时间、来源和字段过滤，点击时间桶查看结果时也保留这些过滤。以未加过滤的样例为例，点击 1 分钟的 `[10:05, 10:06)` 桶应显示原文件第 6、7 行，点击 5 分钟的 `[10:05, 10:10)` 桶应显示第 6、7、8 行；每条结果都能核对原文、来源 `examples/error_frequency/peaks.jsonl` 和原始行号。以上时间均为 `2026-12-19` UTC。
+
+已安装 Python Playwright 和 Chromium 时，可从仓库根目录复跑浏览器冒烟验证：
+
+```sh
+cargo build --locked && python3 scripts/smoke_logloom_error_frequency.py
+```
+
+脚本验证两种粒度、UTC 半开区间边界和点击后的原文及来源行号。默认截图和完整服务日志 `server.log` 保存在 `target/smoke/logloom-error-frequency/`；如需保存在 `artifacts/error_frequency/`，可使用以下命令：
+
+```sh
+python3 scripts/smoke_logloom_error_frequency.py --artifact-dir artifacts/error_frequency
+```
 
 ## 精确错误消息排行
 

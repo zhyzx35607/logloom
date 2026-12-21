@@ -2343,6 +2343,7 @@ fn render_error_peaks(peaks: &logloom::error_peaks::ErrorPeaks) -> String {
         "无有效时间错误记录：{}",
         peaks.untimestamped_error_count
     );
+    let _ = writeln!(output, "统计时区：UTC");
     if peaks.total_error_count == 0 {
         let _ = writeln!(output, "未发现错误记录。");
         return output;
@@ -2354,14 +2355,15 @@ fn render_error_peaks(peaks: &logloom::error_peaks::ErrorPeaks) -> String {
         return output;
     }
     for peak in &peaks.peaks {
+        let bucket_start = format_error_peak_timestamp(peak.bucket_start);
+        let bucket_end =
+            format_error_peak_timestamp(peak.bucket_start + peaks.granularity.seconds() as f64);
         let _ = writeln!(
             output,
-            "{} | {} 条 | 首条来源：{}:{}",
-            format_error_peak_timestamp(peak.bucket_start),
-            peak.count,
-            peak.first_source,
-            peak.first_line_number
+            "{bucket_start} | {} 条 | 首条来源：{}:{}",
+            peak.count, peak.first_source, peak.first_line_number
         );
+        let _ = writeln!(output, "  时间区间：[{bucket_start}, {bucket_end})");
     }
     output
 }
@@ -2807,9 +2809,11 @@ fn parse_error_peaks_options(args: &[String]) -> Result<ErrorPeaksOptions, Strin
 }
 
 fn print_error_peaks_help() {
-    println!(
-        "logloom peaks / 错误高峰 — 按分钟或五分钟统计错误高峰\n\n用法：\n  logloom peaks --granularity <1m|5m> <日志文件...>\n\n选项：\n  --granularity <粒度>  必填；1m 或 5m，窗口按 UTC 整点对齐\n  -h、--help           显示此帮助\n\n仅读取显式提供的本地文件，并统计 ERROR、FATAL 和 CRITICAL。缺少或无效时间戳的错误仍计入错误总数，但不进入时间桶。\n\n示例：\n  logloom peaks --granularity 1m ./api.jsonl ./worker.jsonl\n  logloom peaks --granularity 5m ./api.jsonl ./worker.jsonl"
-    );
+    println!("{}", error_peaks_help());
+}
+
+fn error_peaks_help() -> &'static str {
+    "logloom peaks / 错误高峰 — 按分钟或五分钟统计错误高峰\n\n用法：\n  logloom peaks --granularity <1m|5m> <日志文件...>\n\n选项：\n  --granularity、--粒度 <粒度>  必填；1m 或 5m，窗口按 UTC 整点对齐\n  -h、--help                  显示此帮助\n\n时间桶使用左闭右开的半开区间 [start, end)，包含起始时刻，不包含结束时刻。\n\n仅读取显式提供的本地文件，并统计 ERROR、FATAL 和 CRITICAL。缺少或无效时间戳的错误仍计入错误总数，但不进入时间桶。\n\n示例：\n  logloom peaks --granularity 1m ./api.jsonl ./worker.jsonl\n  logloom peaks --粒度 5m ./api.jsonl ./worker.jsonl"
 }
 
 fn parse_error_trend_options(args: &[String]) -> Result<ErrorTrendOptions, String> {
@@ -5578,7 +5582,7 @@ fn print_help() {
 mod tests {
     use super::{
         error_context_matches, error_events_from_store, error_log_comparison_notice,
-        error_log_comparison_side_notice, error_log_source_locations,
+        error_log_comparison_side_notice, error_log_source_locations, error_peaks_help,
         filtered_error_message_ranking_report, format_error_timeline_timestamp,
         is_markdown_request_timeline_invocation, parse_diagnostic_export_options,
         parse_error_context_options, parse_error_events_options,
@@ -6789,11 +6793,91 @@ mod tests {
         let rendered = render_error_peaks(&peaks);
 
         assert!(rendered.starts_with(
-            "错误记录总数：3\n有效时间错误记录：3\n无有效时间错误记录：0\n错误高峰（5m）：\n"
+            "错误记录总数：3\n有效时间错误记录：3\n无有效时间错误记录：0\n统计时区：UTC\n错误高峰（5m）：\n"
         ));
         assert!(rendered.contains(
-            "2024-01-01T00:00:00Z | 2 条 | 首条来源：api.log:3\n2024-01-01T00:05:00Z | 1 条 | 首条来源：later.log:7\n"
+            "2024-01-01T00:00:00Z | 2 条 | 首条来源：api.log:3\n  时间区间：[2024-01-01T00:00:00Z, 2024-01-01T00:05:00Z)\n2024-01-01T00:05:00Z | 1 条 | 首条来源：later.log:7\n  时间区间：[2024-01-01T00:05:00Z, 2024-01-01T00:10:00Z)\n"
         ));
+
+        let bucket_pattern = regex::Regex::new(
+            r"(?P<timestamp>\S+)\s+\|\s+(?P<count>\d+) 条\s+\|\s+首条来源：(?P<source>.+):(?P<line>\d+)",
+        )
+        .unwrap();
+        let bucket_rows: Vec<_> = rendered
+            .lines()
+            .filter_map(|line| bucket_pattern.captures(line))
+            .map(|captures| {
+                [
+                    captures.name("timestamp").unwrap().as_str(),
+                    captures.name("count").unwrap().as_str(),
+                    captures.name("source").unwrap().as_str(),
+                    captures.name("line").unwrap().as_str(),
+                ]
+            })
+            .collect();
+        assert_eq!(
+            bucket_rows,
+            [
+                ["2024-01-01T00:00:00Z", "2", "api.log", "3"],
+                ["2024-01-01T00:05:00Z", "1", "later.log", "7"],
+            ]
+        );
+    }
+
+    #[test]
+    fn error_peaks_render_one_minute_intervals_across_utc_midnight() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2024-01-02T07:59:59+08:00","level":"ERROR","message":"before midnight"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2024-01-02T08:00:00+08:00","level":"ERROR","message":"at midnight"}"#,
+        );
+
+        let peaks = build_error_peaks(&store.entries, ErrorPeakGranularity::OneMinute);
+        let rendered = render_error_peaks(&peaks);
+
+        assert!(rendered.contains("统计时区：UTC\n错误高峰（1m）：\n"));
+        assert!(rendered.contains(
+            "2024-01-01T23:59:00Z | 1 条 | 首条来源：api.log:1\n  时间区间：[2024-01-01T23:59:00Z, 2024-01-02T00:00:00Z)\n2024-01-02T00:00:00Z | 1 条 | 首条来源：api.log:2\n  时间区间：[2024-01-02T00:00:00Z, 2024-01-02T00:01:00Z)\n"
+        ));
+    }
+
+    #[test]
+    fn error_peaks_empty_results_keep_timezone_without_intervals() {
+        let mut store = LogStore::new();
+        for (line, expected_message) in [
+            (None, "未发现错误记录。"),
+            (
+                Some(r#"{"level":"ERROR","message":"missing timestamp"}"#),
+                "没有可解析时间戳的错误记录。",
+            ),
+        ] {
+            if let Some(line) = line {
+                store.append_line("api.log", 1, line);
+            }
+            let peaks = build_error_peaks(&store.entries, ErrorPeakGranularity::OneMinute);
+            let rendered = render_error_peaks(&peaks);
+
+            assert!(rendered.contains("统计时区：UTC\n"));
+            assert!(rendered.contains(expected_message));
+            assert!(!rendered.contains("时间区间："));
+        }
+    }
+
+    #[test]
+    fn error_peaks_help_documents_granularity_alias_and_half_open_intervals() {
+        let help = error_peaks_help();
+
+        assert!(help.contains("--granularity、--粒度 <粒度>"));
+        assert!(help.contains("窗口按 UTC 整点对齐"));
+        assert!(help.contains("半开区间 [start, end)"));
+        assert!(help.contains("包含起始时刻，不包含结束时刻"));
+        assert!(help.contains("logloom peaks --粒度 5m"));
     }
 
     #[test]
