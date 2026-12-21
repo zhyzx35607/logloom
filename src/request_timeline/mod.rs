@@ -152,7 +152,7 @@ pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -
         .entries
         .iter()
         .enumerate()
-        .filter(|(_, entry)| extract_request_identifiers(entry).contains(identifier))
+        .filter(|(_, entry)| json_has_request_identifier(&entry.raw, identifier))
         .map(|(position, entry)| RequestContextEntry {
             position,
             entry_id: entry.id,
@@ -189,6 +189,37 @@ pub fn build_request_context(store: &LogStore, identifier: &RequestIdentifier) -
             RequestContextSortOrder::SourceLine
         },
         entries,
+    }
+}
+
+fn json_has_request_identifier(raw: &str, identifier: &RequestIdentifier) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
+    json_value_has_request_identifier(&value, identifier)
+}
+
+fn json_value_has_request_identifier(
+    value: &serde_json::Value,
+    identifier: &RequestIdentifier,
+) -> bool {
+    match value {
+        serde_json::Value::Object(object) => object.iter().any(|(key, value)| {
+            let matching_key = match identifier.kind {
+                RequestIdentifierKind::RequestId => key == "request_id",
+                RequestIdentifierKind::TraceId => key == "trace_id",
+            };
+            let matching_value = match value {
+                serde_json::Value::String(value) => value == &identifier.value,
+                serde_json::Value::Number(value) => value.to_string() == identifier.value,
+                _ => false,
+            };
+            (matching_key && matching_value) || json_value_has_request_identifier(value, identifier)
+        }),
+        serde_json::Value::Array(values) => values
+            .iter()
+            .any(|value| json_value_has_request_identifier(value, identifier)),
+        _ => false,
     }
 }
 

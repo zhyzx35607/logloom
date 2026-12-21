@@ -1,0 +1,6 @@
+{"timestamp": "2026-12-21T10:00:04Z", "level": "INFO", "request_id": "smokeReqContext2026122117", "service": "gateway", "message": "API_LATE_MARKER"}
+{"timestamp": "2026-12-21T10:00:02Z", "level": "INFO", "request_id": "smokeReqContext2026122117", "service": "gateway", "message": "API_TIED_MARKER"}
+{"level": "WARN", "request_id": "smokeReqContext2026122117", "service": "gateway", "message": "UNDATED_MARKER"}
+{"timestamp": "2026-12-21T10:00:09Z", "level": "ERROR", "request_id": "smokeReqContext2026122117", "service": "gateway", "message": "REQUEST_CONTEXT_ANCHOR diagnostic target"}
+{"timestamp": "2026-12-21T10:00:10Z", "level": "ERROR", "service": "gateway", "message": "ERROR_WITHOUT_REQUEST_ID_MARKER"}
+{"timestamp": "2026-12-21T10:00:05Z", "level": "INFO", "request_id": "smokeReqContext20261221170", "service": "gateway", "message": "NEAR_ID_MARKER must stay separate"}

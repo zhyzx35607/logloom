@@ -49,6 +49,10 @@ def log(message: str, smoke_log) -> None:
     smoke_log.flush()
 
 
+def markdown_escape(value: str) -> str:
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|>])", r"\\\1", value)
+
+
 def target_directory() -> Path:
     configured = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
     return configured if configured.is_absolute() else ROOT / configured
@@ -377,7 +381,10 @@ def verify_browser(
                 if heading not in markdown:
                     raise AssertionError(f"request-context Markdown is missing record {index}")
                 section = markdown.split(heading, 1)[1].split("\n## 记录 ", 1)[0]
-                if f"- 来源：{source}" not in section or f"- 原始行号：{line_number}" not in section:
+                if (
+                    f"- 来源：{markdown_escape(source)}" not in section
+                    or f"- 原始行号：{line_number}" not in section
+                ):
                     raise AssertionError(f"request-context Markdown lacks location {source}:{line_number}")
                 if raw not in section or markdown.count(raw) != 1:
                     raise AssertionError(f"request-context Markdown does not contain exactly one copy of {source}:{line_number}")

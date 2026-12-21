@@ -1,0 +1,4 @@
+$ cargo build --release --locked --bin logloom
+    Finished `release` profile [optimized] target(s) in 0.60s
+
+Build exit code: 0

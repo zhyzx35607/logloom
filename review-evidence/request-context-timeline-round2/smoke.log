@@ -1,0 +1,12 @@
+[2026-12-21T07:16:25Z] Evidence directory: /data/factory-workspaces/auto-20261221-logloom-request-context-timeline/review-evidence/request-context-timeline-round2
+[2026-12-21T07:16:25Z] Created api.jsonl, worker.jsonl, and unloaded.jsonl with UTF-8 synthetic records.
+[2026-12-21T07:16:25Z] Building the release binary with cargo build --release --locked --bin logloom.
+[2026-12-21T07:16:26Z] Release binary: /data/factory-tmp/auto-20261221-logloom-request-context-timeline/cargo-target/release/logloom
+[2026-12-21T07:16:26Z] Local service started at http://127.0.0.1:41839 with only api.jsonl and worker.jsonl.
+[2026-12-21T07:16:51Z] Browser verified exact cross-file matches, tied timestamp order, undated row, and excluded rows.
+[2026-12-21T07:16:52Z] Downloaded UTF-8 request context 请求上下文-smokeReqContext2026122117.md with matching ID, source lines, and timeline order.
+[2026-12-21T07:16:55Z] Browser verified that an error without a request ID explains why context is unavailable.
+[2026-12-21T07:16:55Z] Browser console, page, and HTTP 5xx checks passed.
+[2026-12-21T07:16:56Z] Request-context timeline smoke passed.
+[2026-12-21T07:16:56Z] Local service stopped with exit code -15.
+[2026-12-21T07:16:56Z] Evidence files are in /data/factory-workspaces/auto-20261221-logloom-request-context-timeline/review-evidence/request-context-timeline-round2.

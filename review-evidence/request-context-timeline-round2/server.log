@@ -1,0 +1,4 @@
+$ (cd /data/factory-workspaces/auto-20261221-logloom-request-context-timeline/review-evidence/request-context-timeline-round2 && /data/factory-tmp/auto-20261221-logloom-request-context-timeline/cargo-target/release/logloom api.jsonl worker.jsonl --no-open)
+本地日志工作台已启动：http://127.0.0.1:41839/
+
+Server exit code: -15
