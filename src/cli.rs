@@ -1258,13 +1258,23 @@ fn run_error_log_compare(args: &[String]) -> Result<(), String> {
     }
 
     let mut before = LogStore::new();
-    before
-        .load_path(Path::new(&files[0]))
-        .map_err(|error| format!("读取发布前日志文件 {} 失败：{error}", files[0]))?;
+    let before_result = before.load_path(Path::new(&files[0]));
     let mut after = LogStore::new();
-    after
-        .load_path(Path::new(&files[1]))
-        .map_err(|error| format!("读取发布后日志文件 {} 失败：{error}", files[1]))?;
+    let after_result = after.load_path(Path::new(&files[1]));
+    let failures = [
+        before_result
+            .err()
+            .map(|error| format!("读取发布前日志文件 {} 失败：{error}", files[0])),
+        after_result
+            .err()
+            .map(|error| format!("读取发布后日志文件 {} 失败：{error}", files[1])),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    if !failures.is_empty() {
+        return Err(failures.join("；"));
+    }
     let comparison = logloom::log_comparison::compare_error_logs(
         &files[0],
         &before.entries,
@@ -1312,8 +1322,45 @@ fn print_error_log_comparison_summary(comparison: &logloom::log_comparison::Erro
         comparison.counts.decreased,
         comparison.counts.unchanged
     );
+    for (label, side) in [
+        ("发布前", &comparison.before),
+        ("发布后", &comparison.after),
+    ] {
+        if let Some(notice) = error_log_comparison_side_notice(label, side) {
+            println!("{notice}");
+        }
+    }
     if let Some(notice) = error_log_comparison_notice(comparison) {
         println!("{notice}");
+    }
+}
+
+fn error_log_comparison_side_notice(
+    label: &str,
+    side: &logloom::log_comparison::ErrorLogComparisonSide,
+) -> Option<String> {
+    if side.record_count == 0 {
+        Some(format!(
+            "{label}日志（{}）为空，无法从该侧确认错误模式；新增或消失分类仅按已读取到的记录判定。",
+            side.source
+        ))
+    } else if side.unrecognized_records == side.record_count {
+        Some(format!(
+            "{label}日志（{}）有 {} 条记录，但均无法识别日志级别；未将其计入错误模式，新增或消失分类仅按另一侧可识别的记录判定。",
+            side.source, side.record_count
+        ))
+    } else if side.unrecognized_records > 0 {
+        Some(format!(
+            "{label}日志（{}）有 {} 条记录的级别无法识别，未将其计入错误模式；新增或消失分类仅按可识别记录判定。",
+            side.source, side.unrecognized_records
+        ))
+    } else if side.error_record_count > 0 {
+        None
+    } else {
+        Some(format!(
+            "{label}日志（{}）已读取 {} 条记录，但没有 ERROR、FATAL 或 CRITICAL 错误记录。",
+            side.source, side.record_count
+        ))
     }
 }
 
@@ -5531,9 +5578,10 @@ fn print_help() {
 mod tests {
     use super::{
         error_context_matches, error_events_from_store, error_log_comparison_notice,
-        error_log_source_locations, filtered_error_message_ranking_report,
-        format_error_timeline_timestamp, is_markdown_request_timeline_invocation,
-        parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
+        error_log_comparison_side_notice, error_log_source_locations,
+        filtered_error_message_ranking_report, format_error_timeline_timestamp,
+        is_markdown_request_timeline_invocation, parse_diagnostic_export_options,
+        parse_error_context_options, parse_error_events_options,
         parse_error_message_ranking_options, parse_error_peaks_options,
         parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
         parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
@@ -5550,7 +5598,9 @@ mod tests {
     use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
     use logloom::error_timeline::{build_error_timeline, ErrorTimelineFilter};
     use logloom::field_stats::{field_stats_report, FieldStatsFilter};
-    use logloom::log_comparison::compare_error_logs;
+    use logloom::log_comparison::{
+        compare_error_logs, ErrorLogComparisonSide, ErrorLogTimestampRange,
+    };
     use logloom::LogStore;
     use std::path::Path;
 
@@ -5809,6 +5859,40 @@ mod tests {
         let changed =
             compare_error_logs("before.log", &before.entries, "after.log", &after.entries);
         assert_eq!(error_log_comparison_notice(&changed), None);
+    }
+
+    #[test]
+    fn error_log_comparison_side_notice_explains_empty_and_unrecognized_logs() {
+        let timestamp_range = ErrorLogTimestampRange {
+            earliest: None,
+            latest: None,
+        };
+        let side = |source: &str, record_count, error_record_count, unrecognized_records| {
+            ErrorLogComparisonSide {
+                source: source.to_string(),
+                record_count,
+                error_record_count,
+                unrecognized_records,
+                timestamp_range: timestamp_range.clone(),
+            }
+        };
+
+        assert_eq!(
+            error_log_comparison_side_notice("发布前", &side("before.log", 0, 0, 0)),
+            Some("发布前日志（before.log）为空，无法从该侧确认错误模式；新增或消失分类仅按已读取到的记录判定。".to_string())
+        );
+        assert_eq!(
+            error_log_comparison_side_notice("发布后", &side("after.log", 2, 0, 2)),
+            Some("发布后日志（after.log）有 2 条记录，但均无法识别日志级别；未将其计入错误模式，新增或消失分类仅按另一侧可识别的记录判定。".to_string())
+        );
+        assert_eq!(
+            error_log_comparison_side_notice("发布前", &side("before.log", 3, 1, 1)),
+            Some("发布前日志（before.log）有 1 条记录的级别无法识别，未将其计入错误模式；新增或消失分类仅按可识别记录判定。".to_string())
+        );
+        assert_eq!(
+            error_log_comparison_side_notice("发布后", &side("after.log", 1, 1, 0)),
+            None
+        );
     }
 
     #[test]

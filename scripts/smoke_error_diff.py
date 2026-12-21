@@ -196,12 +196,14 @@ def smoke(binary: Path, directory: Path) -> None:
     after = directory / "发布后 日志.jsonl"
     quiet = directory / "只有普通级别.jsonl"
     empty = directory / "空日志.jsonl"
+    unrecognized = directory / "无法识别级别.jsonl"
     inputs = {
         before: ("\r\n".join(log_lines(9, "before")) + "\r\n").encode("utf-8"),
         after: "\n".join(log_lines(10, "after")).encode("utf-8"),
         quiet: b'{"level":"INFO","message":"ERROR is only message text"}\n'
                b'{"level":"WARN","message":"FATAL is only message text"}\n',
         empty: b"",
+        unrecognized: b'{"level":"NOTICE","message":"health probe"}\n',
     }
     for path, content in inputs.items():
         path.write_bytes(content)
@@ -243,6 +245,11 @@ def smoke(binary: Path, directory: Path) -> None:
         expect(any(message in quiet_text for message in (
             "无错误", "没有错误", "未发现错误", "没有可比较的错误", "未发现可比较的错误"
         )), True, "无错误日志必须有明确空结果提示")
+        expect(f"发布前日志（{quiet}）已读取 2 条记录" in quiet_text,
+               True, "普通级别输入必须单独报告发布前侧")
+        expect(f"发布后日志（{empty}）为空，无法从该侧确认错误模式" in quiet_text,
+               True, "空输入必须单独报告发布后侧")
+        expect("新增 0，消失 0" in quiet_text, True, "空输入不得误报新增或消失错误模式")
         quiet_report = json.loads(run_compare(binary, inputs, quiet, empty, "--json").stdout)
         expect(quiet_report["rows"], [], "普通级别日志与空文件的错误列表必须为空")
         expect(quiet_report["counts"], dict.fromkeys(COUNTS, 0), "空结果变化汇总")
@@ -251,10 +258,22 @@ def smoke(binary: Path, directory: Path) -> None:
                 "source": str(path), "record_count": count, "error_record_count": 0,
                 "unrecognized_records": 0, "timestamp_range": {"earliest": None, "latest": None},
             }, "无错误日志与空文件的统计")
+        unrecognized_text = run_compare(binary, inputs, unrecognized, after).stdout
+        expect(f"发布前日志（{unrecognized}）有 1 条记录，但均无法识别日志级别" in unrecognized_text,
+               True, "无法识别级别的发布前日志必须有单侧提示")
+        expect("[新增] [ERROR] configerror: new endpoint unavailable" in unrecognized_text,
+               True, "新增错误仍应明确标为新增")
         missing = directory / "不存在.jsonl"
         for left, right in ((missing, after), (before, missing)):
             failure = run_compare(binary, inputs, left, right, "--json", success=False)
             expect(str(missing) in failure.stderr, True, "缺失输入诊断必须包含路径")
+        missing_before = directory / "缺失发布前.log"
+        missing_after = directory / "缺失发布后.log"
+        failure = run_compare(binary, inputs, missing_before, missing_after, success=False)
+        expect(f"读取发布前日志文件 {missing_before} 失败" in failure.stderr,
+               True, "发布前读取错误必须单独指出")
+        expect(f"读取发布后日志文件 {missing_after} 失败" in failure.stderr,
+               True, "发布后读取错误必须单独指出")
 
         for label, source in (("发布前", before), ("发布后", after)):
             symlink = directory / f"{label}软链接.jsonl"

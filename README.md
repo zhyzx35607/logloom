@@ -638,6 +638,8 @@ logloom error-log-compare <发布前日志> <发布后日志> [--json | --output
 
 新增指发布前为 0、发布后大于 0；消失则相反。两侧均有记录时，按出现次数比较增加、减少或未变化。这里统计的是**错误组数量**；例如队列错误增加了 2 条记录，但只计为 1 个“次数增加”的组。
 
+本例新增的 `PaymentError` 来自 `examples/error-diff/after.jsonl:7`。CLI 会显示该原始行及来源位置，可直接用上面的命令复现。
+
 ### 如何理解分组和来源
 
 - 只比较 `ERROR`、`FATAL` 和 `CRITICAL`，复用 `error-summary` 的 `(level, normalized_type, normalized_body)` 分组规则。错误类型来自结构化异常字段或消息开头的异常名称；同一正文的不同错误级别仍是不同组，来源文件和服务名不属于分组键。
@@ -646,6 +648,8 @@ logloom error-log-compare <发布前日志> <发布后日志> [--json | --output
 - 终端每组每侧最多展示 3 条原文，同时列出该组在两侧的**全部来源文件和原始行号**，行号从 1 开始。例如队列错误来自 `examples/error-diff/before.jsonl:5` 和 `examples/error-diff/after.jsonl:3, 4, 5`。JSON 中的 `rows[].before.entries`、`rows[].after.entries` 保留存在一侧的全部原始记录和位置，不受终端样例数限制。
 
 两侧摘要分别列出总记录数、错误记录数、其他已识别级别记录数和未识别级别记录数。本例发布前共 7 条、错误 5 条，发布后共 8 条、错误 6 条；两侧各有 1 条 `INFO` 和 1 条未识别的 `NOTICE`，都不参与错误分组。时间范围覆盖该文件中**所有可识别的时间戳**，不只看错误；没有时间戳的错误仍参与文件对比，没有有效时间时显示“无可识别时间戳”。
+
+文本结果还会分别说明哪一侧为空、没有错误记录或有无法识别日志级别的记录。普通文本日志仍受支持；只有无法识别级别的记录不会计入错误模式。若一侧为空或记录级别无法识别，“新增”或“消失”只按实际读到且可识别的记录分类，不能据此断定日志采集完整或某故障确由发布引入。
 
 ### JSON 与报告文件
 
@@ -1384,6 +1388,7 @@ cargo clippy -- -D warnings
 cargo build --release
 python3 scripts/smoke_error_clusters.py --bin target/release/logloom
 python3 scripts/smoke_error_diff.py --bin target/release/logloom
+python3 scripts/smoke_logloom_error_pattern_diff.py --bin target/release/logloom
 python3 scripts/smoke_request_trace.py target/release/logloom
 python3 scripts/smoke_log_incident_brief.py target/release/logloom
 python3 scripts/smoke_log_field_filter.py target/release/logloom
@@ -1408,7 +1413,7 @@ python3 scripts/smoke_error_time_peaks.py --binary target/release/logloom
 bash tests/e2e.sh target/release/logloom
 ```
 
-`smoke_error_diff.py` 使用临时日志和真实 CLI 验证五类错误组变化、来源行号、JSON 稳定性及输入文件不变。`smoke_stacktrace_grouping.sh` 使用临时日志验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_error_diff.py` 使用临时日志和真实 CLI 验证五类错误组变化、来源行号、JSON 稳定性、空日志与无法识别级别提示、双侧读取错误及输入文件不变。`smoke_logloom_error_pattern_diff.py` 使用仓内脱敏样例，通过正式 CLI 核对新增 `PaymentError` 及 `examples/error-diff/after.jsonl:7` 来源位置。`smoke_stacktrace_grouping.sh` 使用临时日志验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
 
 ### 验证日志查询恢复
 
