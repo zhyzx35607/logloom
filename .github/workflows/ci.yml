@@ -31,6 +31,8 @@ jobs:
         run: python3 scripts/smoke_error_clusters.py --bin target/release/logloom
       - name: 发布错误差异真实 CLI 冒烟验证
         run: python3 scripts/smoke_error_diff.py --bin target/release/logloom
+      - name: 新增错误模式真实 CLI 冒烟验证
+        run: python3 scripts/smoke_logloom_error_pattern_diff.py --bin target/release/logloom
       - name: 跨文件请求追踪冒烟验证
         run: python3 scripts/smoke_request_trace.py target/release/logloom
       - name: 日志事件简报冒烟验证
