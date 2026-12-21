@@ -1237,6 +1237,35 @@ logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.log"
 
 也可以直接点击 JSON 日志行旁的“上下文”入口，查看当前已载入日志中具有相同 JSON 标识字段和值的记录；“返回搜索结果”会恢复先前的搜索结果和滚动位置。此上下文视图不包含仅在普通文本中出现的键值标识；若要检索这类记录，请使用上面的手动轨迹查询。
 
+### 从错误日志打开跨文件请求上下文
+
+在仓库根目录复制运行下面的命令。它会在系统临时目录创建两份 JSONL 日志，构建 release 版本并启动本机工作台。日志由本机读取和处理，不会主动上传。工作台绑定 `127.0.0.1`，终端会打印可在本机浏览器打开的地址。
+
+```sh
+tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/logloom-error-context.XXXXXX")
+trap 'rm -rf -- "$tmp_dir"' EXIT
+
+cat >"$tmp_dir/api.jsonl" <<'LOG'
+{"timestamp":"2026-12-16T10:00:04Z","level":"INFO","request_id":"req-error-demo-42","trace_id":"trace-error-demo-a91f","message":"API_REQUEST_COMPLETED"}
+{"timestamp":"2026-12-16T10:00:01Z","level":"ERROR","request_id":"req-error-demo-42","trace_id":"trace-error-demo-a91f","message":"DEMO_ERROR_ANCHOR database timeout"}
+{"timestamp":"2026-12-16T10:00:05Z","level":"INFO","request_id":"req-error-demo-420","trace_id":"trace-error-demo-a91f0","message":"NEAR_MATCH_MUST_NOT_APPEAR"}
+{"level":"ERROR","message":"DEMO_ERROR_WITHOUT_ID no request fields"}
+LOG
+
+cat >"$tmp_dir/worker.jsonl" <<'LOG'
+{"timestamp":"2026-12-16T10:00:02Z","level":"INFO","request_id":"req-error-demo-42","trace_id":"trace-error-demo-a91f","message":"WORKER_REQUEST_STARTED"}
+{"level":"WARN","request_id":"req-error-demo-42","trace_id":"trace-error-demo-a91f","message":"WORKER_REQUEST_RETRIED"}
+{"timestamp":"2026-12-16T10:00:06Z","level":"INFO","request_id":"req-error-demo-420","trace_id":"trace-error-demo-a91f0","message":"WORKER_NEAR_MATCH_MUST_NOT_APPEAR"}
+LOG
+
+cargo build --release --locked
+target/release/logloom "$tmp_dir/api.jsonl" "$tmp_dir/worker.jsonl" --no-open
+```
+
+在浏览器打开终端打印的地址，在“搜索日志内容”中输入 `DEMO_ERROR_ANCHOR`，展开命中详情，再点击“查看 request_id 上下文”或“查看 trace_id 上下文”。上下文只查找本次启动时载入的 `api.jsonl` 和 `worker.jsonl`，并按 JSON 标识字段的类型和值精确匹配。每条记录显示来源、原始行号和完整原始日志。时间戳记录按时间排序，即使 `api.jsonl` 第 1 行的时间晚于第 2 行。预期有时间记录按 API 第 2 行、worker 第 1 行、API 第 1 行的顺序显示，`worker.jsonl` 第 2 行因没有时间戳而单独列出。近似编号 `req-error-demo-420` 和 `trace-error-demo-a91f0` 不会混入。`api.jsonl` 第 4 行是没有 JSON 请求标识的错误记录，因此没有请求上下文入口。
+
+完成后按 `Ctrl-C` 停止工作台，临时目录会随 shell 退出时删除。
+
 ### 用两份完整合成日志验证请求编号上下文
 
 以下两个文件是本地合成数据，不含真实请求或凭据。它们也作为可复跑样例保存在 `examples/request_log_trail/`。

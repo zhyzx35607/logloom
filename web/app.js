@@ -93,6 +93,7 @@
     requestTrailQuery: null,
     requestContextVersion: 0,
     requestContextReturnState: null,
+    requestContext: null,
     eventTimelineReport: null,
     eventTimelineVersion: 0,
     eventTimelineParams: '',
@@ -1749,32 +1750,35 @@
     return requestIdentifiers(fields, rawText).map(({ key, value }) => `<button type="button" class="request-trail-link" data-request-trail="${escapeHtml(value)}" data-request-trail-kind="${escapeHtml(key)}" title="查看此编号的跨文件轨迹">${escapeHtml(key)}=${escapeHtml(value)}</button>`).join('');
   }
 
-  function renderRequestContextLinks(fields, rawText) {
-    let record;
-    try {
-      record = JSON.parse(String(rawText || ''));
-    } catch {
-      return '';
-    }
-    const identifiers = [];
+  function requestContextIdentifiers(fields, rawText) {
+    const identifiers = requestIdentifiers(fields, rawText)
+      .map(({ key, value }) => ({ kind: key, value }));
     const visit = (value) => {
       if (Array.isArray(value)) {
         value.forEach(visit);
-        return;
-      }
-      if (!value || typeof value !== 'object') return;
-      for (const [key, fieldValue] of Object.entries(value)) {
-        const kind = key === 'request_id' ? 'request_id' : key === 'trace_id' ? 'trace_id' : '';
-        if (kind && ['string', 'number'].includes(typeof fieldValue)) {
-          const identifier = String(fieldValue);
-          if (identifier.trim()) identifiers.push({ kind, value: identifier });
+      } else if (value && typeof value === 'object') {
+        for (const [key, fieldValue] of Object.entries(value)) {
+          const kind = key === 'request_id' ? 'request_id' : key === 'trace_id' ? 'trace_id' : '';
+          if (kind && ['string', 'number'].includes(typeof fieldValue)) {
+            const identifier = String(fieldValue);
+            if (identifier.trim()) identifiers.push({ kind, value: identifier });
+          }
+          visit(fieldValue);
         }
-        visit(fieldValue);
       }
     };
-    visit(record);
-    const uniqueIdentifiers = [...new Map(identifiers.map((identifier) => [`${identifier.kind}\u0000${identifier.value}`, identifier])).values()];
-    return uniqueIdentifiers.map(({ kind, value }) => `<button type="button" class="request-context-link" data-testid="request-context-link" data-request-context-id="${escapeHtml(value)}" data-request-context-kind="${escapeHtml(kind)}" aria-label="查看 ${escapeHtml(kind)}=${escapeHtml(value)} 的请求上下文" title="查看此编号的请求上下文">查看 ${escapeHtml(kind)} 上下文</button>`).join('');
+    for (const line of String(rawText || '').split(/\r?\n/)) {
+      try {
+        visit(JSON.parse(line));
+      } catch {
+        continue;
+      }
+    }
+    return [...new Map(identifiers.map((identifier) => [`${identifier.kind}\u0000${identifier.value}`, identifier])).values()];
+  }
+
+  function renderRequestContextLinks(fields, rawText) {
+    return requestContextIdentifiers(fields, rawText).map(({ kind, value }) => `<button type="button" class="request-context-link" data-testid="request-context-link" data-request-context-id="${escapeHtml(value)}" data-request-context-kind="${escapeHtml(kind)}" aria-label="查看 ${escapeHtml(kind)}=${escapeHtml(value)} 的请求上下文" title="查看此编号的请求上下文">查看 ${escapeHtml(kind)}=${escapeHtml(value)} 上下文</button>`).join('');
   }
 
   function requestContextIsError(entry) {
@@ -1782,11 +1786,61 @@
     return ['error', 'fatal', 'critical', 'panic'].includes(level) || Boolean(entry.event);
   }
 
+  function renderMissingRequestContextHint(entry) {
+    if (!requestContextIsError(entry) || requestContextIdentifiers(entry.fields, entry.raw).length) return '';
+    return '<span class="request-context-unavailable" data-testid="request-context-unavailable">此错误行未解析出 request_id 或 trace_id，无法打开请求上下文</span>';
+  }
+
+  function markdownEscape(value) {
+    return String(value ?? '').replace(/([\\`*_{}\[\]()#+\-.!|>])/g, '\\$1');
+  }
+
+  function exportRequestContext(context) {
+    if (!context) return;
+    const identifier = context.identifier || {};
+    const entries = asArray(context.entries);
+    const orderDescription = context.sort_order === 'timestamp_then_source_line'
+      ? '按日志时间排序；同一时间按来源和行号排列，无时间记录置后（仅使用可解析时间戳，不校正服务间时钟偏差）'
+      : '按日志来源和原始行号排序';
+    const lines = [
+      '# 请求上下文',
+      '',
+      `- 标识字段：${markdownEscape(identifier.kind || '未知')}`,
+      `- 标识值：${markdownEscape(identifier.value || '未知')}`,
+      `- 排列方式：${markdownEscape(orderDescription)}`,
+      `- 匹配记录：${entries.length}`,
+      '',
+    ];
+    for (const [index, item] of entries.entries()) {
+      const entry = item.entry || {};
+      const raw = String(entry.raw ?? entry.message ?? '');
+      const fence = '`'.repeat(Math.max(3, ...Array.from(raw.matchAll(/`+/g), ([run]) => run.length + 1)));
+      lines.push(`## 记录 ${index + 1}`, '');
+      lines.push(`- 时间：${entry.timestamp ? markdownEscape(entry.timestamp) : '无时间戳'}`);
+      lines.push(`- 级别：${markdownEscape(entry.level || entry.fields?.level || 'LOG')}`);
+      lines.push(`- 来源：${markdownEscape(entry.source || '日志')}`);
+      lines.push(`- 原始行号：${markdownEscape(entry.line_number ?? '—')}`, '');
+      lines.push(fence, raw, fence, '');
+    }
+    if (!entries.length) lines.push('（没有匹配记录）', '');
+    const filenameValue = String(identifier.value || '请求')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+      .slice(0, 80) || '请求';
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `请求上下文-${filenameValue}.md`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function renderRequestContext(context) {
     const identifier = context.identifier || {};
     const entries = asArray(context.entries);
     const orderDescription = context.sort_order === 'timestamp_then_source_line'
-      ? '按日志时间排序；同一时间按来源和行号排列，无时间记录置后'
+      ? '按日志时间排序；同一时间按来源和行号排列，无时间记录置后（仅使用可解析时间戳，不校正服务间时钟偏差）'
       : '按日志来源和原始行号排序';
     const content = entries.length
       ? entries.map((item, index) => {
@@ -1802,7 +1856,7 @@
         </article>`;
       }).join('')
       : '<div class="empty-state"><strong>没有找到匹配日志</strong><span>该编号在当前载入的日志中没有上下文记录</span></div>';
-    return `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(identifier.kind || '')}=${escapeHtml(identifier.value || '')}</h2><p>${orderDescription} · 找到 ${formatCount(entries.length)} 条匹配记录</p></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="request-context-entries">${content}</div>`;
+    return `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(identifier.kind || '')}=${escapeHtml(identifier.value || '')}</h2><p>${orderDescription} · 找到 ${formatCount(entries.length)} 条匹配记录</p></div><div class="request-context-actions"><button type="button" class="button button-secondary" data-testid="request-context-download">下载排障片段</button><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div></div><div class="request-context-entries">${content}</div>`;
   }
 
   async function openRequestContext(id, kind) {
@@ -1818,6 +1872,7 @@
     }
     for (const { child } of state.requestContextReturnState.children) child.hidden = true;
     elements.requestContextView.hidden = false;
+    state.requestContext = null;
     elements.requestContextView.innerHTML = `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(kind)}=${escapeHtml(value)}</h2></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="loading-state"><span class="spinner"></span><span>正在载入请求上下文…</span></div>`;
     elements.requestContextView.scrollIntoView({ block: 'start' });
     const version = ++state.requestContextVersion;
@@ -1825,9 +1880,11 @@
     try {
       const context = await api(`/api/request-context?${params}`);
       if (state.requestContextVersion !== version || !state.requestContextReturnState) return;
+      state.requestContext = context;
       elements.requestContextView.innerHTML = renderRequestContext(context);
     } catch (error) {
       if (state.requestContextVersion !== version || !state.requestContextReturnState) return;
+      state.requestContext = null;
       elements.requestContextView.innerHTML = `<div class="request-context-heading"><div><span class="request-context-kicker">请求上下文</span><h2>${escapeHtml(kind)}=${escapeHtml(value)}</h2></div><button type="button" class="button button-secondary" data-testid="request-context-return">返回搜索结果</button></div><div class="error-banner" role="alert">请求上下文载入失败：${escapeHtml(error.message)}</div>`;
     }
   }
@@ -1837,6 +1894,7 @@
     if (!saved) return;
     state.requestContextVersion += 1;
     elements.requestContextView.hidden = true;
+    state.requestContext = null;
     for (const { child, hidden } of saved.children) child.hidden = hidden;
     state.requestContextReturnState = null;
     window.scrollTo(0, saved.scrollY);
@@ -2175,7 +2233,7 @@
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '查看'} ${escapeHtml(level)} 日志前后文">
         <span class="level-badge ${levelClass(level)}">${escapeHtml(level)}</span>
         <div class="log-content"><div class="log-message">${highlight(rawMessage, elements.query.value.trim())}</div>
-          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields, entry.raw)}${renderRequestContextLinks(entry.fields, entry.raw)}</div>
+          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(entry.source || '')}">${escapeHtml(entry.source || '日志')}</span><span class="log-line">#${escapeHtml(entry.line_number ?? '')}</span>${renderRequestIdentifierLinks(entry.fields, entry.raw)}${renderRequestContextLinks(entry.fields, entry.raw)}${renderMissingRequestContextHint(entry)}</div>
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起前后文' : '查看前后文'}"><span>${expanded ? '收起前后文' : '查看前后文'}</span><span class="chevron">⌄</span></button></div>
       </div>
@@ -2197,7 +2255,7 @@
       <div class="log-row" role="button" tabindex="0" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '展开'} ${escapeHtml(event.error_type || '异常堆栈')}，${escapeHtml(summary)}">
         <span class="level-badge exception">堆栈</span>
         <div class="log-content"><div class="event-summary"><span class="event-type">${escapeHtml(event.error_type || '异常')}</span><span>${highlight(summary, elements.query.value.trim())}</span></div>
-          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(source)}">${escapeHtml(source)}</span><span class="log-line">#${escapeHtml(startLine)}–#${escapeHtml(endLine)}</span><span class="event-line-count">${formatCount(lineCount)} 行</span><span class="event-occurrence-count">${formatCount(count)} 次出现</span></div>
+          <div class="log-subline"><span class="log-time">${escapeHtml(formatTimestamp(entry.timestamp))}</span><span class="source-separator">·</span><span class="log-source" title="${escapeHtml(source)}">${escapeHtml(source)}</span><span class="log-line">#${escapeHtml(startLine)}–#${escapeHtml(endLine)}</span><span class="event-line-count">${formatCount(lineCount)} 行</span><span class="event-occurrence-count">${formatCount(count)} 次出现</span>${renderRequestContextLinks(entry.fields, entry.raw)}${renderMissingRequestContextHint(entry)}</div>
         </div>
         <div class="log-actions-wrap">${renderBookmarkButton(entry)}<button class="expand-hint" type="button" aria-label="${expanded ? '收起' : '展开'}堆栈"><span>${expanded ? '收起堆栈' : '展开堆栈'}</span><span class="chevron">⌄</span></button></div>
       </div>
@@ -3460,6 +3518,7 @@
   elements.requestTrailExport.addEventListener('click', exportRequestTrail);
   elements.requestContextView.addEventListener('click', (event) => {
     if (event.target.closest('[data-testid="request-context-return"]')) returnFromRequestContext();
+    if (event.target.closest('[data-testid="request-context-download"]')) exportRequestContext(state.requestContext);
   });
   document.addEventListener('click', (event) => {
     const contextLink = event.target.closest('[data-testid="request-context-link"]');
