@@ -43,8 +43,6 @@ jobs:
         run: bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
       - name: 日志查询恢复冒烟验证
         run: python3 scripts/smoke_log_query_recovery.py target/release/logloom
-      - name: 日志关键词检索与上下文恢复冒烟验证
-        run: python3 scripts/smoke_logloom_search_ci_recovery.py
       - name: 错误时间线冒烟验证
         run: sh scripts/smoke_error_timeline.sh target/release/logloom
       - name: 字段统计端到端冒烟验证

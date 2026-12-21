@@ -1,0 +1,76 @@
+失败提交: b5d7d2a07d17026451cf67aee40467bfd99d4178
+工作目录: <从失败提交 git archive 还原的干净源码树>
+$ cargo fmt --check
+Diff in /tmp/logloom-failed-b5d7d2a-exact.dZWpQ9/src/lib.rs:20:
+ pub mod log_level_insights;
+ pub mod multiline_events;
+ pub mod request_threads;
+-pub mod request_trace_html;
+ pub mod request_timeline;
++pub mod request_trace_html;
+ pub mod request_trail;
+ pub mod run_comparison;
+ pub mod saved_searches;
+Diff in /tmp/logloom-failed-b5d7d2a-exact.dZWpQ9/src/request_trace_html.rs:1:
+-use crate::request_trail::{RequestEvent, RequestTrail};
+ use crate::multiline_events::MultilineEvent;
++use crate::request_trail::{RequestEvent, RequestTrail};
+ use std::collections::HashSet;
+
+-pub fn render_request_trail_html(
+-    trail: &RequestTrail,
+-    stacktraces: &[MultilineEvent],
+-) -> String {
++pub fn render_request_trail_html(trail: &RequestTrail, stacktraces: &[MultilineEvent]) -> String {
+     let sources = source_names(trail);
+     let mut html = String::from(
+         "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>请求轨迹离线报告</title><style>",
+Diff in /tmp/logloom-failed-b5d7d2a-exact.dZWpQ9/src/request_trace_html.rs:114:
+         stacktrace.source == event.source
+             && event.line_number.checked_add(1) == Some(stacktrace.start_line)
+             && event.level.as_deref().is_some_and(|level| {
+-                matches!(level.to_ascii_uppercase().as_str(), "ERROR" | "FATAL" | "CRITICAL")
++                matches!(
++                    level.to_ascii_uppercase().as_str(),
++                    "ERROR" | "FATAL" | "CRITICAL"
++                )
+             })
+     });
+     output.push_str("<article class=\"request-event\" data-source=\"");
+Diff in /tmp/logloom-failed-b5d7d2a-exact.dZWpQ9/src/request_trace_html.rs:283:
+         assert!(html.contains("id=\"source-filter\""));
+         assert!(html.contains("id=\"dated-events\""));
+         assert!(html.contains("id=\"undated-events\""));
+-        assert!(html.contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
++        assert!(html
++            .contains("const matchesText = card.textContent.toLocaleLowerCase().includes(query);"));
+         assert!(html.contains("const matchesSource = !source || card.dataset.source === source;"));
+         assert!(html.contains("card.hidden = !(matchesText && matchesSource);"));
+     }
+Diff in /tmp/logloom-failed-b5d7d2a-exact.dZWpQ9/src/cli.rs:17:
+     live_tail::LiveTail,
+     multiline_events::{detect_numbered_events, MultilineEvent},
+     request_threads::build_request_thread,
+-    request_trace_html::render_request_trail_html,
+     request_timeline::{
+         build_request_timeline, build_request_timeline_for, RequestIdentifier,
+         RequestIdentifierKind,
+Diff in /tmp/logloom-failed-b5d7d2a-exact.dZWpQ9/src/cli.rs:24:
+     },
++    request_trace_html::render_request_trail_html,
+     request_trail::build_request_trail,
+     run_comparison::{
+         compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
+Diff in /tmp/logloom-failed-b5d7d2a-exact.dZWpQ9/src/cli.rs:1167:
+         }
+         let stacktraces = events_from_store(&store);
+         let report = render_request_trail_html(&trail, &stacktraces);
+-        fs::write(report_path, report).map_err(|error| {
+-            format!("写入 HTML 报告 {} 失败：{error}", report_path.display())
+-        })?;
++        fs::write(report_path, report)
++            .map_err(|error| format!("写入 HTML 报告 {} 失败：{error}", report_path.display()))?;
+         println!("已导出离线请求追踪报告：{}", report_path.display());
+         println!("注意：报告可能包含原始日志中的敏感内容，请妥善保管。");
+     } else if options.json {
+[exit code: 1]
