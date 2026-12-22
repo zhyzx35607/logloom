@@ -1904,6 +1904,7 @@ fn print_trace_help() {
 fn run_json_filter(args: &[String]) -> Result<(), String> {
     let mut field = None;
     let mut value = None;
+    let mut output = None;
     let mut paths = Vec::new();
     let mut help = false;
     let mut index = 0;
@@ -1922,6 +1923,16 @@ fn run_json_filter(args: &[String]) -> Result<(), String> {
                     return Err("选项 --value 只能指定一次".to_string());
                 }
                 value = Some(next_value(args, &mut index, argument)?);
+            }
+            "--output" | "--输出" => {
+                if output.is_some() {
+                    return Err("选项 --output 只能指定一次".to_string());
+                }
+                let path = next_value(args, &mut index, argument)?;
+                if path.trim().is_empty() {
+                    return Err("选项 --output 需要一个有效的文件路径".to_string());
+                }
+                output = Some(PathBuf::from(path));
             }
             option if option.starts_with('-') => {
                 return Err(format!(
@@ -1960,6 +1971,21 @@ fn run_json_filter(args: &[String]) -> Result<(), String> {
     if files.is_empty() {
         return Err("指定目录中没有找到日志文件".to_string());
     }
+    if let Some(output_path) = &output {
+        if files.iter().any(|path| same_path(output_path, path)) {
+            return Err(format!(
+                "JSONL 导出文件不能覆盖输入日志：{}",
+                output_path.display()
+            ));
+        }
+    }
+    let mut output_file = output
+        .as_ref()
+        .map(|path| {
+            File::create(path)
+                .map_err(|error| format!("创建 JSONL 导出文件 {} 失败：{error}", path.display()))
+        })
+        .transpose()?;
 
     let mut valid_lines = 0usize;
     let mut fields_found = 0usize;
@@ -1992,9 +2018,17 @@ fn run_json_filter(args: &[String]) -> Result<(), String> {
             fields_found += 1;
             if json_scalar_matches(field_value, &value) {
                 println!("{}:{line_number}: {raw}", path.display());
+                if let Some(file) = output_file.as_mut() {
+                    writeln!(file, "{raw}")
+                        .map_err(|error| format!("写入 JSONL 导出文件失败：{error}"))?;
+                }
                 matched_lines += 1;
             }
         }
+    }
+    if let Some(file) = output_file.as_mut() {
+        file.flush()
+            .map_err(|error| format!("完成 JSONL 导出文件失败：{error}"))?;
     }
 
     if matched_lines > 0 {
@@ -2005,6 +2039,12 @@ fn run_json_filter(args: &[String]) -> Result<(), String> {
         println!("字段“{field}”在有效 JSON 日志行中不存在。");
     } else {
         println!("没有找到匹配记录：字段“{field}”的值不等于“{value}”。");
+    }
+    if let Some(output_path) = output {
+        println!(
+            "已导出匹配记录：{matched_lines} 条 -> {}",
+            output_path.display()
+        );
     }
     Ok(())
 }
@@ -2037,7 +2077,7 @@ fn json_scalar_matches(value: &serde_json::Value, expected: &str) -> bool {
 
 fn print_json_filter_help() {
     println!(
-        "logloom json-filter — 按 JSON 字段和值筛选原始日志行\n\n用法：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值>\n  logloom JSON筛选 <日志文件或目录...> --字段 <字段路径> --值 <值>\n\n说明：\n  递归读取日志目录，逐行解析 JSON，并按字段路径和标量值精确匹配。字段路径使用点号访问嵌套对象，也可用数组下标，例如 context.service 或 items.0.id。匹配结果保留来源、原始行号和原始日志内容；格式错误的 JSON 行会提示并跳过。字符串按原文匹配，数字、布尔值和 null 按 JSON 写法匹配。\n\n示例：\n  logloom json-filter ./app.jsonl --field level --value ERROR\n  logloom json-filter ./logs --field context.service --value payments"
+        "logloom json-filter — 按 JSON 字段和值筛选原始日志行\n\n用法：\n  logloom json-filter <日志文件或目录...> --field <字段路径> --value <值> [--output <JSONL 文件>]\n  logloom JSON筛选 <日志文件或目录...> --字段 <字段路径> --值 <值> [--输出 <JSONL 文件>]\n\n选项：\n  --field <字段路径>   精确匹配的 JSON 字段，支持点号嵌套路径和数组下标\n  --value <值>         精确匹配的字符串、数字、布尔值或 null\n  --output <文件>      将命中记录按原始内容导出为 JSON Lines 文件（兼容 --输出）\n  -h, --help           显示此帮助\n\n说明：\n  递归读取日志目录，逐行解析 JSON，并按字段路径和标量值精确匹配。匹配结果保留来源、原始行号和原始日志内容；格式错误的 JSON 行会提示来源行号及解析错误并跳过。指定导出文件时，只写入匹配记录的原始 JSON 行；没有匹配记录时会创建空文件。导出文件不能覆盖输入日志。\n\n示例：\n  logloom json-filter ./app.jsonl --field level --value ERROR\n  logloom json-filter ./logs --field context.service --value payments --output ./payments.jsonl"
     );
 }
 
