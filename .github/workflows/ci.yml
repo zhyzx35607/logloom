@@ -41,6 +41,8 @@ jobs:
         run: python3 scripts/smoke_logloom_error_pattern_diff.py --bin target/release/logloom
       - name: 跨文件请求追踪冒烟验证
         run: python3 scripts/smoke_request_trace.py target/release/logloom
+      - name: Trace 时间线示例冒烟验证
+        run: bash scripts/smoke_trace_timeline.sh target/release/logloom
       - name: 日志事件简报冒烟验证
         run: python3 scripts/smoke_log_incident_brief.py target/release/logloom
       - name: 字段筛选网页与导出冒烟验证

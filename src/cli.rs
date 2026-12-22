@@ -1698,7 +1698,8 @@ fn run_request(args: &[String]) -> Result<(), String> {
 #[derive(Debug)]
 struct TraceOptions {
     request_id: String,
-    field: String,
+    field: Option<String>,
+    kind: Option<RequestIdentifierKind>,
     paths: Vec<PathBuf>,
     json: bool,
     html: Option<PathBuf>,
@@ -1708,6 +1709,7 @@ struct TraceOptions {
 fn parse_trace_options(args: &[String]) -> Result<TraceOptions, String> {
     let mut request_id = None;
     let mut field = None;
+    let mut kind = None;
     let mut paths = Vec::new();
     let mut json = false;
     let mut html = None;
@@ -1736,6 +1738,16 @@ fn parse_trace_options(args: &[String]) -> Result<TraceOptions, String> {
                 }
                 field = Some(next_value(args, &mut index, argument)?);
             }
+            "--kind" | "--标识类型" => {
+                if kind.is_some() {
+                    return Err("选项 --kind 只能指定一次".to_string());
+                }
+                kind = Some(
+                    next_value(args, &mut index, argument)?
+                        .parse::<RequestIdentifierKind>()
+                        .map_err(|_| "标识类型必须是 request_id 或 trace_id".to_string())?,
+                );
+            }
             value if value.starts_with('-') => {
                 return Err(format!(
                     "未知请求追踪选项：{value}\n运行 `logloom trace --help` 查看用法"
@@ -1747,10 +1759,13 @@ fn parse_trace_options(args: &[String]) -> Result<TraceOptions, String> {
     }
 
     let request_id = request_id.unwrap_or_default();
-    let field = field.unwrap_or_else(|| "request_id".to_string());
+    if field.is_some() && kind.is_some() {
+        return Err("--field 与 --kind 不能同时使用".to_string());
+    }
     Ok(TraceOptions {
         request_id,
         field,
+        kind,
         paths,
         json,
         html,
@@ -1773,7 +1788,11 @@ fn run_trace(args: &[String]) -> Result<(), String> {
                 .to_string(),
         );
     }
-    if options.field.trim().is_empty() {
+    if options
+        .field
+        .as_deref()
+        .is_some_and(|field| field.trim().is_empty())
+    {
         return Err("--field 的字段名不能为空".to_string());
     }
     if options.paths.is_empty() {
@@ -1797,7 +1816,32 @@ fn run_trace(args: &[String]) -> Result<(), String> {
             .load_path(path)
             .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
     }
-    let trail = build_request_thread(&store, &options.field, &options.request_id);
+    let (field, trail) = if let Some(field) = options.field.as_deref() {
+        (
+            field,
+            build_request_thread(&store, field, &options.request_id),
+        )
+    } else if let Some(kind) = options.kind.as_ref() {
+        let field = match kind {
+            RequestIdentifierKind::RequestId => "request_id",
+            RequestIdentifierKind::TraceId => "trace_id",
+        };
+        (
+            field,
+            build_request_timeline_for(
+                &store,
+                &RequestIdentifier {
+                    kind: kind.clone(),
+                    value: options.request_id.clone(),
+                },
+            ),
+        )
+    } else {
+        (
+            "request_id",
+            build_request_thread(&store, "request_id", &options.request_id),
+        )
+    };
     if let Some(report_path) = &options.html {
         if let Ok(canonical_report_path) = fs::canonicalize(report_path) {
             if files
@@ -1821,7 +1865,7 @@ fn run_trace(args: &[String]) -> Result<(), String> {
                 .map_err(|error| format!("序列化请求追踪结果失败：{error}"))?
         );
     } else {
-        print_request(&options.field, &trail);
+        print_request(field, &trail);
     }
     Ok(())
 }
@@ -1901,7 +1945,7 @@ fn print_request_help() {
 
 fn print_trace_help() {
     println!(
-        "logloom trace — 按请求编号汇总跨文件日志轨迹\n\n用法：\n  logloom trace --request-id <编号> [--field <字段>] [--json | --html <路径>] <日志文件或目录...>\n  logloom 追踪 --请求编号 <编号> [--请求字段 <字段>] [--json | --html <路径>] <日志文件或目录...>\n\n选项：\n  --request-id <编号>   要查找的请求编号（必填）\n  --field <字段>        要匹配的 JSON 或文本字段，默认 request_id\n  --json                以 JSON 输出事件及来源行号\n  --html <路径>         导出可离线查看的单文件 HTML 报告（与 --json 互斥）\n  -h, --help            显示此帮助\n\n说明：\n  递归读取日志文件，按字段和值精确匹配 JSON 字段或文本键值。可用点号指定嵌套字段，例如 context.tenant。带时间的记录按时间升序展示并计算时间跨度；没有可识别时间的记录单独列出。HTML 报告保留来源文件名、原始行号及相邻的完整错误堆栈，可在无网络环境中搜索和筛选。报告可能包含原始日志中的敏感内容，请妥善保管。\n\n示例：\n  logloom trace --request-id req-42 ./logs\n  logloom trace --request-id trace-17 --field trace_id ./api.log ./worker.log --json\n  logloom trace --request-id acme --field context.tenant ./app.log --html ./acme.html"
+        "logloom trace — 按请求编号汇总跨文件日志轨迹\n\n用法：\n  logloom trace --request-id <编号> [--field <字段> | --kind request_id|trace_id] [--json | --html <路径>] <日志文件或目录...>\n  logloom 追踪 --请求编号 <编号> [--请求字段 <字段> | --标识类型 request_id|trace_id] [--json | --html <路径>] <日志文件或目录...>\n\n选项：\n  --request-id <编号>   要查找的请求编号（必填）\n  --field <字段>        要匹配的 JSON 或文本字段，支持点号嵌套路径\n  --kind <类型>         精确指定标识类型：request_id 或 trace_id\n  --json                以 JSON 输出事件及来源行号\n  --html <路径>         导出可离线查看的单文件 HTML 报告（与 --json 互斥）\n  -h, --help            显示此帮助\n\n说明：\n  递归读取日志文件，按字段和值精确匹配 JSON 字段或文本键值。可用点号指定嵌套字段，例如 context.tenant。--field 与 --kind 不能同时使用；省略两者时默认按 request_id 匹配。带时间的记录按时间升序展示并计算时间跨度；没有可识别时间的记录单独列出。HTML 报告保留来源文件名、原始行号及相邻的完整错误堆栈，可在无网络环境中搜索和筛选。报告可能包含原始日志中的敏感内容，请妥善保管。\n\n示例：\n  logloom trace --request-id req-42 ./logs\n  logloom trace --request-id trace-17 --kind trace_id ./api.log ./worker.log --json\n  logloom trace --request-id acme --field context.tenant ./app.log --html ./acme.html"
     );
 }
 
@@ -2088,6 +2132,7 @@ fn print_json_filter_help() {
 #[derive(Debug, Default)]
 struct MarkdownRequestTimelineOptions {
     request_id: Option<String>,
+    kind: Option<RequestIdentifierKind>,
     inputs: Vec<PathBuf>,
     output: Option<PathBuf>,
     help: bool,
@@ -2126,6 +2171,16 @@ fn parse_markdown_request_timeline_options(
                     return Err("选项 --request-id 只能指定一次".to_string());
                 }
                 options.request_id = Some(next_value(args, &mut index, argument)?);
+            }
+            "--kind" | "--标识类型" => {
+                if options.kind.is_some() {
+                    return Err("选项 --kind 只能指定一次".to_string());
+                }
+                options.kind = Some(
+                    next_value(args, &mut index, argument)?
+                        .parse::<RequestIdentifierKind>()
+                        .map_err(|_| "标识类型必须是 request_id 或 trace_id".to_string())?,
+                );
             }
             "--input" | "--输入" => {
                 let path = next_value(args, &mut index, argument)?;
@@ -2185,7 +2240,17 @@ fn run_markdown_request_timeline(args: &[String]) -> Result<(), String> {
             .load_path(path)
             .map_err(|error| format!("读取日志文件 {} 失败：{error}", path.display()))?;
     }
-    let trail = build_request_timeline(&store, &request_id);
+    let trail = if let Some(kind) = options.kind {
+        build_request_timeline_for(
+            &store,
+            &RequestIdentifier {
+                kind,
+                value: request_id,
+            },
+        )
+    } else {
+        build_request_timeline(&store, &request_id)
+    };
     let markdown = render_request_timeline_markdown(&trail);
     fs::write(&output, markdown)
         .map_err(|error| format!("写入请求时间线 {} 失败：{error}", output.display()))?;
@@ -2223,7 +2288,7 @@ fn validate_markdown_request_timeline_output_path(
 
 fn print_markdown_request_timeline_help() {
     println!(
-        "logloom timeline — 按请求编号生成 Markdown 时间线\n\n用法：\n  logloom timeline --request-id <编号> --input <文件或目录> [--input <文件或目录>...] --output <路径>\n\n选项：\n  --request-id <编号>       要查询的 request_id 或 trace_id 值\n  --input <文件或目录>      日志文件或递归读取的目录，可重复指定\n  --output <路径>           写入 Markdown 文件\n  -h, --help                显示此帮助\n\n事件按时间排列，保留重复匹配记录；无匹配时仍生成空时间线。\n\n示例：\n  logloom timeline --request-id req-42 --input ./api.log --input ./worker-logs --output ./req-42.md"
+        "logloom timeline — 按请求编号生成 Markdown 时间线\n\n用法：\n  logloom timeline --request-id <编号> [--kind request_id|trace_id] --input <文件或目录> [--input <文件或目录>...] --output <路径>\n\n选项：\n  --request-id <编号>       要查询的 request_id 或 trace_id 值\n  --kind <类型>             精确指定标识类型：request_id 或 trace_id\n  --input <文件或目录>      日志文件或递归读取的目录，可重复指定\n  --output <路径>           写入 Markdown 文件\n  -h, --help                显示此帮助\n\n事件按时间排列，保留重复匹配记录；无匹配时仍生成空时间线。\n\n示例：\n  logloom timeline --request-id req-42 --kind request_id --input ./api.log --input ./worker-logs --output ./req-42.md\n  logloom timeline --request-id trace-17 --kind trace_id --input ./api.log --output ./trace-17.md"
     );
 }
 
@@ -6052,11 +6117,11 @@ mod tests {
         parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
         parse_follow_options, parse_incident_brief_options,
         parse_markdown_request_timeline_options, parse_options, parse_saved_search_options,
-        parse_time_bucket_summary_options, render_bookmark_json, render_error_message_ranking,
-        render_error_peaks, render_error_summary, render_error_timeline_markdown,
-        render_field_stats_csv, render_field_stats_json, render_time_bucket_summary_table,
-        run_error_log_compare, run_filtered_log_export, run_follow, try_run,
-        validate_bookmark_export_path, validate_error_context_output_path,
+        parse_time_bucket_summary_options, parse_trace_options, render_bookmark_json,
+        render_error_message_ranking, render_error_peaks, render_error_summary,
+        render_error_timeline_markdown, render_field_stats_csv, render_field_stats_json,
+        render_time_bucket_summary_table, run_error_log_compare, run_filtered_log_export,
+        run_follow, try_run, validate_bookmark_export_path, validate_error_context_output_path,
         validate_error_timeline_output_path, validate_event_timeline_output_path,
         validate_field_stats_output_path, validate_incident_brief_output_path,
         validate_time_bucket_summary_output_path, Bookmark, ErrorEventsOptions,
@@ -6069,6 +6134,7 @@ mod tests {
     use logloom::log_comparison::{
         compare_error_logs, ErrorLogComparisonSide, ErrorLogTimestampRange,
     };
+    use logloom::request_timeline::RequestIdentifierKind;
     use logloom::run_comparison::compare_entries_with_sources;
     use logloom::time_bucket_summary::build_time_bucket_summary;
     use logloom::LogStore;
@@ -6193,6 +6259,43 @@ mod tests {
                 "expected invalid arguments to be rejected: {invalid:?}"
             );
         }
+    }
+
+    #[test]
+    fn trace_options_parse_typed_trace_id() {
+        let args = ["--request-id", "req-42", "--kind", "trace_id", "api.log"].map(str::to_string);
+        let options = parse_trace_options(&args).unwrap();
+
+        assert_eq!(options.request_id, "req-42");
+        assert_eq!(options.kind, Some(RequestIdentifierKind::TraceId));
+        assert_eq!(options.field, None);
+        assert_eq!(options.paths, [Path::new("api.log")]);
+    }
+
+    #[test]
+    fn trace_options_reject_field_and_kind_together() {
+        let args = [
+            "--request-id",
+            "req-42",
+            "--field",
+            "request_id",
+            "--kind",
+            "trace_id",
+        ]
+        .map(str::to_string);
+
+        assert!(parse_trace_options(&args)
+            .unwrap_err()
+            .contains("--field 与 --kind 不能同时使用"));
+    }
+
+    #[test]
+    fn trace_options_reject_invalid_kind() {
+        let args = ["--request-id", "req-42", "--kind", "span_id"].map(str::to_string);
+
+        assert!(parse_trace_options(&args)
+            .unwrap_err()
+            .contains("标识类型必须是 request_id 或 trace_id"));
     }
 
     #[test]

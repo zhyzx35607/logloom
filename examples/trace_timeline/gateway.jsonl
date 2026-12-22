@@ -1,0 +1,3 @@
+{"timestamp":"2026-12-22T09:00:03Z","level":"INFO","trace_id":"trace-demo-42","message":"gateway accepted synthetic request","route":"/demo/checkout"}
+{"timestamp":"2026-12-22T09:00:08Z","level":"INFO","trace_id":"trace-demo-42","message":"gateway returned synthetic response","status":200}
+{"timestamp":"2026-12-22T09:00:09Z","level":"INFO","trace_id":"trace-demo-420","message":"independent request with a similar trace id","status":200}
