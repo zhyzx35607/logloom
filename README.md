@@ -1090,6 +1090,15 @@ logloom json-filter examples/json_field_filter/events.jsonl \
 
 ### 使用 `trace` 串联跨文件请求
 
+这几个请求轨迹命令的分工如下：
+
+| 命令 | 适用场景 | 输出 |
+| --- | --- | --- |
+| `request` | 用 `--field` 和 `--value` 直接查找字段和值的精确匹配，支持多个文件和递归目录 | 终端文本 |
+| `trace` | 用 `--request-id` 和可选的 `--field` 跨文件串联一次请求；字段和值均精确匹配 | 终端文本、`--json` 或独立的 `--html <路径>` |
+| `request-trail` | 查询更宽的请求 ID/追踪 ID 轨迹，可用 `--kind`、`--field` 或 `--pattern` 选择标识方式 | 终端文本或 `--json` |
+| `timeline` | 用可重复的 `--input` 汇总请求事件，并用 `--output` 导出报告 | Markdown 文件 |
+
 `trace` 按字段和值精确查找一次请求在多份日志中的记录，默认字段是 `request_id`。下面的命令会在当前目录创建两份可直接复制的 JSONL 样例；其中有相同时间戳的记录，也有缺少时间戳的记录：
 
 ```sh
@@ -1137,9 +1146,23 @@ LOG
 
 没有命中时，文本输出会显示“没有找到字段和值都精确匹配的记录”；`--json` 仍会返回空的 `events` 和 `undated_events` 数组。
 
+仓库还提供了一个包含 JSONL 和普通文本日志的可直接运行示例：[examples/trace_timeline/README.md](examples/trace_timeline/README.md)。从仓库根目录执行：
+
+```sh
+cargo build --locked
+./target/debug/logloom trace \
+  --request-id trace-demo-42 \
+  --field trace_id \
+  examples/trace_timeline/gateway.jsonl \
+  examples/trace_timeline/worker.log \
+  examples/trace_timeline/payments.jsonl
+```
+
+该示例应精确命中 7 条记录，其中 6 条有可识别时间、1 条单独列在无时间记录中。带时间的记录按时间升序排列；相同时间戳时保持显式输入文件顺序和原始行号的稳定顺序。最早和最晚时间为 `2026-12-22T09:00:03Z` 与 `2026-12-22T09:00:10Z`，观测时间跨度为 7 秒；相似编号 `trace-demo-420` 不会被匹配。使用 `--json` 时可在 `events`、`undated_events` 和 `observed_time_span` 中查看这些结果，并保留每条记录的 `source`、`line_number` 和 `raw`。
+
 ### 导出离线请求追踪 HTML
 
-`trace --html <路径>` 可将匹配到的请求轨迹导出为独立 HTML 文件，不需要启动 Logloom 网页工作台或连接网络即可查看。下面创建两份包含相同 `request_id` 的合成日志：
+`trace --html <路径>` 可将匹配到的请求轨迹导出为独立 HTML 文件，不需要启动 Logloom 网页工作台或连接网络即可查看。`--json` 与 `--html` 互斥：前者适合脚本处理，后者适合离线查看。下面创建两份包含相同 `request_id` 的合成日志：
 
 ```sh
 cat > api.jsonl <<'LOG'

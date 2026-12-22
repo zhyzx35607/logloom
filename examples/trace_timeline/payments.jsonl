@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-22T09:00:05Z","level":"INFO","trace_id":"trace-demo-42","message":"synthetic payment authorization succeeded","provider":"sample-provider"}
+{"timestamp":"2026-12-22T09:00:10Z","level":"ERROR","trace_id":"trace-demo-42","message":"synthetic payment capture failed","error_code":"DEMO_PAYMENT_TIMEOUT"}
+{"level":"WARN","trace_id":"trace-demo-42","message":"synthetic payment retry scheduled without timestamp"}
+{"timestamp":"2026-12-22T09:00:11Z","level":"INFO","trace_id":"trace-demo-420","message":"independent payment event with a similar trace id"}
