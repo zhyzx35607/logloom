@@ -27,6 +27,8 @@ jobs:
         run: cargo clippy -- -D warnings
       - name: 发布构建
         run: cargo build --release
+      - name: 时间桶摘要端到端冒烟验证
+        run: bash scripts/smoke_time_bucket_summary.sh target/release/logloom
       - name: 错误上下文导出冒烟验证
         run: bash scripts/smoke_error_context_export.sh target/release/logloom
       - name: 错误聚类端到端冒烟验证
