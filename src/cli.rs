@@ -19,7 +19,7 @@ use logloom::{
         EventTimelineFilter,
     },
     field_stats::{field_stats_report, FieldStatsFilter, FieldStatsReport},
-    live_tail::LiveTail,
+    live_tail::{render_tail_record, LiveTail},
     multiline_events::{detect_numbered_events, MultilineEvent},
     request_threads::build_request_thread,
     request_timeline::{
@@ -39,7 +39,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -237,6 +237,25 @@ struct FollowOptions {
     paths: Vec<PathBuf>,
     query: String,
     level: Option<String>,
+    color: FollowColorMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FollowColorMode {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+impl FollowColorMode {
+    fn enabled(self, is_terminal: bool, no_color: bool) -> bool {
+        match self {
+            Self::Auto => is_terminal && !no_color,
+            Self::Always => true,
+            Self::Never => false,
+        }
+    }
 }
 
 fn parse_follow_options(args: &[String]) -> Result<FollowOptions, String> {
@@ -283,6 +302,25 @@ fn parse_follow_options(args: &[String]) -> Result<FollowOptions, String> {
                     return Err("选项 --level 需要非空级别".to_string());
                 }
                 options.level = Some(value.clone());
+            }
+            "--color" | "--颜色" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .filter(|value| !value.starts_with('-'))
+                    .ok_or_else(|| {
+                        "选项 --color 需要一个颜色模式（auto、always 或 never）".to_string()
+                    })?;
+                options.color = match value.as_str() {
+                    "auto" => FollowColorMode::Auto,
+                    "always" => FollowColorMode::Always,
+                    "never" => FollowColorMode::Never,
+                    _ => {
+                        return Err(format!(
+                            "选项 --color 的值 {value:?} 无效，请使用 auto、always 或 never"
+                        ));
+                    }
+                };
             }
             value if value.starts_with('-') => {
                 return Err(format!(
@@ -366,6 +404,10 @@ fn run_follow(args: &[String]) -> Result<(), String> {
     ctrlc::set_handler(move || signal_running.store(false, Ordering::SeqCst))
         .map_err(|error| format!("无法注册 Ctrl-C 停止处理：{error}"))?;
 
+    let color = options.color.enabled(
+        std::io::stdout().is_terminal(),
+        std::env::var_os("NO_COLOR").is_some(),
+    );
     let filter = SearchFilter {
         query: options.query,
         level: options.level,
@@ -388,7 +430,7 @@ fn run_follow(args: &[String]) -> Result<(), String> {
         .flush()
         .map_err(|error| format!("刷新输出失败：{error}"))?;
     for record in startup_records {
-        println!("{}:{}: {}", record.source, record.line_number, record.raw);
+        println!("{}", render_tail_record(&record, color));
         std::io::stdout()
             .flush()
             .map_err(|error| format!("刷新输出失败：{error}"))?;
@@ -396,7 +438,7 @@ fn run_follow(args: &[String]) -> Result<(), String> {
     while running.load(Ordering::SeqCst) {
         for tail in &mut tails {
             for record in tail.poll_filtered(&filter).records {
-                println!("{}:{}: {}", record.source, record.line_number, record.raw);
+                println!("{}", render_tail_record(&record, color));
                 std::io::stdout()
                     .flush()
                     .map_err(|error| format!("刷新输出失败：{error}"))?;
@@ -410,7 +452,7 @@ fn run_follow(args: &[String]) -> Result<(), String> {
 
 fn print_follow_help() {
     println!(
-        "logloom follow — 实时跟随新增日志\n\n用法：\n  logloom follow <日志文件...> [--file <日志文件>] [-q|--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--文件 <日志文件>] [--关键词 <词>] [--级别 <级别>]\n\n选项：\n  --file <日志文件>     指定要跟随的日志文件，可重复使用（兼容 --文件）\n  -q, --query <关键词>  仅显示包含关键词的新日志行（兼容 --关键词）\n  --level <级别>        仅显示指定级别的新日志行（兼容 --级别）\n  -h, --help            显示此帮助\n\n命令启动后只检查文件末尾新增的完整行，筛选条件可组合使用。输出保留文件路径、原始行号和原始内容；按 Ctrl-C 优雅停止，不会修改日志文件。\n\n示例：\n  logloom follow --file ./app.log --query timeout --level ERROR\n  logloom follow ./app.log --file ./worker.log -q 数据库\n  logloom 实时跟随 ./app.log --文件 ./worker.log --级别 WARN"
+        "logloom follow — 实时跟随新增日志\n\n用法：\n  logloom follow <日志文件...> [--file <日志文件>] [-q|--query <关键词>] [--level <级别>] [--color auto|always|never]\n  logloom 实时跟随 <日志文件...> [--文件 <日志文件>] [--关键词 <词>] [--级别 <级别>] [--颜色 auto|always|never]\n\n选项：\n  --file <日志文件>     指定要跟随的日志文件，可重复使用（兼容 --文件）\n  -q, --query <关键词>  仅显示包含关键词的新日志行（兼容 --关键词）\n  --level <级别>        仅显示指定级别的新日志行（兼容 --级别）\n  --color <模式>        输出颜色模式 auto、always 或 never，默认 auto（兼容 --颜色）\n  -h, --help            显示此帮助\n\n命令启动后只检查文件末尾新增的完整行，筛选条件可组合使用。输出保留文件路径、原始行号和原始内容；按 Ctrl-C 优雅停止，不会修改日志文件。\n颜色模式 auto 在终端按级别高亮；设置 NO_COLOR 或重定向输出时使用纯文本。always 强制着色，never 使用纯文本。\n\n示例：\n  logloom follow --file ./app.log --query timeout --level ERROR\n  logloom follow ./app.log --file ./worker.log -q 数据库\n  logloom 实时跟随 ./app.log --文件 ./worker.log --级别 WARN\n  logloom follow ./app.log --color always"
     );
 }
 
@@ -5593,6 +5635,7 @@ mod tests {
         try_run, validate_bookmark_export_path, validate_error_timeline_output_path,
         validate_event_timeline_output_path, validate_field_stats_output_path,
         validate_incident_brief_output_path, Bookmark, ErrorEventsOptions, ErrorSummaryCommand,
+        FollowColorMode,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
@@ -5915,6 +5958,62 @@ mod tests {
             options.paths,
             ["app.log", "worker.log", "metrics.log", "audit.log"].map(std::path::PathBuf::from)
         );
+        assert_eq!(options.color, FollowColorMode::Auto);
+    }
+
+    #[test]
+    fn parses_follow_color_modes_and_chinese_alias() {
+        for flag in ["--color", "--颜色"] {
+            for (value, expected) in [
+                ("auto", FollowColorMode::Auto),
+                ("always", FollowColorMode::Always),
+                ("never", FollowColorMode::Never),
+            ] {
+                let options = parse_follow_options(
+                    &[
+                        "app.log", flag, value, "--query", "timeout", "--level", "ERROR",
+                    ]
+                    .map(str::to_string),
+                )
+                .unwrap();
+
+                assert_eq!(options.color, expected);
+                assert_eq!(options.paths, [std::path::PathBuf::from("app.log")]);
+                assert_eq!(options.query, "timeout");
+                assert_eq!(options.level.as_deref(), Some("ERROR"));
+            }
+        }
+    }
+
+    #[test]
+    fn follow_color_rejects_missing_and_invalid_modes() {
+        for args in [vec!["--color"], vec!["--颜色", "--level", "ERROR"]] {
+            let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
+            assert!(parse_follow_options(&args)
+                .unwrap_err()
+                .contains("需要一个颜色模式"));
+        }
+
+        for value in ["", " ", "yes", "ALWAYS"] {
+            let args = ["--color", value].map(str::to_string);
+            let error = parse_follow_options(&args).unwrap_err();
+            assert!(error.contains("无效"));
+            assert!(error.contains("auto、always 或 never"));
+        }
+    }
+
+    #[test]
+    fn follow_color_auto_respects_terminal_and_no_color() {
+        for is_terminal in [false, true] {
+            for no_color in [false, true] {
+                assert_eq!(
+                    FollowColorMode::Auto.enabled(is_terminal, no_color),
+                    is_terminal && !no_color
+                );
+                assert!(FollowColorMode::Always.enabled(is_terminal, no_color));
+                assert!(!FollowColorMode::Never.enabled(is_terminal, no_color));
+            }
+        }
     }
 
     #[test]

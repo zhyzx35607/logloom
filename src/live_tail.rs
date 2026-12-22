@@ -25,6 +25,33 @@ pub struct TailRecord {
     pub raw: String,
 }
 
+/// Renders a followed record with its source path and original line number.
+///
+/// When `color` is enabled, recognized log levels add ANSI styling around the
+/// raw line. The record itself is preserved and the returned string has no
+/// trailing newline. Callers can disable color for redirected output.
+pub fn render_tail_record(record: &TailRecord, color: bool) -> String {
+    let style = if color {
+        let (_, level, _, _) = crate::parse_line(&record.raw);
+        match level.as_deref().map(str::to_ascii_uppercase).as_deref() {
+            Some("TRACE") => Some("\x1b[90m"),
+            Some("DEBUG") => Some("\x1b[36m"),
+            Some("INFO") => Some("\x1b[32m"),
+            Some("WARN" | "WARNING") => Some("\x1b[33m"),
+            Some("ERROR") => Some("\x1b[31m"),
+            Some("FATAL" | "CRITICAL") => Some("\x1b[1;31m"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let raw = match style {
+        Some(style) => format!("{style}{}\x1b[0m", record.raw),
+        None => record.raw.clone(),
+    };
+    format!("{}:{}: {raw}", record.source, record.line_number)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TailPoll {
     pub records: Vec<TailRecord>,
@@ -247,7 +274,7 @@ impl PlatformIdentity {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveTail, TailStatus};
+    use super::{render_tail_record, LiveTail, TailRecord, TailStatus};
     use crate::SearchFilter;
     use std::fs;
     use std::path::PathBuf;
@@ -388,5 +415,108 @@ mod tests {
         });
         assert_eq!(report.records.len(), 1);
         assert_eq!(report.records[0].raw, "ERROR failed");
+    }
+
+    #[test]
+    fn filtered_polls_combine_level_and_query_without_replaying_filtered_records() {
+        let temp = TempFile::new();
+        let mut tail = tail(&temp);
+        let filter = SearchFilter {
+            query: "connection timeout".to_string(),
+            level: Some("eRrOr".to_string()),
+            ..SearchFilter::default()
+        };
+        let initial = concat!(
+            "seed\n",
+            "INFO connection timeout\n",
+            "ERROR connection refused\n",
+            "{\"level\":\"error\",\"message\":\"Connection timeout\"}\n",
+            "severity=ERROR message=\"connection timeout pending"
+        );
+        fs::write(&temp.path, initial).unwrap();
+        let first = tail.poll_filtered(&filter);
+        assert_eq!(first.records.len(), 1);
+        assert_eq!(first.records[0].line_number, 4);
+        assert_eq!(first.offset, initial.len() as u64);
+        assert!(tail.poll_filtered(&filter).records.is_empty());
+
+        fs::write(
+            &temp.path,
+            format!("{initial}\"\nDEBUG connection timeout\n"),
+        )
+        .unwrap();
+        let second = tail.poll_filtered(&filter);
+        assert_eq!(second.records.len(), 1);
+        assert_eq!(second.records[0].line_number, 5);
+        assert_eq!(
+            second.records[0].raw,
+            "severity=ERROR message=\"connection timeout pending\""
+        );
+        assert!(tail.poll().records.is_empty());
+    }
+
+    #[test]
+    fn renders_ansi_colors_for_supported_levels() {
+        for (level, style) in [
+            ("TRACE", "90"),
+            ("DEBUG", "36"),
+            ("INFO", "32"),
+            ("WARN", "33"),
+            ("WARNING", "33"),
+            ("ERROR", "31"),
+            ("FATAL", "1;31"),
+            ("CRITICAL", "1;31"),
+        ] {
+            let record = TailRecord {
+                source: "app.log".to_string(),
+                line_number: 42,
+                file_generation: 0,
+                raw: format!("{level} example"),
+            };
+            assert_eq!(
+                render_tail_record(&record, true),
+                format!("app.log:42: \x1b[{style}m{level} example\x1b[0m")
+            );
+        }
+    }
+
+    #[test]
+    fn render_uses_parsed_level_and_preserves_original_content() {
+        let record = TailRecord {
+            source: "应用.log".to_string(),
+            line_number: 7,
+            file_generation: 2,
+            raw: r#"{"severity":"wArNiNg","message":"ERROR 数据库连接"}"#.to_string(),
+        };
+        let original = record.clone();
+        assert_eq!(
+            render_tail_record(&record, true),
+            format!("应用.log:7: \x1b[33m{}\x1b[0m", original.raw)
+        );
+        assert_eq!(
+            render_tail_record(&record, false),
+            format!("应用.log:7: {}", original.raw)
+        );
+        assert_eq!(record, original);
+    }
+
+    #[test]
+    fn leaves_unknown_or_missing_levels_uncolored() {
+        for raw in [
+            "unstructured message",
+            r#"{"level":"NOTICE","message":"ERROR text"}"#,
+            r#"{"message":"ERROR text"}"#,
+        ] {
+            let record = TailRecord {
+                source: "app.log".to_string(),
+                line_number: 1,
+                file_generation: 0,
+                raw: raw.to_string(),
+            };
+            assert_eq!(
+                render_tail_record(&record, true),
+                format!("app.log:1: {raw}")
+            );
+        }
     }
 }

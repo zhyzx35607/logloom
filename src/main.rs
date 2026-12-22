@@ -353,7 +353,7 @@ fn print_help() {
     println!("\n事件摘要命令：\n  logloom incident-brief <日志文件...> [选项]\n  logloom 事件摘要 <日志文件...> [选项]\n  根据筛选条件生成 Markdown 事件摘要；运行 `logloom incident-brief --help` 查看详情。");
     println!("\n错误时间线命令：\n  logloom error-timeline <日志文件...> [--window 5m] [--from 时间] [--to 时间]\n  按时间窗口统计错误数量并保留来源行号；运行 `logloom error-timeline --help` 查看详情。");
     println!(
-        "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--query <关键词>] [--level <级别>]\n  logloom 实时跟随 <日志文件...> [--关键词 <词>] [--级别 <级别>]\n  按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"
+        "\n实时跟随新增日志：\n  logloom follow <日志文件...> [--file <日志文件>] [--query <关键词>] [--level <级别>] [--color auto|always|never]\n  logloom 实时跟随 <日志文件...> [--文件 <日志文件>] [--关键词 <词>] [--级别 <级别>] [--颜色 auto|always|never]\n  终端默认按级别高亮，NO_COLOR 可关闭自动着色。按 Ctrl-C 停止，输出保留来源路径、行号与原始内容。运行 `logloom follow --help` 查看详情。"
     );
     println!(
         "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告\n  error-clusters <日志文件...> [--format text|json|markdown|html] [选项] — 归并 ERROR、FATAL 和 CRITICAL 日志，默认输出文本表格（错误归并）\n  error-message-rank <日志文件...> [--top <数量>] [--json] — 按完整错误消息精确排行，并保留原始记录位置\n  peaks --granularity <1m|5m> <日志文件...> — 按 1 分钟或 5 分钟窗口统计错误高峰"
