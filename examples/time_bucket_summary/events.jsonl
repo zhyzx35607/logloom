@@ -1,0 +1,10 @@
+{"timestamp":"2026-12-22T10:00:00Z","level":"INFO","service":"api","message":"服务启动"}
+{"timestamp":"2026-12-22T10:05:00Z","level":"WARN","service":"api","message":"缓存命中率低于目标"}
+{"timestamp":"2026-12-22T10:14:59Z","level":"ERROR","service":"database","message":"连接池耗尽"}
+{"timestamp":"2026-12-22T10:15:00Z","level":"FATAL","service":"payments","message":"支付服务启动失败"}
+{"timestamp":"2026-12-22T10:16:30Z","level":"ERROR","service":"database","message":"连接池耗尽"}
+{"timestamp":"2026-12-22T10:29:59Z","level":"ERROR","service":"database","message":"连接池耗尽"}
+{"timestamp":"2026-12-22T10:30:00Z","level":"INFO","service":"database","message":"连接池恢复"}
+{"timestamp":"2026-12-22T10:31:00Z","level":"WARN","service":"worker","message":"队列积压"}
+{"timestamp":"2026-12-22T10:46:00Z","level":"ERROR","service":"gateway","message":"上游请求超时"}
+{"timestamp":"2026-12-22T10:45:00Z","level":"INFO","service":"gateway","message":"上游请求恢复"}

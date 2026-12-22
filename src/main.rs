@@ -358,6 +358,7 @@ fn print_help() {
     println!(
         "\n更多命令：\n  diagnostic-export <日志文件...> --output <路径> [选项] — 将当前筛选命中及前后文导出为可分享的 Markdown 排查摘录\n  error-summary <日志文件...> --format json|markdown|html [选项] — 按服务、级别和时间筛选错误分组；JSON 加 --share 或选择 HTML 可导出脱敏报告\n  error-clusters <日志文件...> [--format text|json|markdown|html] [选项] — 归并 ERROR、FATAL 和 CRITICAL 日志，默认输出文本表格（错误归并）\n  error-message-rank <日志文件...> [--top <数量>] [--json] — 按完整错误消息精确排行，并保留原始记录位置\n  peaks --granularity <1m|5m> <日志文件...> — 按 1 分钟或 5 分钟窗口统计错误高峰"
     );
+    println!("  time-bucket-summary <日志文件...> [--window <时长>] [--format table|json] — 汇总固定时间桶中的各级别数量并定位错误峰值");
     println!("\n日志导出：\n  logloom export <日志文件...> --format jsonl|csv --output <路径> [筛选选项]");
     println!("\n错误上下文命令：\n  logloom error-context <日志文件...> [--before 数量] [--after 数量] [--query 关键词] [--output <路径>]\n  logloom error-context-export <日志文件...> [选项]\n  logloom 错误上下文 <日志文件...> [选项]\n  logloom 错误上下文导出 <日志文件...> [选项]\n  --output、-o、--输出 <路径> 将纯文本结果写入文件，使用 - 输出到标准输出。\n  查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文；支持用 - 从标准输入读取。运行 `logloom error-context --help` 查看详情。");
     println!("\n错误事件命令：\n  logloom error-events <日志文件...> [--query 文本] [--level 级别] [--from 时间] [--to 时间] [--json]\n  logloom 错误事件 <日志文件...> [选项]\n  合并 Python、Java 异常堆栈与相邻错误标题，保留原始行号。运行 `logloom error-events --help` 查看详情。");

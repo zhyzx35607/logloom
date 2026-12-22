@@ -150,6 +150,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_error_trend(&args[1..])?;
         return Ok(true);
     }
+    if matches!(command, "time-bucket-summary" | "时间区间汇总") {
+        run_time_bucket_summary(&args[1..])?;
+        return Ok(true);
+    }
     if matches!(command, "peaks" | "错误高峰") {
         run_error_peaks(&args[1..])?;
         return Ok(true);
@@ -2498,6 +2502,220 @@ fn run_error_peaks(args: &[String]) -> Result<(), String> {
     let peaks = build_error_peaks(&store.entries, options.granularity);
     print!("{}", render_error_peaks(&peaks));
     Ok(())
+}
+
+fn run_time_bucket_summary(args: &[String]) -> Result<(), String> {
+    let options = parse_time_bucket_summary_options(args)?;
+    if options.help {
+        print_time_bucket_summary_help();
+        return Ok(());
+    }
+    if options.files.is_empty() {
+        return Err(
+            "时间区间汇总至少需要一个日志文件；运行 `logloom time-bucket-summary --help` 查看用法"
+                .to_string(),
+        );
+    }
+    if let Some(output_path) = options.output.as_deref() {
+        validate_time_bucket_summary_output_path(output_path, &options.files)?;
+    }
+
+    let mut store = LogStore::new();
+    let mut stdin_loaded = false;
+    for path in &options.files {
+        if path == "-" {
+            if stdin_loaded {
+                continue;
+            }
+            stdin_loaded = true;
+            let stdin = std::io::stdin();
+            store
+                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .map_err(|error| format!("读取标准输入失败：{error}"))?;
+            continue;
+        }
+        store
+            .load_path(Path::new(path))
+            .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
+    }
+
+    let summary = logloom::time_bucket_summary::build_time_bucket_summary(
+        &store.entries,
+        options.window_seconds,
+    )
+    .map_err(|error| format!("生成时间区间汇总失败：{error}"))?;
+    let format = options.format.as_deref().unwrap_or("table");
+    let mut rendered = match format {
+        "json" => serde_json::to_string_pretty(&summary)
+            .map_err(|error| format!("序列化时间区间汇总失败：{error}"))?,
+        "table" => render_time_bucket_summary_table(&summary),
+        _ => unreachable!("time-bucket-summary parser validates --format"),
+    };
+    if !rendered.ends_with('\n') {
+        rendered.push('\n');
+    }
+
+    if let Some(output) = options.output {
+        std::fs::write(&output, rendered)
+            .map_err(|error| format!("写入时间区间汇总文件 {} 失败：{error}", output.display()))?;
+        println!("时间区间汇总已输出到 {}", output.display());
+    } else {
+        print!("{rendered}");
+    }
+    Ok(())
+}
+
+fn render_time_bucket_summary_table(
+    summary: &logloom::time_bucket_summary::TimeBucketSummary,
+) -> String {
+    let mut table = String::new();
+    let _ = writeln!(table, "时间区间汇总（窗口：{} 秒）", summary.window_seconds);
+    let _ = writeln!(
+        table,
+        "输入记录：{} 条 | 有效时间戳：{} 条 | 无有效时间戳：{} 条",
+        summary.input_count, summary.timestamped_count, summary.untimestamped_count
+    );
+    let _ = writeln!(
+        table,
+        "错误数按 ERROR、FATAL、CRITICAL 合计；错误峰值指该窗口内错误数最高的区间。"
+    );
+    if summary.buckets.is_empty() {
+        let _ = writeln!(table, "没有可汇总的时间区间：未发现可解析的日志时间戳。");
+        return table;
+    }
+
+    let _ = writeln!(
+        table,
+        "\nUTC 起止区间 | 总数 | 各级别计数 | 未知级别 | 错误数"
+    );
+    let _ = writeln!(table, "--- | ---: | --- | ---: | ---:");
+    for bucket in &summary.buckets {
+        let levels = if bucket.levels.is_empty() {
+            "无".to_string()
+        } else {
+            bucket
+                .levels
+                .iter()
+                .map(|(level, count)| format!("{}={count}", escape_text_table_cell(level)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = writeln!(
+            table,
+            "[{}, {}) | {} | {} | {} | {}",
+            format_error_timeline_timestamp(bucket.bucket_start),
+            format_error_timeline_timestamp(bucket.bucket_end),
+            bucket.count,
+            levels,
+            bucket.unknown_level_count,
+            bucket.error_count
+        );
+    }
+
+    if let Some(peak) = &summary.peak_error_bucket {
+        let _ = writeln!(
+            table,
+            "\n错误峰值：[{}, {})，{} 条错误",
+            format_error_timeline_timestamp(peak.bucket_start),
+            format_error_timeline_timestamp(peak.bucket_end),
+            peak.count
+        );
+    } else {
+        let _ = writeln!(table, "\n错误峰值：没有包含错误记录的时间区间。");
+    }
+    table
+}
+
+#[derive(Debug)]
+struct TimeBucketSummaryOptions {
+    files: Vec<String>,
+    window_seconds: u64,
+    format: Option<String>,
+    output: Option<PathBuf>,
+    help: bool,
+}
+
+fn parse_time_bucket_summary_options(args: &[String]) -> Result<TimeBucketSummaryOptions, String> {
+    let mut options = TimeBucketSummaryOptions {
+        files: Vec::new(),
+        window_seconds: parse_window_seconds("1h")
+            .expect("default time bucket summary window is valid"),
+        format: None,
+        output: None,
+        help: false,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        match argument {
+            "-h" | "--help" => options.help = true,
+            "--window" | "--窗口" => {
+                let value = next_value(args, &mut index, argument)?;
+                options.window_seconds = parse_window_seconds(&value)
+                    .map_err(|error| format!("选项 {argument} 无效：{error}"))?;
+            }
+            "--format" | "--格式" => {
+                let value = next_value(args, &mut index, argument)?
+                    .trim()
+                    .to_ascii_lowercase();
+                set_time_bucket_summary_format(&mut options.format, &value)?;
+            }
+            "--json" => set_time_bucket_summary_format(&mut options.format, "json")?,
+            "--output" | "--输出" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空文件路径"));
+                }
+                if options.output.is_some() {
+                    return Err("选项 --output 只能指定一次".to_string());
+                }
+                options.output = Some(PathBuf::from(value));
+            }
+            "-" => options.files.push(argument.to_string()),
+            value if value.starts_with('-') => {
+                return Err(format!(
+                    "未知时间区间汇总选项：{value}\n运行 `logloom time-bucket-summary --help` 查看用法"
+                ));
+            }
+            value => options.files.push(value.to_string()),
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+fn set_time_bucket_summary_format(format: &mut Option<String>, value: &str) -> Result<(), String> {
+    if !matches!(value, "json" | "table") {
+        return Err("时间区间汇总格式必须是 json 或 table".to_string());
+    }
+    if format.as_deref().is_some_and(|existing| existing != value) {
+        return Err("--json 与 --format 指定的输出格式冲突".to_string());
+    }
+    *format = Some(value.to_string());
+    Ok(())
+}
+
+fn validate_time_bucket_summary_output_path(
+    output_path: &Path,
+    input_files: &[String],
+) -> Result<(), String> {
+    if input_files
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .any(|path| same_path(output_path, Path::new(path)))
+    {
+        return Err(format!(
+            "时间区间汇总输出文件不能覆盖输入日志：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn print_time_bucket_summary_help() {
+    println!(
+        "logloom time-bucket-summary / 时间区间汇总 — 按 UTC 固定窗口汇总日志数量与级别\n\n用法：\n  logloom time-bucket-summary <日志文件...> [选项]\n  logloom 时间区间汇总 <日志文件...> [选项]\n\n选项：\n  --window <时间>      时间窗口，默认 1h；支持秒、分钟、小时和天\n  --format <格式>      输出 table 或 json，默认 table\n  --json               输出 JSON\n  --output <路径>      写入指定文件；省略时输出到标准输出\n  -h、--help           显示此帮助\n\n无时间戳或时间戳无法解析的记录计入无有效时间戳数，不进入时间区间。错误数按 ERROR、FATAL 和 CRITICAL 统计。\n\n示例：\n  logloom time-bucket-summary ./api.log ./worker.log --window 1h\n  logloom 时间区间汇总 ./app.jsonl --window 30m --json --output ./summary.json"
+    );
 }
 
 fn render_error_peaks(peaks: &logloom::error_peaks::ErrorPeaks) -> String {
@@ -5834,13 +6052,15 @@ mod tests {
         parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
         parse_follow_options, parse_incident_brief_options,
         parse_markdown_request_timeline_options, parse_options, parse_saved_search_options,
-        render_bookmark_json, render_error_message_ranking, render_error_peaks,
-        render_error_summary, render_error_timeline_markdown, render_field_stats_csv,
-        render_field_stats_json, run_error_log_compare, run_filtered_log_export, run_follow,
-        try_run, validate_bookmark_export_path, validate_error_context_output_path,
+        parse_time_bucket_summary_options, render_bookmark_json, render_error_message_ranking,
+        render_error_peaks, render_error_summary, render_error_timeline_markdown,
+        render_field_stats_csv, render_field_stats_json, render_time_bucket_summary_table,
+        run_error_log_compare, run_filtered_log_export, run_follow, try_run,
+        validate_bookmark_export_path, validate_error_context_output_path,
         validate_error_timeline_output_path, validate_event_timeline_output_path,
-        validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
-        ErrorEventsOptions, ErrorSummaryCommand, FollowColorMode,
+        validate_field_stats_output_path, validate_incident_brief_output_path,
+        validate_time_bucket_summary_output_path, Bookmark, ErrorEventsOptions,
+        ErrorSummaryCommand, FollowColorMode,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
@@ -5850,6 +6070,7 @@ mod tests {
         compare_error_logs, ErrorLogComparisonSide, ErrorLogTimestampRange,
     };
     use logloom::run_comparison::compare_entries_with_sources;
+    use logloom::time_bucket_summary::build_time_bucket_summary;
     use logloom::LogStore;
     use std::path::Path;
 
@@ -7031,6 +7252,102 @@ mod tests {
     }
 
     #[test]
+    fn parses_time_bucket_summary_options_and_defaults() {
+        let defaults = parse_time_bucket_summary_options(&["api.log".to_string()]).unwrap();
+        assert_eq!(defaults.files, ["api.log"]);
+        assert_eq!(defaults.window_seconds, 3_600);
+        assert_eq!(defaults.format, None);
+        assert_eq!(defaults.output, None);
+
+        let args = [
+            "api.log",
+            "worker.log",
+            "-",
+            "--窗口",
+            "15m",
+            "--format",
+            "JSON",
+            "--输出",
+            "summary.json",
+        ]
+        .map(str::to_string);
+        let options = parse_time_bucket_summary_options(&args).unwrap();
+        assert_eq!(options.files, ["api.log", "worker.log", "-"]);
+        assert_eq!(options.window_seconds, 900);
+        assert_eq!(options.format.as_deref(), Some("json"));
+        assert_eq!(options.output.as_deref(), Some(Path::new("summary.json")));
+
+        let json_alias =
+            parse_time_bucket_summary_options(&["api.log", "--json"].map(str::to_string)).unwrap();
+        assert_eq!(json_alias.format.as_deref(), Some("json"));
+    }
+
+    #[test]
+    fn time_bucket_summary_parser_rejects_invalid_options() {
+        for args in [
+            vec!["--window".to_string()],
+            vec!["--window".to_string(), "0s".to_string()],
+            vec!["--window".to_string(), "2weeks".to_string()],
+            vec!["--format".to_string()],
+            vec!["--format".to_string(), "csv".to_string()],
+            vec![
+                "--format".to_string(),
+                "table".to_string(),
+                "--json".to_string(),
+            ],
+            vec!["--output".to_string()],
+            vec!["--output".to_string(), " ".to_string()],
+            vec![
+                "--output".to_string(),
+                "first.json".to_string(),
+                "--output".to_string(),
+                "second.json".to_string(),
+            ],
+            vec!["--unknown".to_string()],
+        ] {
+            assert!(
+                parse_time_bucket_summary_options(&args).is_err(),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn time_bucket_summary_command_requires_an_input_file() {
+        let error = try_run(&["time-bucket-summary".to_string()]).unwrap_err();
+        assert!(error.contains("至少需要一个日志文件"));
+    }
+
+    #[test]
+    fn time_bucket_summary_table_renders_counts_and_error_peak() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2026-12-22T10:01:00Z","level":"critical","message":"failed"}"#,
+        );
+        store.append_line("api.log", 2, "untimestamped message");
+        let summary = build_time_bucket_summary(&store.entries, 3_600).unwrap();
+
+        let table = render_time_bucket_summary_table(&summary);
+        assert!(table.contains("输入记录：2 条 | 有效时间戳：1 条 | 无有效时间戳：1 条"));
+        assert!(table.contains(
+            "[2026-12-22T10:00:00.000Z, 2026-12-22T11:00:00.000Z) | 1 | CRITICAL=1 | 0 | 1"
+        ));
+        assert!(table
+            .contains("错误峰值：[2026-12-22T10:00:00.000Z, 2026-12-22T11:00:00.000Z)，1 条错误"));
+    }
+
+    #[test]
+    fn time_bucket_summary_output_cannot_overwrite_an_input_log() {
+        let inputs = vec!["./logs/../api.log".to_string(), "-".to_string()];
+        assert!(validate_time_bucket_summary_output_path(Path::new("api.log"), &inputs).is_err());
+        assert!(
+            validate_time_bucket_summary_output_path(Path::new("summary.json"), &inputs).is_ok()
+        );
+    }
+
+    #[test]
     fn parses_error_timeline_options_and_defaults() {
         let defaults = parse_error_timeline_options(&["api.log".to_string()]).unwrap();
         assert_eq!(defaults.files, ["api.log"]);
@@ -7168,6 +7485,99 @@ mod tests {
         ] {
             assert!(parse_error_peaks_options(&args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn time_bucket_summary_parser_defaults_window_and_accepts_localized_options() {
+        let defaults = parse_time_bucket_summary_options(&["api.log".to_string()]).unwrap();
+        assert_eq!(defaults.files, ["api.log"]);
+        assert_eq!(defaults.window_seconds, 3_600);
+        assert_eq!(defaults.format, None);
+
+        let options = parse_time_bucket_summary_options(
+            &[
+                "worker.log",
+                "--窗口",
+                "30m",
+                "--格式",
+                "JSON",
+                "--输出",
+                "summary.json",
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(options.files, ["worker.log"]);
+        assert_eq!(options.window_seconds, 1_800);
+        assert_eq!(options.format.as_deref(), Some("json"));
+        assert_eq!(options.output.as_deref(), Some(Path::new("summary.json")));
+    }
+
+    #[test]
+    fn time_bucket_summary_parser_rejects_conflicting_formats() {
+        let args = ["--json", "--format", "table"].map(str::to_string);
+        assert!(parse_time_bucket_summary_options(&args)
+            .unwrap_err()
+            .contains("输出格式冲突"));
+    }
+
+    #[test]
+    fn time_bucket_summary_table_renders_bucket_fields_and_empty_timestamp_notice() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2024-01-01T00:00:00Z","level":"ERROR","message":"failed"}"#,
+        );
+        store.append_line("api.log", 2, "no timestamp");
+        let summary = build_time_bucket_summary(&store.entries, 60).unwrap();
+        let table = render_time_bucket_summary_table(&summary);
+        assert!(table.contains("UTC 起止区间 | 总数 | 各级别计数 | 未知级别 | 错误数"));
+        assert!(table.contains("ERROR=1"));
+        assert!(table.contains("错误峰值："));
+
+        let empty = build_time_bucket_summary(&[], 60).unwrap();
+        assert!(render_time_bucket_summary_table(&empty)
+            .contains("没有可汇总的时间区间：未发现可解析的日志时间戳。"));
+    }
+
+    #[test]
+    fn time_bucket_summary_english_and_chinese_commands_return_as_handled() {
+        let directory = request_timeline_test_directory("time-bucket-summary-cli");
+        let input = directory.join("app.jsonl");
+        std::fs::write(
+            &input,
+            "{\"timestamp\":\"2024-01-01T00:00:00Z\",\"level\":\"ERROR\",\"message\":\"failed\"}\n",
+        )
+        .unwrap();
+
+        let english_output = directory.join("summary.json");
+        let english_args = [
+            "time-bucket-summary".to_string(),
+            input.to_string_lossy().into_owned(),
+            "--json".to_string(),
+            "--output".to_string(),
+            english_output.to_string_lossy().into_owned(),
+        ];
+        assert!(try_run(&english_args).unwrap());
+        let json = std::fs::read_to_string(&english_output).unwrap();
+        assert!(json.contains("\"window_seconds\": 3600"));
+
+        let chinese_output = directory.join("summary.txt");
+        let chinese_args = [
+            "时间区间汇总".to_string(),
+            input.to_string_lossy().into_owned(),
+            "--窗口".to_string(),
+            "1m".to_string(),
+            "--输出".to_string(),
+            chinese_output.to_string_lossy().into_owned(),
+        ];
+        assert!(try_run(&chinese_args).unwrap());
+        let table = std::fs::read_to_string(&chinese_output).unwrap();
+        assert!(table.contains("时间区间汇总（窗口：60 秒）"));
+        assert!(table.contains("ERROR=1"));
+
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

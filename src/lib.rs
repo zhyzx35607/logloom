@@ -27,6 +27,7 @@ pub mod request_trace_html;
 pub mod request_trail;
 pub mod run_comparison;
 pub mod saved_searches;
+pub mod time_bucket_summary;
 pub mod time_navigation;
 pub mod time_window_context;
 pub mod volume_timeline;
@@ -63,6 +64,9 @@ pub use multiline_events::{
     MultilineEvent,
 };
 pub use saved_searches::{SavedSearch, SavedSearchStore};
+pub use time_bucket_summary::{
+    build_time_bucket_summary, TimeBucketSummary, TimeBucketSummaryBucket, TimeBucketSummaryPeak,
+};
 pub use time_navigation::TimeBucket;
 pub use time_window_context::{
     build_time_window_context, render_time_window_context_markdown, TimeWindowContextEntry,
