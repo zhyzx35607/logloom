@@ -33,6 +33,8 @@ jobs:
         run: python3 scripts/smoke_error_clusters.py --bin target/release/logloom
       - name: 发布错误差异真实 CLI 冒烟验证
         run: python3 scripts/smoke_error_diff.py --bin target/release/logloom
+      - name: 两份日志错误对比真实 CLI 冒烟验证
+        run: bash scripts/smoke_log_compare.sh
       - name: 新增错误模式真实 CLI 冒烟验证
         run: python3 scripts/smoke_logloom_error_pattern_diff.py --bin target/release/logloom
       - name: 跨文件请求追踪冒烟验证
