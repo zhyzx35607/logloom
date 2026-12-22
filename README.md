@@ -1055,6 +1055,15 @@ logloom JSON筛选 ./logs --字段 context.service --值 payments
 
 `json-filter` 递归读取指定目录，并逐行解析 JSON；字段和值采用精确匹配。字段路径使用点号访问嵌套对象，也支持数组下标，例如 `context.service`、`items.0.id`。命中时输出 `来源:行号: 原始内容`。字符串按原文匹配，数字、布尔值和 `null` 按 JSON 写法传值。格式错误的行会显示来源行号和解析错误后跳过；字段不存在、没有匹配记录或没有有效 JSON 行时会给出中文提示。与 `request` 不同，此命令只筛选 JSON，不匹配文本 `key=value`。
 
+添加 `--output`（或 `--输出`）可把匹配记录按原始 JSON 行写入独立的 JSON Lines 文件；没有匹配时仍会创建空文件，便于脚本稳定处理。导出文件不能覆盖输入日志。仓库提供了合成日志和可直接运行的示例：
+
+```sh
+logloom json-filter examples/json_field_filter/events.jsonl \
+  --field context.service --value payments --output ./payments.jsonl
+```
+
+命令会在终端保留来源与行号，同时将两条 `payments` 记录原样写入 `payments.jsonl`；遇到示例中的格式错误行时会显示该行号和解析错误并跳过。运行 `sh scripts/smoke_json_field_filter.sh` 可验证嵌套字段匹配、无匹配空文件、导出内容和格式错误提示。
+
 ### 使用 `trace` 串联跨文件请求
 
 `trace` 按字段和值精确查找一次请求在多份日志中的记录，默认字段是 `request_id`。下面的命令会在当前目录创建两份可直接复制的 JSONL 样例；其中有相同时间戳的记录，也有缺少时间戳的记录：

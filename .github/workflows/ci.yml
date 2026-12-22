@@ -43,6 +43,8 @@ jobs:
         run: python3 scripts/smoke_log_incident_brief.py target/release/logloom
       - name: 字段筛选网页与导出冒烟验证
         run: python3 scripts/smoke_log_field_filter.py target/release/logloom
+      - name: JSON 字段筛选与导出冒烟验证
+        run: sh scripts/smoke_json_field_filter.sh target/release/logloom
       - name: 错误上下文视图端到端冒烟验证
         run: bash scripts/smoke_error_context_view.sh target/release/logloom
       - name: 错误事件冒烟验证

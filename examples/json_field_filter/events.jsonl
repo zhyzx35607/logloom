@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-20T09:00:00Z","context":{"service":"payments"},"request_id":"req-42","message":"创建订单成功"}
+{"timestamp":"2026-12-20T09:00:01Z","context":{"service":"catalog"},"request_id":"req-43","message":"读取商品信息"}
+{"timestamp":"2026-12-20T09:00:02Z","context":{"service":"payments"},"request_id":"req-44","message":"支付服务响应超时"}
+{"timestamp":"2026-12-20T09:00:03Z","context":{"service":"payments"},"request_id":
