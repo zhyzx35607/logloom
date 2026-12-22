@@ -93,15 +93,13 @@ cat ./app.log | logloom - --query '连接超时'
 
 第一条命令会显示每条关键词命中记录及同一来源前后各两行；命中行以 `>` 标记。
 
-要先体验发布前后对比，可在克隆后的仓库根目录构建程序并运行自带的合成样例，无需准备自己的日志，也不会启动网页服务：
+要快速比较两次运行中的错误，可在仓库根目录运行自带样例，无需准备自己的日志，也不会启动网页服务：
 
 ```sh
-cargo build --release --locked
-./target/release/logloom error-log-compare \
-  examples/error-diff/before.jsonl examples/error-diff/after.jsonl
+cargo run -- compare examples/log_compare/before.log examples/log_compare/after.log --level error
 ```
 
-结果应包含“新增 1，消失 1，次数增加 1，次数减少 1，未变化 1”。[发布前后错误日志对比](#发布前后错误日志对比)说明了分组规则、完整预期结果和 JSON 报告导出方式。首次构建可能需要下载依赖，后续运行对比不需要网络。
+样例会显示 `QueueError` 为新增、`LegacyInventoryError` 为移除，以及数据库和支付错误组在两次运行中持续存在。时间戳和 `request_id` 等动态值默认会归一化，因此请求编号不同的同一错误仍可匹配。需要查看更完整的错误计数、来源行号和 JSON 报告时，可继续参考[发布前后错误日志对比](#发布前后错误日志对比)。首次构建可能需要下载依赖，后续运行对比不需要网络。
 
 查看多份日志中的重复异常时，可使用 `error-clusters`。下列样例共 5 组、16 条错误日志，出现最多的是数据库连接池错误，共 12 次。[错误分组摘要](#错误分组摘要)
 
@@ -352,7 +350,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `error-context`、`错误上下文`、`error-context-export`、`错误上下文导出` | 查看错误日志及其前后原文，可按关键词筛选并导出 |
 | `error-events`、`错误事件` | 将 Python、Java 堆栈和单行错误统一为可筛选事件 |
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
-| `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
+| `compare` | 比较两次运行的日志，可用 `--level` 选择级别，并使用 `--no-normalize` 或 `--json` |
 | `error-log-compare` | 对比发布前后两份错误日志，显示时间范围、记录数、分组变化、原始样例及未识别级别记录数 |
 | `time-window-context` | 按包含边界的起止时间汇总多份日志，按时间排序并导出含前后文的 Markdown |
 | `peaks` | 按 1 分钟或 5 分钟窗口统计错误高峰，并显示错误总数、时间识别情况和首条来源位置 |
@@ -732,7 +730,7 @@ printf '报告位置：%s\n' "$report_dir/comparison.json"
 - **有错误但无分组变化**：第一条命令的新增、消失、增加、减少均为 0，未变化为 4，并提示“两侧错误分组及次数一致，未发现错误分组变化（无差异）。”分组及次数相同并不保证原文逐字相同。
 - **两侧均无可识别错误**：第二条命令全部分类计数为 0，JSON 的 `rows` 为空，并提示“两侧日志均无可识别的错误记录，暂无错误分组可对比。”空文件同样不会凭空产生差异；只有一侧无错误时，另一侧的组会按方向列为新增或消失。
 
-这些结果只说明输入日志中观察到的错误分组及次数，不是健康检查结论。原始次数不是错误率，对比也不能证明发布造成了故障；应结合采样时长、流量、采集规则和监控复核。若要在同一批日志中限定两个时间窗口，请用 `error-window-compare`（只纳入带有效时间的记录）；通用 `compare` / `diff` 比较所有级别的日志，不能替代这里的错误分组对比。
+这些结果只说明输入日志中观察到的错误分组及次数，不是健康检查结论。原始次数不是错误率，对比也不能证明发布造成了故障；应结合采样时长、流量、采集规则和监控复核。若要在同一批日志中限定两个时间窗口，请用 `error-window-compare`（只纳入带有效时间的记录）；通用 `compare --level error` 适合快速查看错误消息组的新增、移除和持续情况，`error-log-compare` 则提供更完整的错误类型分组、次数变化及报告内容。
 
 ## 错误时间线
 
@@ -1202,12 +1200,14 @@ logloom stacktraces ./worker.log
 logloom stacktraces ./app.log --summary 'ValueError: invalid input' --json
 ```
 
-`compare` 默认会归一化常见时间戳和请求编号，同时保留其他数字。需要逐字比较时使用 `--no-normalize`
+`compare` 将第一个文件作为基线、第二个文件作为新运行，按日志级别和归一化后的消息比较。可用 `--level` 只比较指定级别；例如下面的命令只比较错误日志：
 
 ```sh
-logloom compare ./release-before.log ./release-after.log
+logloom compare ./release-before.log ./release-after.log --level error
 logloom compare ./release-before.log ./release-after.log --no-normalize --json
 ```
+
+结果中的“新增”表示错误组只出现在第二份日志中；“移除”表示只出现在第一份日志中；“持续”表示同一错误组在两份日志中都存在。默认会归一化常见时间戳和 `request_id`、`trace_id` 等请求编号，同时保留其他数字；需要逐字比较时使用 `--no-normalize`。在仓库根目录也可以用内置样例直接运行：`cargo run -- compare examples/log_compare/before.log examples/log_compare/after.log --level error`。
 
 ## 书签和已保存搜索
 

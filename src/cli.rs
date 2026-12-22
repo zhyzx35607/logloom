@@ -29,7 +29,8 @@ use logloom::{
     request_trace_html::render_request_trail_html,
     request_trail::build_request_trail,
     run_comparison::{
-        compare_files_with_normalization, ChangeKind, RunComparison, RunComparisonGroup,
+        compare_files_with_normalization, ChangeCounts, ChangeKind, RunComparison,
+        RunComparisonGroup,
     },
     Bookmark, BookmarkFilter, BookmarkStore, LogEntry, LogStore, SavedSearch, SavedSearchStore,
     SearchFilter,
@@ -885,6 +886,7 @@ fn run_compare(args: &[String]) -> Result<(), String> {
     let mut paths = Vec::new();
     let mut json = false;
     let mut normalize = true;
+    let mut level = None;
     let mut help = false;
     let mut index = 0;
     while index < args.len() {
@@ -892,6 +894,14 @@ fn run_compare(args: &[String]) -> Result<(), String> {
             "-h" | "--help" => help = true,
             "--json" => json = true,
             "--no-normalize" => normalize = false,
+            "--level" | "--级别" => {
+                let option = args[index].clone();
+                let value = next_value(args, &mut index, &option)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {option} 需要非空级别"));
+                }
+                level = Some(value.trim().to_string());
+            }
             value if value.starts_with('-') => {
                 return Err(format!(
                     "未知日志对比选项：{value}\n运行 `logloom compare --help` 查看用法"
@@ -912,18 +922,89 @@ fn run_compare(args: &[String]) -> Result<(), String> {
         );
     }
 
-    let result = compare_files_with_normalization(&paths[0], &paths[1], normalize)
+    let mut result = compare_files_with_normalization(&paths[0], &paths[1], normalize)
         .map_err(|error| format!("读取日志文件失败：{error}"))?;
+    if let Some(level) = level.as_deref() {
+        filter_comparison_level(&mut result, level);
+    }
     if json {
         println!(
             "{}",
             serde_json::to_string_pretty(&result)
                 .map_err(|error| format!("序列化日志对比结果失败：{error}"))?
         );
+    } else if let Some(level) = level.as_deref() {
+        print_compare_level_result(&result, level);
     } else {
         print_compare_result(&result);
     }
     Ok(())
+}
+
+fn filter_comparison_level(result: &mut RunComparison, level: &str) {
+    result.groups.retain(|group| {
+        group
+            .level
+            .as_deref()
+            .is_some_and(|group_level| group_level.eq_ignore_ascii_case(level.trim()))
+    });
+    result.counts = ChangeCounts::default();
+    for group in &result.groups {
+        match group.kind {
+            ChangeKind::Added => result.counts.added += 1,
+            ChangeKind::Removed => result.counts.removed += 1,
+            ChangeKind::Increased => result.counts.increased += 1,
+            ChangeKind::Decreased => result.counts.decreased += 1,
+            ChangeKind::Unchanged => result.counts.unchanged += 1,
+        }
+    }
+}
+
+fn print_compare_level_result(result: &RunComparison, level: &str) {
+    let level = level.to_uppercase();
+    let group_label = if level == "ERROR" {
+        "错误组"
+    } else {
+        "消息组"
+    };
+    let persistent = result.counts.increased + result.counts.decreased + result.counts.unchanged;
+    println!(
+        "日志级别对比：{}；{}（左侧） ↔ {}（右侧）",
+        level, result.left_source, result.right_source
+    );
+    println!(
+        "{group_label}变化：新增 {}，消失 {}，持续 {}（次数增多 {}，次数减少 {}，未变化 {}）",
+        result.counts.added,
+        result.counts.removed,
+        persistent,
+        result.counts.increased,
+        result.counts.decreased,
+        result.counts.unchanged
+    );
+
+    let added = result
+        .groups
+        .iter()
+        .filter(|group| group.kind == ChangeKind::Added)
+        .collect::<Vec<_>>();
+    let removed = result
+        .groups
+        .iter()
+        .filter(|group| group.kind == ChangeKind::Removed)
+        .collect::<Vec<_>>();
+    let persistent_groups = result
+        .groups
+        .iter()
+        .filter(|group| {
+            matches!(
+                group.kind,
+                ChangeKind::Increased | ChangeKind::Decreased | ChangeKind::Unchanged
+            )
+        })
+        .collect::<Vec<_>>();
+    print_compare_groups(&format!("新增{group_label}"), &added);
+    print_compare_groups(&format!("消失{group_label}"), &removed);
+    print_compare_groups(&format!("持续{group_label}"), &persistent_groups);
 }
 
 fn print_compare_result(result: &RunComparison) {
@@ -950,6 +1031,10 @@ fn print_compare_section(title: &str, groups: &[RunComparisonGroup], kind: Chang
         .iter()
         .filter(|group| group.kind == kind)
         .collect::<Vec<_>>();
+    print_compare_groups(title, &matching_groups);
+}
+
+fn print_compare_groups(title: &str, matching_groups: &[&RunComparisonGroup]) {
     println!("\n{title}（{} 个消息组）", matching_groups.len());
     if matching_groups.is_empty() {
         println!("  无");
@@ -980,7 +1065,7 @@ fn print_compare_section(title: &str, groups: &[RunComparisonGroup], kind: Chang
 
 fn print_compare_help() {
     println!(
-        "logloom compare — 按级别和消息归组比较两次运行\n\n用法：\n  logloom compare <左侧日志> <右侧日志> [--no-normalize] [--json]\n  logloom diff <左侧日志> <右侧日志> [--no-normalize] [--json]\n\n说明：\n  左侧作为基线，右侧作为新运行。归组时会折叠多余空白并忽略大小写。默认还会归一化常见日期时间以及 request_id、trace_id、correlation_id 等编号值，这些规则只用于归组，展示内容仍保留原文。结果按日志级别和消息统计新增、消失、次数增多或减少的组，并列出两侧原始文件、行号和日志行。\n  --no-normalize      关闭时间戳和常见编号值的动态归一化\n  --json              输出含统计、原文和位置的 JSON 结果\n  -h, --help          显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom compare ./before.log ./after.log --no-normalize --json\n  logloom 日志对比 before.log after.log --no-normalize"
+        "logloom compare — 按级别和消息归组比较两次运行\n\n用法：\n  logloom compare <左侧日志> <右侧日志> [--level <级别>] [--no-normalize] [--json]\n  logloom diff <左侧日志> <右侧日志> [--level <级别>] [--no-normalize] [--json]\n\n说明：\n  左侧作为基线，右侧作为新运行。归组时会折叠多余空白并忽略大小写。默认还会归一化常见日期时间以及 request_id、trace_id、correlation_id 等编号值，这些规则只用于归组，展示内容仍保留原文。结果按日志级别和消息统计新增、消失、次数增多或减少的组，并列出两侧原始文件、行号和日志行。使用 --level 只显示指定级别；错误级别摘要会将两侧均出现的组汇总为持续错误组。\n  --level, --级别 <级别>  仅比较指定日志级别（不区分大小写）\n  --no-normalize         关闭时间戳和常见编号值的动态归一化\n  --json                 输出含统计、原文和位置的 JSON 结果\n  -h, --help             显示此帮助\n\n示例：\n  logloom compare ./release-before.log ./release-after.log\n  logloom compare ./before.log ./after.log --level error\n  logloom compare ./before.log ./after.log --no-normalize --json\n  logloom 日志对比 before.log after.log --级别 ERROR"
     );
 }
 
@@ -5700,7 +5785,7 @@ fn print_help() {
 mod tests {
     use super::{
         error_context_matches, error_events_from_store, error_log_comparison_notice,
-        error_log_comparison_side_notice, error_log_source_locations,
+        error_log_comparison_side_notice, error_log_source_locations, filter_comparison_level,
         filtered_error_message_ranking_report, format_error_timeline_timestamp,
         is_markdown_request_timeline_invocation, parse_diagnostic_export_options,
         parse_error_context_options, parse_error_events_options,
@@ -5724,6 +5809,7 @@ mod tests {
     use logloom::log_comparison::{
         compare_error_logs, ErrorLogComparisonSide, ErrorLogTimestampRange,
     };
+    use logloom::run_comparison::compare_entries_with_sources;
     use logloom::LogStore;
     use std::path::Path;
 
@@ -5738,6 +5824,69 @@ mod tests {
         ));
         std::fs::create_dir_all(&directory).unwrap();
         directory
+    }
+
+    #[test]
+    fn compare_level_filter_keeps_matching_added_removed_and_persistent_groups() {
+        let mut before = LogStore::new();
+        for (line, level, message) in [
+            (1, "ERROR", "removed error"),
+            (2, "ERROR", "persistent error"),
+            (3, "ERROR", "increased error"),
+            (4, "ERROR", "decreased error"),
+            (5, "WARN", "warning only"),
+        ] {
+            before.append_line(
+                "before.log",
+                line,
+                &format!(r#"{{"level":"{level}","message":"{message}"}}"#),
+            );
+        }
+        before.append_line(
+            "before.log",
+            7,
+            r#"{"level":"ERROR","message":"decreased error"}"#,
+        );
+
+        let mut after = LogStore::new();
+        for (line, level, message) in [
+            (1, "ERROR", "added error"),
+            (2, "ERROR", "persistent error"),
+            (3, "ERROR", "increased error"),
+            (4, "ERROR", "increased error"),
+            (5, "ERROR", "decreased error"),
+            (6, "WARN", "warning only"),
+        ] {
+            after.append_line(
+                "after.log",
+                line,
+                &format!(r#"{{"level":"{level}","message":"{message}"}}"#),
+            );
+        }
+
+        let mut comparison = compare_entries_with_sources(
+            &before.entries,
+            &after.entries,
+            "before.log",
+            "after.log",
+            false,
+        );
+        filter_comparison_level(&mut comparison, "error");
+
+        assert_eq!(comparison.groups.len(), 5);
+        assert!(comparison
+            .groups
+            .iter()
+            .all(|group| group.level.as_deref() == Some("error")));
+        assert_eq!(comparison.counts.added, 1);
+        assert_eq!(comparison.counts.removed, 1);
+        assert_eq!(comparison.counts.increased, 1);
+        assert_eq!(comparison.counts.decreased, 1);
+        assert_eq!(comparison.counts.unchanged, 1);
+        assert_eq!(
+            comparison.counts.increased + comparison.counts.decreased + comparison.counts.unchanged,
+            3
+        );
     }
 
     #[test]
