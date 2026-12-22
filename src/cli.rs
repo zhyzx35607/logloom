@@ -115,7 +115,10 @@ pub fn try_run(args: &[String]) -> Result<bool, String> {
         run_context(&args[1..])?;
         return Ok(true);
     }
-    if matches!(command, "error-context" | "错误上下文") {
+    if matches!(
+        command,
+        "error-context" | "错误上下文" | "error-context-export" | "错误上下文导出"
+    ) {
         run_error_context(&args[1..])?;
         return Ok(true);
     }
@@ -3917,6 +3920,7 @@ struct ErrorContextOptions {
     before: usize,
     after: usize,
     query: String,
+    output: Option<PathBuf>,
     help: bool,
 }
 
@@ -3932,10 +3936,14 @@ fn run_error_context(args: &[String]) -> Result<(), String> {
                 .to_string(),
         );
     }
+    if let Some(output_path) = options.output.as_deref() {
+        validate_error_context_output_path(output_path, &options.files)?;
+    }
 
     let mut store = LogStore::new();
     let mut loaded_paths = HashSet::new();
     let mut stdin_loaded = false;
+    let stdin_source = unique_error_context_stdin_source(&options.files);
     for source in &options.files {
         if source == "-" {
             if stdin_loaded {
@@ -3944,7 +3952,7 @@ fn run_error_context(args: &[String]) -> Result<(), String> {
             stdin_loaded = true;
             let stdin = std::io::stdin();
             store
-                .load_reader(std::io::BufReader::new(stdin.lock()), "stdin")
+                .load_reader(std::io::BufReader::new(stdin.lock()), stdin_source.clone())
                 .map_err(|error| format!("读取标准输入失败：{error}"))?;
             continue;
         }
@@ -3961,36 +3969,94 @@ fn run_error_context(args: &[String]) -> Result<(), String> {
     let matched_ids = error_context_matches(&store, &options.query)
         .into_iter()
         .collect::<HashSet<_>>();
+    let mut rendered = String::new();
     if matched_ids.is_empty() {
-        println!("没有找到符合条件的 ERROR、FATAL 或 CRITICAL 日志。");
-        return Ok(());
-    }
-
-    let mut displayed_ids = HashSet::new();
-    for id in &matched_ids {
-        displayed_ids.extend(
-            store
-                .context(*id, options.before, options.after)
-                .into_iter()
-                .map(|entry| entry.id),
-        );
-    }
-
-    println!("错误上下文（{} 条命中）：", matched_ids.len());
-    for entry in &store.entries {
-        if displayed_ids.contains(&entry.id) {
-            let marker = if matched_ids.contains(&entry.id) {
-                ">"
-            } else {
-                " "
-            };
-            println!(
-                "{}:{}: {marker} {}",
-                entry.source, entry.line_number, entry.raw
+        writeln!(
+            rendered,
+            "没有找到符合条件的 ERROR、FATAL 或 CRITICAL 日志。"
+        )
+        .expect("writing to a String cannot fail");
+    } else {
+        let mut displayed_ids = HashSet::new();
+        for id in &matched_ids {
+            displayed_ids.extend(
+                store
+                    .context(*id, options.before, options.after)
+                    .into_iter()
+                    .map(|entry| entry.id),
             );
         }
+
+        writeln!(rendered, "错误上下文（{} 条命中）：", matched_ids.len())
+            .expect("writing to a String cannot fail");
+        for entry in &store.entries {
+            if displayed_ids.contains(&entry.id) {
+                let marker = if matched_ids.contains(&entry.id) {
+                    ">"
+                } else {
+                    " "
+                };
+                writeln!(
+                    rendered,
+                    "{}:{}: {marker} {}",
+                    entry.source, entry.line_number, entry.raw
+                )
+                .expect("writing to a String cannot fail");
+            }
+        }
+    }
+
+    if let Some(output_path) = options.output {
+        if output_path == Path::new("-") {
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(rendered.as_bytes())
+                .map_err(|error| format!("写入标准输出失败：{error}"))?;
+        } else {
+            fs::write(&output_path, rendered).map_err(|error| {
+                format!(
+                    "写入错误上下文导出文件 {} 失败：{error}",
+                    output_path.display()
+                )
+            })?;
+            println!("错误上下文已导出：{}", output_path.display());
+        }
+    } else {
+        print!("{rendered}");
     }
     Ok(())
+}
+
+fn validate_error_context_output_path(output_path: &Path, files: &[String]) -> Result<(), String> {
+    if output_path == Path::new("-") {
+        return Ok(());
+    }
+    if files
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .any(|path| same_path(output_path, Path::new(path)))
+    {
+        return Err(format!(
+            "错误上下文导出文件不能覆盖输入日志文件：{}",
+            output_path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn unique_error_context_stdin_source(paths: &[String]) -> String {
+    let used_sources = paths
+        .iter()
+        .filter(|path| path.as_str() != "-")
+        .map(|path| PathBuf::from(path).display().to_string())
+        .collect::<HashSet<_>>();
+    let mut source = "stdin".to_string();
+    let mut suffix = 1;
+    while used_sources.contains(&source) {
+        source = format!("stdin#{suffix}");
+        suffix += 1;
+    }
+    source
 }
 
 fn error_context_matches(store: &LogStore, query: &str) -> Vec<usize> {
@@ -4039,6 +4105,13 @@ fn parse_error_context_options(args: &[String]) -> Result<ErrorContextOptions, S
                     return Err(format!("选项 {argument} 需要非空关键词"));
                 }
             }
+            "--output" | "-o" | "--输出" => {
+                let value = next_value(args, &mut index, argument)?;
+                if value.trim().is_empty() {
+                    return Err(format!("选项 {argument} 需要非空文件路径"));
+                }
+                options.output = Some(PathBuf::from(value));
+            }
             value if value.starts_with('-') && value != "-" => {
                 return Err(format!(
                     "未知错误上下文选项：{value}\n运行 `logloom error-context --help` 查看用法"
@@ -4048,12 +4121,19 @@ fn parse_error_context_options(args: &[String]) -> Result<ErrorContextOptions, S
         }
         index += 1;
     }
+    if options
+        .output
+        .as_ref()
+        .is_some_and(|path| path.as_os_str().is_empty())
+    {
+        return Err("--output 需要非空文件路径".to_string());
+    }
     Ok(options)
 }
 
 fn print_error_context_help() {
     println!(
-        "logloom error-context — 查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文\n\n用法：\n  logloom error-context <日志文件...> [选项]\n  logloom 错误上下文 <日志文件...> [选项]\n\n选项：\n  --before <数量>    每条错误前显示的行数，默认 3（兼容 --前）\n  --after <数量>     每条错误后显示的行数，默认 3（兼容 --后）\n  --query <关键词>   仅显示包含关键词的错误（兼容 -q、--关键词）\n  -h, --help         显示此帮助\n\n支持用 - 从标准输入读取；输出保留来源和原始行号，命中行以 > 标记。\n\n示例：\n  logloom error-context ./app.log ./worker.log --before 5 --after 2 --query '连接超时'\n  cat app.log | logloom error-context - --before 1 --after 4"
+        "logloom error-context — 查看 ERROR、FATAL 与 CRITICAL 日志及前后上下文\n\n用法：\n  logloom error-context <日志文件...> [选项]\n  logloom 错误上下文 <日志文件...> [选项]\n  logloom error-context-export <日志文件...> [选项]\n  logloom 错误上下文导出 <日志文件...> [选项]\n\n选项：\n  --before <数量>    每条错误前显示的行数，默认 3（兼容 --前）\n  --after <数量>     每条错误后显示的行数，默认 3（兼容 --后）\n  --query <关键词>   仅显示包含关键词的错误（兼容 -q、--关键词）\n  --output <路径>    将纯文本结果写入文件（兼容 -o、--输出；使用 - 输出到标准输出）\n  -h, --help         显示此帮助\n\n支持用 - 从标准输入读取；输出保留来源和原始行号，命中行以 > 标记。\n\n示例：\n  logloom error-context ./app.log ./worker.log --before 5 --after 2 --query '连接超时'\n  logloom error-context-export ./app.log --output ./error-context.txt\n  cat app.log | logloom error-context - --before 1 --after 4"
     );
 }
 
@@ -5632,10 +5712,10 @@ mod tests {
         render_bookmark_json, render_error_message_ranking, render_error_peaks,
         render_error_summary, render_error_timeline_markdown, render_field_stats_csv,
         render_field_stats_json, run_error_log_compare, run_filtered_log_export, run_follow,
-        try_run, validate_bookmark_export_path, validate_error_timeline_output_path,
-        validate_event_timeline_output_path, validate_field_stats_output_path,
-        validate_incident_brief_output_path, Bookmark, ErrorEventsOptions, ErrorSummaryCommand,
-        FollowColorMode,
+        try_run, validate_bookmark_export_path, validate_error_context_output_path,
+        validate_error_timeline_output_path, validate_event_timeline_output_path,
+        validate_field_stats_output_path, validate_incident_brief_output_path, Bookmark,
+        ErrorEventsOptions, ErrorSummaryCommand, FollowColorMode,
     };
     use logloom::error_groups::{error_group_report, ErrorGroupFilter};
     use logloom::error_peaks::{build_error_peaks, ErrorPeakGranularity};
@@ -6404,6 +6484,7 @@ mod tests {
         assert_eq!(defaults.before, 3);
         assert_eq!(defaults.after, 3);
         assert!(defaults.query.is_empty());
+        assert!(defaults.output.is_none());
 
         let args = [
             "api.log",
@@ -6414,6 +6495,8 @@ mod tests {
             "4",
             "-q",
             "database",
+            "-o",
+            "error-context.txt",
         ]
         .map(str::to_string);
         let options = parse_error_context_options(&args).unwrap();
@@ -6421,6 +6504,31 @@ mod tests {
         assert_eq!(options.before, 2);
         assert_eq!(options.after, 4);
         assert_eq!(options.query, "database");
+        assert_eq!(
+            options.output.as_deref(),
+            Some(Path::new("error-context.txt"))
+        );
+
+        let chinese_output = parse_error_context_options(&[
+            "api.log".to_string(),
+            "--输出".to_string(),
+            "上下文.txt".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            chinese_output.output.as_deref(),
+            Some(Path::new("上下文.txt"))
+        );
+
+        for option in ["--output", "-o", "--输出"] {
+            let args = [option.to_string(), "  ".to_string()];
+            assert!(
+                parse_error_context_options(&args)
+                    .unwrap_err()
+                    .contains("需要非空文件路径"),
+                "{option}"
+            );
+        }
     }
 
     #[test]
@@ -6811,6 +6919,14 @@ mod tests {
         let inputs = vec!["./logs/../api.log".to_string(), "-".to_string()];
         assert!(validate_error_timeline_output_path(Path::new("api.log"), &inputs).is_err());
         assert!(validate_error_timeline_output_path(Path::new("timeline.json"), &inputs).is_ok());
+    }
+
+    #[test]
+    fn error_context_output_cannot_overwrite_an_input_log() {
+        let inputs = vec!["./logs/../api.log".to_string(), "-".to_string()];
+        assert!(validate_error_context_output_path(Path::new("api.log"), &inputs).is_err());
+        assert!(validate_error_context_output_path(Path::new("-"), &inputs).is_ok());
+        assert!(validate_error_context_output_path(Path::new("context.txt"), &inputs).is_ok());
     }
 
     #[test]

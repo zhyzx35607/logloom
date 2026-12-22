@@ -349,7 +349,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | 命令 | 用途 |
 | --- | --- |
 | `follow`、`实时跟随` | 在终端跟随文件新增日志，支持关键词筛选、级别筛选和颜色高亮 |
-| `error-context`、`错误上下文` | 查看错误日志及其前后原文，可按关键词筛选 |
+| `error-context`、`错误上下文`、`error-context-export`、`错误上下文导出` | 查看错误日志及其前后原文，可按关键词筛选并导出 |
 | `error-events`、`错误事件` | 将 Python、Java 堆栈和单行错误统一为可筛选事件 |
 | `stacktraces` | 查看或以 JSON 汇总 Python 和 Java 异常堆栈 |
 | `compare` | 比较两次运行的日志，可使用 `--no-normalize` 和 `--json` |
@@ -371,14 +371,15 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `saved-searches` | 列出或执行已保存搜索 |
 | `bookmarks` | 查询已保存的排查线索 |
 
-所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `实时跟随`、`错误上下文`、`错误趋势`、`错误摘要`、`请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
+所有子命令都支持 `--help`。命令也提供少量中文别名，例如 `实时跟随`、`错误上下文`、`错误上下文导出`、`错误趋势`、`错误摘要`、`请求轨迹`、`上下文`、`导出诊断` 和 `日志导出`。
 
 ### 错误上下文子命令用法
 
-`error-context`（中文别名：`错误上下文`）在一个或多个日志文件中查找错误记录，并显示每条命中记录前后的原始日志行。输出保留来源和原始行号；命中行以 `>` 标记。
+`error-context`（中文别名：`错误上下文`）与 `error-context-export`（中文别名：`错误上下文导出`）行为相同。两个命令会在一个或多个日志文件中查找错误记录，并显示每条命中记录前后的原始日志行。输出保留来源和原始行号；命中行以 `>` 标记。
 
 ```text
-logloom error-context <日志文件...> [--before N] [--after N] [--query TEXT]
+logloom error-context <日志文件...> [--before N] [--after N] [--query TEXT] [--output <路径>]
+logloom error-context-export <日志文件...> [--before N] [--after N] [--query TEXT] [--output <路径>]
 ```
 
 | 参数 | 作用 |
@@ -387,6 +388,7 @@ logloom error-context <日志文件...> [--before N] [--after N] [--query TEXT]
 | `--before N` | 每条命中记录前显示同一来源的 `N` 条日志 |
 | `--after N` | 每条命中记录后显示同一来源的 `N` 条日志 |
 | `--query TEXT` | 只保留包含指定文本的错误记录 |
+| `--output PATH`、`-o PATH`、`--输出 PATH` | 将纯文本结果写入文件；指定 `-` 时写入标准输出 |
 | `-h`、`--help` | 显示命令帮助 |
 
 例如，查看 `app.log` 中错误记录前后各一行；输出中的行号是原文件行号，不是筛选后的序号：
@@ -402,6 +404,29 @@ logloom error-context ./app.log --before 1 --after 1
 ```
 
 没有符合条件的错误记录时，命令会输出：`没有找到符合条件的 ERROR、FATAL 或 CRITICAL 日志。`
+
+仓库提供了可直接运行的 JSONL 样例 [examples/error_context_export/service.jsonl](examples/error_context_export/service.jsonl)。下面的命令导出匹配数据库连接池错误的两行前文和一行后文：
+
+```sh
+cargo build --locked
+logloom error-context-export examples/error_context_export/service.jsonl \
+  --query 'database connection pool exhausted' \
+  --before 2 --after 1 \
+  --output ./error-context.txt
+cat ./error-context.txt
+```
+
+`error-context` 与 `error-context-export` 共用同一套筛选和上下文规则。省略 `--output` 时结果写入标准输出，`--output -` 也会显式选择标准输出；写入文件后，终端会显示导出路径。
+
+示例输出如下：
+
+```text
+错误上下文（1 条命中）：
+examples/error_context_export/service.jsonl:2:   {"timestamp":"2026-12-22T08:00:01Z","level":"INFO","service":"api","request_id":"req-42","message":"request accepted"}
+examples/error_context_export/service.jsonl:3:   {"timestamp":"2026-12-22T08:00:02Z","level":"WARN","service":"database","message":"connection pool near capacity"}
+examples/error_context_export/service.jsonl:4: > {"timestamp":"2026-12-22T08:00:03Z","level":"ERROR","service":"database","request_id":"req-42","message":"database connection pool exhausted"}
+examples/error_context_export/service.jsonl:5:   {"timestamp":"2026-12-22T08:00:04Z","level":"INFO","service":"database","message":"retry scheduled"}
+```
 
 ### 时间窗口上下文子命令用法
 
@@ -1418,6 +1443,7 @@ python3 scripts/smoke_request_trace.py target/release/logloom
 python3 scripts/smoke_log_incident_brief.py target/release/logloom
 python3 scripts/smoke_log_field_filter.py target/release/logloom
 bash scripts/smoke_error_context_view.sh target/release/logloom
+bash scripts/smoke_error_context_export.sh target/release/logloom
 bash scripts/smoke_stacktrace_grouping.sh target/release/logloom
 python3 scripts/smoke_log_query_recovery.py target/release/logloom
 sh scripts/smoke_error_timeline.sh target/release/logloom
@@ -1438,7 +1464,7 @@ python3 scripts/smoke_error_time_peaks.py --binary target/release/logloom
 bash tests/e2e.sh target/release/logloom
 ```
 
-`smoke_error_diff.py` 使用临时日志和真实 CLI 验证五类错误组变化、来源行号、JSON 稳定性、空日志与无法识别级别提示、双侧读取错误及输入文件不变。`smoke_logloom_error_pattern_diff.py` 使用仓内脱敏样例，通过正式 CLI 核对新增 `PaymentError` 及 `examples/error-diff/after.jsonl:7` 来源位置。`smoke_stacktrace_grouping.sh` 使用临时日志验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
+`smoke_error_diff.py` 使用临时日志和真实 CLI 验证五类错误组变化、来源行号、JSON 稳定性、空日志与无法识别级别提示、双侧读取错误及输入文件不变。`smoke_logloom_error_pattern_diff.py` 使用仓内脱敏样例，通过正式 CLI 核对新增 `PaymentError` 及 `examples/error-diff/after.jsonl:7` 来源位置。`smoke_stacktrace_grouping.sh` 使用临时日志验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_error_context_export.sh` 验证错误上下文导出文件、默认标准输出、上下文边界、命中标记、原始来源及行号。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
 
 ### 验证日志查询恢复
 
