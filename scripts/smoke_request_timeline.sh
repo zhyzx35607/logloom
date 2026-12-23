@@ -41,6 +41,10 @@ request_output="$tmp_dir/request.json"
 trace_output="$tmp_dir/trace.json"
 all_output="$tmp_dir/all.json"
 context_output="$tmp_dir/context.txt"
+markdown_input_dir="$tmp_dir/markdown-inputs"
+markdown_output="$tmp_dir/request.md"
+markdown_empty_output="$tmp_dir/no-match.md"
+mkdir -p "$markdown_input_dir/nested"
 
 cat >"$api_log" <<'LOG'
 {"timestamp":"2026-12-15T10:00:05Z","level":"INFO","request_id":"shared-17","message":"api completed"}
@@ -55,8 +59,11 @@ cat >"$trace_log" <<'LOG'
 2026-12-15T10:00:03Z INFO trace_id=shared-17 trace observed
 2026-12-15T10:00:04Z INFO request_id=shared-17 worker persisted
 LOG
+cp -- "$worker_log" "$markdown_input_dir/worker.log"
+cp -- "$trace_log" "$markdown_input_dir/nested/trace.log"
 
-for input in "$api_log" "$worker_log" "$trace_log"; do
+for input in "$api_log" "$worker_log" "$trace_log" \
+    "$markdown_input_dir/worker.log" "$markdown_input_dir/nested/trace.log"; do
     sha256sum "$input" >"$input.before"
 done
 
@@ -68,12 +75,32 @@ done
     --json >"$all_output"
 "$logloom_bin" context --file "$api_log" --line 3 --before 2 --after 0 >"$context_output"
 
-python3 - "$request_output" "$trace_output" "$all_output" "$context_output" "$api_log" "$worker_log" "$trace_log" <<'PY'
+"$logloom_bin" timeline \
+    --request-id shared-17 --kind request_id \
+    --input "$markdown_input_dir" --input "$api_log" \
+    --output "$markdown_output" >"$tmp_dir/markdown.stdout"
+
+"$logloom_bin" timeline \
+    --request-id missing --kind request_id \
+    --input "$markdown_input_dir" --input "$markdown_input_dir" \
+    --output "$markdown_empty_output" >"$tmp_dir/markdown-empty.stdout"
+
+if "$logloom_bin" timeline \
+    --request-id shared-17 --input "$api_log" --output "$api_log" \
+    >"$tmp_dir/markdown-overwrite.stdout" 2>"$tmp_dir/markdown-overwrite.stderr"; then
+    printf '请求时间线错误地允许输出覆盖输入日志。\n' >&2
+    exit 1
+fi
+
+python3 - "$request_output" "$trace_output" "$all_output" "$context_output" \
+    "$api_log" "$worker_log" "$trace_log" "$markdown_output" "$markdown_empty_output" \
+    "$markdown_input_dir" <<'PY'
 import json
 import pathlib
 import sys
 
-request_path, trace_path, all_path, context_path, api_path, worker_path, trace_log_path = map(
+request_path, trace_path, all_path, context_path, api_path, worker_path, trace_log_path, \
+markdown_path, markdown_empty_path, markdown_input_dir = map(
     pathlib.Path, sys.argv[1:]
 )
 
@@ -137,11 +164,65 @@ expected_context = [
 ]
 actual_context = context_path.read_text(encoding="utf-8").splitlines()
 assert actual_context == expected_context, "原始上下文的来源、行号或原文不正确"
+
+markdown = markdown_path.read_text(encoding="utf-8")
+markdown_worker = markdown_input_dir / "worker.log"
+markdown_trace = markdown_input_dir / "nested" / "trace.log"
+markdown_events = [
+    (
+        "2026-12-15T10:00:01Z",
+        markdown_worker,
+        1,
+        markdown_worker.read_text(encoding="utf-8").splitlines()[0],
+    ),
+    (
+        "2026-12-15T10:00:04Z",
+        markdown_trace,
+        2,
+        markdown_trace.read_text(encoding="utf-8").splitlines()[1],
+    ),
+    (
+        "2026-12-15T10:00:05Z",
+        api_path,
+        1,
+        logs[str(api_path)][0],
+    ),
+    ("[no timestamp]", api_path, 3, logs[str(api_path)][2]),
+]
+assert "# Request timeline" in markdown
+assert "Request ID: shared-17" in markdown
+assert markdown.count("### Event ") == len(markdown_events)
+positions = []
+for index, (timestamp, source, line_number, raw) in enumerate(markdown_events, start=1):
+    marker = (
+        f"### Event {index}\n\n"
+        f"- Timestamp: {timestamp}\n"
+        f"- Source path: {source}\n"
+        f"- Line number: {line_number}\n"
+        "- Raw log line:\n\n"
+    )
+    position = markdown.find(marker)
+    assert position >= 0, f"Markdown 缺少事件 {index} 的来源、行号或时间戳"
+    raw_position = markdown.find(raw, position + len(marker))
+    assert raw_position >= 0, f"Markdown 缺少事件 {index} 的原始日志文本"
+    positions.append(position)
+assert positions == sorted(positions), "Markdown 事件没有按时间顺序排列"
+assert markdown.count(markdown_trace.read_text(encoding="utf-8").splitlines()[0]) == 0, (
+    "--kind request_id 错误混入 trace_id 记录"
+)
+
+empty_markdown = markdown_empty_path.read_text(encoding="utf-8")
+assert "# Request timeline" in empty_markdown
+assert "Request ID: missing" in empty_markdown
+assert "## Events" in empty_markdown
+assert "### Event " not in empty_markdown, "没有匹配时仍输出了事件"
 print("JSON 校验通过：乱序升序、同名字段精确匹配、无时间记录、来源行号及逐行原文。")
 print("上下文校验通过：api.jsonl 第 1–3 行原文及第 3 行定位均正确。")
+print("Markdown 校验通过：递归输入、重复输入参数、时间顺序、精确类型筛选、来源行号、原始行及空结果。")
 PY
 
-for input in "$api_log" "$worker_log" "$trace_log"; do
+for input in "$api_log" "$worker_log" "$trace_log" \
+    "$markdown_input_dir/worker.log" "$markdown_input_dir/nested/trace.log"; do
     sha256sum --check "$input.before" >/dev/null
 done
 

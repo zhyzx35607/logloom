@@ -1251,7 +1251,93 @@ logloom request-trail custom-42 ./api.jsonl ./worker.jsonl --field context.reque
 logloom timeline --request-id req-42 --input ./api.log --input ./worker-logs --output ./req-42-timeline.md
 ```
 
-时间戳可解析的事件按时间升序排列；相同时间的记录仍分别保留。缺少或无法解析时间戳的匹配记录不会丢弃，而会列在单独的无时间部分。每个事件保留来源路径、原始行号和完整原始日志内容，方便回查；内容相同的多条匹配记录也不会被合并。请求编号按完整值匹配，不会将 `req-42` 与 `req-420` 混为一条轨迹。没有匹配项时仍会生成仅含请求编号和空事件区的 Markdown 文件，命令行会报告导出 `0` 条，不会伪造事件。
+下面的完整示例会创建两份日志，查询 `req-demo-42`，并把报告写入当前目录下的 `timeline-demo/req-demo-42.md`。命令可从仓库根目录直接复制运行：
+
+```sh
+rm -rf timeline-demo
+mkdir -p timeline-demo/workers
+
+cat > timeline-demo/api.jsonl <<'LOG'
+{"timestamp":"2026-12-18T10:00:03Z","level":"INFO","request_id":"req-demo-42","message":"API 返回响应"}
+{"timestamp":"2026-12-18T10:00:01Z","level":"INFO","request_id":"req-demo-42","message":"API 收到请求"}
+LOG
+
+cat > timeline-demo/workers/worker.jsonl <<'LOG'
+{"timestamp":"2026-12-18T10:00:02Z","level":"INFO","context":{"request_id":"req-demo-42"},"message":"worker 开始处理"}
+{"level":"WARN","trace_id":"req-demo-42","message":"worker 重新入队"}
+LOG
+
+logloom timeline \
+  --request-id req-demo-42 \
+  --input timeline-demo/api.jsonl \
+  --input timeline-demo/workers \
+  --output timeline-demo/req-demo-42.md
+cat timeline-demo/req-demo-42.md
+```
+
+终端会显示导出条数和文件路径：
+
+```text
+请求时间线已导出（4 条）：timeline-demo/req-demo-42.md
+```
+
+生成的 Markdown 包含请求编号、事件时间、来源路径、原始行号和完整原始日志。示例内容如下，第二条日志的嵌套 `context.request_id` 以及第四条日志的 `trace_id` 也会被识别：
+
+```markdown
+# Request timeline
+
+Request ID: req-demo-42
+
+## Events
+
+### Event 1
+
+- Timestamp: 2026-12-18T10:00:01Z
+- Source path: timeline-demo/api.jsonl
+- Line number: 2
+- Raw log line:
+
+```text
+{"timestamp":"2026-12-18T10:00:01Z","level":"INFO","request_id":"req-demo-42","message":"API 收到请求"}
+```
+
+### Event 2
+
+- Timestamp: 2026-12-18T10:00:02Z
+- Source path: timeline-demo/workers/worker.jsonl
+- Line number: 1
+- Raw log line:
+
+```text
+{"timestamp":"2026-12-18T10:00:02Z","level":"INFO","context":{"request_id":"req-demo-42"},"message":"worker 开始处理"}
+```
+
+### Event 3
+
+- Timestamp: 2026-12-18T10:00:03Z
+- Source path: timeline-demo/api.jsonl
+- Line number: 1
+- Raw log line:
+
+```text
+{"timestamp":"2026-12-18T10:00:03Z","level":"INFO","request_id":"req-demo-42","message":"API 返回响应"}
+```
+
+### Event 4
+
+- Timestamp: [no timestamp]
+- Source path: timeline-demo/workers/worker.jsonl
+- Line number: 2
+- Raw log line:
+
+```text
+{"level":"WARN","trace_id":"req-demo-42","message":"worker 重新入队"}
+```
+```
+
+省略 `--kind` 时，命令会按相同的完整值同时匹配 `request_id` 和 `trace_id`；指定 `--kind request_id` 或 `--kind trace_id` 后只匹配对应类型。JSON 对象中的这两个字段会递归识别，普通文本也支持明确的键值写法，例如 `request_id=req-42`、`trace_id=trace-17`、`request=req-42`、`trace=trace-17` 和 `req_id: req-42`。匹配值是完整字符串，`req-42` 不会命中 `req-420`。重复匹配记录会全部保留。
+
+可解析时间的事件按时间升序排列，同一时间的记录保持输入文件顺序和原始行号。没有可解析时间的事件仍会保留在结果末尾，并在 Markdown 中标记为 `[no timestamp]`。每个事件的 `Source path` 和 `Line number` 指向原始日志位置，`Raw log line` 保留完整原文。没有匹配项时仍会生成仅含请求编号和空 `Events` 区域的 Markdown 文件，命令行会报告导出 `0` 条。
 
 网页工作台也可查询当前已载入日志中的请求时间线：在“按请求编号查看跨文件轨迹”中输入编号，可选择自动匹配或指定 `request_id` / `trace_id`，也可提供文本提取正则。查询结果按时间排列，并显示服务名、级别、来源、原始行号和原始内容；未识别时间的事件单独展示。查询成功后点击“导出 Markdown”，可下载包含这些事件及无时间记录的轨迹。无匹配时页面会显示未找到记录，并隐藏导出按钮。
 

@@ -2288,7 +2288,7 @@ fn validate_markdown_request_timeline_output_path(
 
 fn print_markdown_request_timeline_help() {
     println!(
-        "logloom timeline — 按请求编号生成 Markdown 时间线\n\n用法：\n  logloom timeline --request-id <编号> [--kind request_id|trace_id] --input <文件或目录> [--input <文件或目录>...] --output <路径>\n\n选项：\n  --request-id <编号>       要查询的 request_id 或 trace_id 值\n  --kind <类型>             精确指定标识类型：request_id 或 trace_id\n  --input <文件或目录>      日志文件或递归读取的目录，可重复指定\n  --output <路径>           写入 Markdown 文件\n  -h, --help                显示此帮助\n\n事件按时间排列，保留重复匹配记录；无匹配时仍生成空时间线。\n\n示例：\n  logloom timeline --request-id req-42 --kind request_id --input ./api.log --input ./worker-logs --output ./req-42.md\n  logloom timeline --request-id trace-17 --kind trace_id --input ./api.log --output ./trace-17.md"
+        "logloom timeline — 按请求编号生成 Markdown 时间线\n\n用法：\n  logloom timeline --request-id <编号> [--kind request_id|trace_id] --input <文件或目录> [--input <文件或目录>...] --output <路径>\n\n选项：\n  --request-id <编号>       要查询的 request_id 或 trace_id 值\n  --kind <类型>             精确指定标识类型：request_id 或 trace_id；省略时自动匹配两种类型\n  --input <文件或目录>      日志文件或递归读取的目录，可重复指定多个输入\n  --output <路径>           将结果写入 Markdown 文件\n  -h, --help                显示此帮助\n\n输入会按指定顺序加载，事件按时间排列并保留重复匹配记录。没有匹配结果时仍会创建包含空事件区的 Markdown 文件。\n\n示例：\n  logloom timeline --request-id req-42 --kind request_id --input ./api.log --input ./worker-logs --output ./req-42.md\n  logloom timeline --request-id trace-17 --kind trace_id --input ./api.log --output ./trace-17.md"
     );
 }
 
@@ -3936,7 +3936,7 @@ fn print_request_trail(trail: &logloom::request_trail::RequestTrail) {
 fn print_request_trail_help() {
     println!("{}", concat!(
         "logloom request-trail / request-timeline — 汇总一次请求散落在多个日志文件中的完整经过\n\n",
-        "别名：trail、timeline、请求轨迹、请求时间线\n\n",
+        "位置参数兼容别名：request-timeline、trail、请求轨迹、请求时间线\n\n",
         "用法：\n",
         "  logloom request-trail <编号> <日志文件...> [选项]\n",
         "  logloom request-timeline <编号> <日志文件...> [选项]\n\n",
