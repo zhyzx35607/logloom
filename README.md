@@ -108,6 +108,8 @@ cat ./app.log | logloom - --query '连接超时'
 
 第一条命令会显示每条关键词命中记录及同一来源前后各两行；命中行以 `>` 标记。
 
+若没有结果，先确认输入路径正确，再检查查询词（多个词必须同时出现在记录中）和级别等筛选条件；可暂时移除筛选或缩短查询词。若 CLI 报告无法读取输入，请检查路径和文件权限。`logloom --check ./app.log` 可载入并验证索引、搜索、筛选和堆栈事件；它不会修复或改写日志。
+
 要快速比较两次运行中的错误，可在仓库根目录运行自带样例，无需准备自己的日志，也不会启动网页服务：
 
 ```sh
@@ -1553,16 +1555,15 @@ bash tests/e2e.sh target/release/logloom
 
 `smoke_error_diff.py` 使用临时日志和真实 CLI 验证五类错误组变化、来源行号、JSON 稳定性、空日志与无法识别级别提示、双侧读取错误及输入文件不变。`smoke_logloom_error_pattern_diff.py` 使用仓内脱敏样例，通过正式 CLI 核对新增 `PaymentError` 及 `examples/error-diff/after.jsonl:7` 来源位置。`smoke_stacktrace_grouping.sh` 使用临时日志验证多行堆栈完整显示、原始行号、普通日志排除、筛选、标准输入和无匹配提示。`smoke_error_context_export.sh` 验证错误上下文导出文件、默认标准输出、上下文边界、命中标记、原始来源及行号。`smoke_log_context.py` 验证多文件上下文边界、命中标记、原始来源与行号、JSONL 和 Markdown 导出，并确认输入日志未被修改；筛选导出烟测验证筛选结果、字段转义、原始顺序及无命中结果。`tests/e2e.sh` 会在临时目录中验证真实 CLI 和本地工作台的 HTTP 行为。
 
-### 验证日志查询恢复
+### 验证关键词与上下文查询烟测
 
-构建后可运行恢复烟测，确认错误级别筛选能从示例故障日志中找回数据库连接池错误：
+可运行以下烟测验证多词关键词查询、命中行前后文及无匹配提示。脚本先执行 `cargo build --locked`，再在临时目录创建合成日志并调用 `error-context`；它只验证查询行为，不会自动修复或改写已有日志：
 
 ```sh
-cargo build --locked
 python3 scripts/smoke_logloom_ci_recovery.py
 ```
 
-脚本会自动使用 `target/debug/logloom` 或 `target/release/logloom`，并检查查询结果、来源文件和行号。也可以通过 `LOGLOOM_BIN` 指定可执行文件：
+默认使用 `target/debug/logloom`（或 `CARGO_TARGET_DIR` 对应目录下的 debug 二进制）。也可以传入二进制路径，或通过 `LOGLOOM_BINARY` / `LOGLOOM_BIN` 指定：
 
 ```sh
 LOGLOOM_BIN=/path/to/logloom python3 scripts/smoke_logloom_ci_recovery.py
