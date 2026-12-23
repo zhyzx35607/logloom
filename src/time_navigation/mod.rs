@@ -154,6 +154,20 @@ pub fn at_or_before(timestamp: &str, to: &str) -> bool {
     }
 }
 
+/// Parse an inclusive upper bound as the greatest representable timestamp within it.
+///
+/// Date-only bounds include the full day, and minute-precision bounds include the full minute.
+pub fn inclusive_timestamp_upper_bound(value: &str) -> Option<f64> {
+    let bound = parse_timestamp(value)?;
+    Some(if is_date_only(value) {
+        next_down(bound + SECONDS_PER_DAY)
+    } else if is_minute_precision(value) {
+        next_down(bound + 60.0)
+    } else {
+        bound
+    })
+}
+
 /// Divide timestamped entries into chronological intervals for a UI overview.
 /// Untimestamped or unsupported timestamp entries are omitted from the buckets.
 pub fn timeline_buckets(entries: &[LogEntry], bucket_count: usize) -> Vec<TimeBucket> {
@@ -300,7 +314,10 @@ fn days_since_epoch(year: i64, month: i64, day: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{at_or_after, at_or_before, parse_timestamp, timeline_buckets};
+    use super::{
+        at_or_after, at_or_before, inclusive_timestamp_upper_bound, parse_timestamp,
+        timeline_buckets,
+    };
     use crate::{build_volume_timeline, LogStore, SearchFilter, VolumeTimelineGranularity};
 
     #[test]
@@ -358,6 +375,29 @@ mod tests {
         assert!(at_or_before("2024-02-29T10:00:00Z", "2024-02-29T10:00:00Z"));
         assert!(at_or_before("2024-02-29T10:00:59Z", "2024-02-29T10:00"));
         assert!(!at_or_before("2024-02-29T10:01:00Z", "2024-02-29T10:00"));
+    }
+
+    #[test]
+    fn inclusive_upper_bound_preserves_date_minute_and_exact_timestamp_precision() {
+        let day_start = parse_timestamp("2024-02-29").unwrap();
+        let day_end = day_start + 86_400.0;
+        let day_upper_bound = inclusive_timestamp_upper_bound("2024-02-29").unwrap();
+        assert_eq!(day_upper_bound, f64::from_bits(day_end.to_bits() - 1));
+        assert!(parse_timestamp("2024-02-29T23:59:59.999Z").unwrap() <= day_upper_bound);
+        assert!(parse_timestamp("2024-03-01T00:00:00Z").unwrap() > day_upper_bound);
+
+        let minute_start = parse_timestamp("2024-02-29T10:00").unwrap();
+        let minute_end = minute_start + 60.0;
+        let minute_upper_bound = inclusive_timestamp_upper_bound("2024-02-29T10:00").unwrap();
+        assert_eq!(minute_upper_bound, f64::from_bits(minute_end.to_bits() - 1));
+        assert!(parse_timestamp("2024-02-29T10:00:59.999Z").unwrap() <= minute_upper_bound);
+        assert!(parse_timestamp("2024-02-29T10:01:00Z").unwrap() > minute_upper_bound);
+
+        let exact_timestamp = "2024-02-29T10:00:30Z";
+        assert_eq!(
+            inclusive_timestamp_upper_bound(exact_timestamp),
+            parse_timestamp(exact_timestamp)
+        );
     }
 
     #[test]

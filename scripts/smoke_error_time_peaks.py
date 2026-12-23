@@ -220,7 +220,7 @@ def main() -> int:
 
         no_errors = run_peaks(binary, "1m", (non_errors_path.resolve(),))
         assert_summary(no_errors, total=0, valid=0, invalid=0)
-        if "未发现错误记录。" not in no_errors:
+        if "未发现 ERROR、FATAL 或 CRITICAL 记录。" not in no_errors:
             raise AssertionError(f"无错误日志未显示空结果提示：\n{no_errors}")
         if extract_bucket_rows(no_errors):
             raise AssertionError(f"无错误日志不应包含峰值桶行：\n{no_errors}")
