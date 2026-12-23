@@ -1,0 +1,8 @@
+ERROR CTX_MATCH api head-hit
+INFO api head-followup
+INFO api adjacent-context-before
+ERROR CTX_MATCH api adjacent-hit-a
+ERROR CTX_MATCH api adjacent-hit-b
+INFO api adjacent-context-after
+INFO api tail-context-before
+ERROR CTX_MATCH api tail-hit

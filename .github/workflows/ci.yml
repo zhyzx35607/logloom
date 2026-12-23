@@ -71,6 +71,8 @@ jobs:
         run: bash scripts/smoke_event_timeline.sh
       - name: 日志上下文与诊断导出冒烟验证
         run: python3 scripts/smoke_log_context.py target/release/logloom
+      - name: 关键词上下文搜索示例冒烟验证
+        run: bash scripts/smoke_context_search.sh target/release/logloom
       - name: 筛选结果前后文冒烟验证
         run: bash scripts/smoke_result_context.sh
       - name: 筛选日志导出冒烟验证

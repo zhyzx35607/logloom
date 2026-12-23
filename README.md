@@ -1,5 +1,7 @@
 # Logloom
 
+## 项目简介
+
 Logloom 是一个在本机运行的日志排查工具，支持普通文本和 JSONL。用 `logloom follow` 可以在终端实时跟随新增日志，按级别和关键词筛选，并用颜色区分级别。也可在网页工作台搜索日志、查看上下文和追踪请求，或在命令行比较发布前后的错误。日志在本机读取和处理，查询结果保留来源和原始行号。
 
 | 你要回答的问题 | 从哪里开始 |
@@ -12,7 +14,7 @@ Logloom 是一个在本机运行的日志排查工具，支持普通文本和 JS
 | 哪些分钟或五分钟窗口出现了错误高峰？ | [`peaks`：统计错误高峰](#错误高峰) |
 | 某条错误或某个请求究竟发生了什么？ | [`trace`、`context`：请求、堆栈和上下文排查](#请求堆栈和上下文排查) |
 
-## 功能概览
+## 亮点
 
 - 在终端或网页实时跟随新增日志，按级别和关键词筛选。网页工作台也可持续读取标准输入。
 - 按关键词、级别、来源、时间范围和 JSON 字段组合筛选日志。
@@ -28,7 +30,7 @@ Logloom 是一个在本机运行的日志排查工具，支持普通文本和 JS
 - 比较两次运行的日志，收藏命中线索、添加备注并导出 JSON，也可保存常用搜索。
 - 导出带上下文的 Markdown 诊断报告，或导出 JSONL 和 CSV 数据。
 
-## 安装与快速开始
+## 安装
 
 从源码安装需要 Rust 和 Cargo。尚未安装时，可使用 rustup 配置工具链。[rustup 安装指南](https://rustup.rs/)
 
@@ -36,6 +38,17 @@ Logloom 是一个在本机运行的日志排查工具，支持普通文本和 JS
 git clone https://github.com/zhyzx35607/logloom.git
 cd logloom
 cargo install --path . --locked
+```
+
+### 一键运行示例
+
+构建并查询仓库中的合成日志，查看 `CTX_MATCH` 命中行及其前后各一行。输出会保留来源文件和原始行号，命中行以 `>` 标记。相邻命中的重叠上下文只输出一次，窗口不会跨越文件边界。将查询词改为 `CTX_NO_MATCH` 可验证无匹配时的输出。完整样例说明见 [examples/context_search/README.md](examples/context_search/README.md)。
+
+```sh
+cargo run -- \
+  --query CTX_MATCH \
+  --before-context 1 --after-context 1 \
+  examples/context_search/api.log examples/context_search/worker.log
 ```
 
 ### 试用终端实时跟随
@@ -322,6 +335,18 @@ logloom - [选项]
 | `--follow` | 打开网页工作台后自动开始实时追踪 |
 | `--no-open` | 启动工作台但不自动打开浏览器 |
 | `--check` | 载入并验证后退出 |
+
+### 上下文参数说明
+
+各命令的上下文参数名称和默认行数如下。普通启动筛选的上下文参数需要和 `--query`、`--level`、`--from` 或 `--to` 至少一个筛选条件一起使用。
+
+| 场景 | 参数 | 默认值（前 / 后） | 适用范围 |
+| --- | --- | --- | --- |
+| 普通启动筛选 | `--before-context N`（兼容 `--context-before`）；`--after-context N`（兼容 `--context-after`） | `0 / 0` | 为筛选命中行补充上下文，只从命中行所属来源读取 |
+| [`error-context` / `error-context-export`](#错误上下文子命令用法) | `--before N`；`--after N` | `3 / 3` | 仅处理 `ERROR`、`FATAL` 和 `CRITICAL` 日志 |
+| [`context`](#请求堆栈和上下文排查) | `--before N`；`--after N` | `10 / 10` | 查看指定文件和行号的邻近原始日志 |
+| [`time-window-context`](#时间窗口上下文子命令用法) | `--before N`；`--after N` | `5 / 5` | 为时间范围内的记录补充同一来源的前后文 |
+| [`diagnostic-export`](#markdown-诊断报告) | `--before N`；`--after N` | `3 / 3` | 将筛选命中和前后文写入 Markdown 诊断报告 |
 
 `--from` 和 `--to` 可分别使用，支持 `YYYY-MM-DD`、ISO 8601 时间和 Unix 时间戳。未注明时区的日期和时间按 UTC 解释。`--to` 只填日期时覆盖当天，只填到分钟时覆盖该分钟。设置任一边界后，仅匹配时间戳可解析的记录。
 
