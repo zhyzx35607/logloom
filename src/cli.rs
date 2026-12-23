@@ -11,7 +11,7 @@ use logloom::{
         render_error_group_export_html, ErrorGroupFilter, ErrorGroupReport,
         ErrorMessageRankingReport,
     },
-    error_peaks::{build_error_peaks, ErrorPeakGranularity},
+    error_peaks::{build_error_peaks_with_filter, ErrorPeakGranularity, ErrorPeaksFilter},
     error_timeline::{build_error_timeline, ErrorTimeline, ErrorTimelineFilter},
     error_trend::{build_error_trend, ErrorTrendFilter},
     event_timeline::{
@@ -2564,9 +2564,32 @@ fn run_error_peaks(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
 
-    let peaks = build_error_peaks(&store.entries, options.granularity);
-    print!("{}", render_error_peaks(&peaks));
+    let peaks = error_peaks_for_options(&store.entries, &options);
+    print!(
+        "{}",
+        render_error_peaks(&peaks, options.from.as_deref(), options.to.as_deref())
+    );
     Ok(())
+}
+
+fn error_peaks_for_options(
+    entries: &[LogEntry],
+    options: &ErrorPeaksOptions,
+) -> logloom::error_peaks::ErrorPeaks {
+    build_error_peaks_with_filter(
+        entries,
+        &ErrorPeaksFilter {
+            granularity: options.granularity,
+            from: options
+                .from
+                .as_deref()
+                .and_then(logloom::time_navigation::parse_timestamp),
+            to: options
+                .to
+                .as_deref()
+                .and_then(logloom::time_navigation::inclusive_timestamp_upper_bound),
+        },
+    )
 }
 
 fn run_time_bucket_summary(args: &[String]) -> Result<(), String> {
@@ -2783,8 +2806,21 @@ fn print_time_bucket_summary_help() {
     );
 }
 
-fn render_error_peaks(peaks: &logloom::error_peaks::ErrorPeaks) -> String {
+fn render_error_peaks(
+    peaks: &logloom::error_peaks::ErrorPeaks,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> String {
     let mut output = String::new();
+    let _ = writeln!(
+        output,
+        "统计时间范围：{}",
+        format_error_peaks_scope(from, to)
+    );
+    let _ = writeln!(
+        output,
+        "统计口径：仅统计解析出的 ERROR、FATAL、CRITICAL；有效时间按包含边界筛选，无有效时间错误始终单独计数。"
+    );
     let _ = writeln!(output, "错误记录总数：{}", peaks.total_error_count);
     let _ = writeln!(
         output,
@@ -2797,26 +2833,54 @@ fn render_error_peaks(peaks: &logloom::error_peaks::ErrorPeaks) -> String {
         peaks.untimestamped_error_count
     );
     if peaks.total_error_count == 0 {
-        let _ = writeln!(output, "未发现错误记录。");
+        let _ = writeln!(
+            output,
+            "{}",
+            if from.is_some() || to.is_some() {
+                "指定时间范围内未发现 ERROR、FATAL 或 CRITICAL 记录。"
+            } else {
+                "未发现 ERROR、FATAL 或 CRITICAL 记录。"
+            }
+        );
         return output;
     }
 
-    let _ = writeln!(output, "错误高峰（{}）：", peaks.granularity.label());
+    let _ = writeln!(
+        output,
+        "错误高峰（{}，UTC 固定窗口）：",
+        peaks.granularity.label()
+    );
     if peaks.peaks.is_empty() {
-        let _ = writeln!(output, "没有可解析时间戳的错误记录。");
+        let _ = writeln!(output, "没有可解析时间戳的错误记录，无法形成时间桶。");
         return output;
     }
     for peak in &peaks.peaks {
         let _ = writeln!(
             output,
-            "{} | {} 条 | 首条来源：{}:{}",
+            "{} | {} 条 | 代表来源：{}:{}",
             format_error_peak_timestamp(peak.bucket_start),
             peak.count,
             peak.first_source,
             peak.first_line_number
         );
+        let _ = writeln!(output, "代表日志：{}", peak.representative_raw);
+        let _ = writeln!(
+            output,
+            "上下文命令：logloom context --file {} --line {}",
+            shell_quote(&peak.first_source),
+            peak.first_line_number
+        );
     }
     output
+}
+
+fn format_error_peaks_scope(from: Option<&str>, to: Option<&str>) -> String {
+    match (from, to) {
+        (Some(from), Some(to)) => format!("{from} 至 {to}（边界均包含）"),
+        (Some(from), None) => format!("{from} 及之后（包含起点；终点不限）"),
+        (None, Some(to)) => format!("截至 {to}（包含终点；起点不限）"),
+        (None, None) => "全部时间（未指定时间边界）".to_string(),
+    }
 }
 
 fn format_error_peak_timestamp(timestamp: f64) -> String {
@@ -3210,21 +3274,27 @@ const DEFAULT_ERROR_TREND_TOP: usize = 5;
 struct ErrorPeaksOptions {
     files: Vec<String>,
     granularity: ErrorPeakGranularity,
+    from: Option<String>,
+    to: Option<String>,
     help: bool,
 }
 
 fn parse_error_peaks_options(args: &[String]) -> Result<ErrorPeaksOptions, String> {
-    let mut files = Vec::new();
-    let mut granularity = None;
-    let mut help = false;
+    let mut options = ErrorPeaksOptions {
+        files: Vec::new(),
+        granularity: ErrorPeakGranularity::OneMinute,
+        from: None,
+        to: None,
+        help: false,
+    };
     let mut index = 0;
     while index < args.len() {
         let argument = args[index].as_str();
         match argument {
-            "-h" | "--help" => help = true,
-            "--granularity" | "--粒度" => {
+            "-h" | "--help" => options.help = true,
+            "--granularity" | "--粒度" | "--window" | "--窗口" => {
                 let value = next_value(args, &mut index, argument)?;
-                granularity = Some(match value.as_str() {
+                options.granularity = match value.as_str() {
                     "1m" => ErrorPeakGranularity::OneMinute,
                     "5m" => ErrorPeakGranularity::FiveMinutes,
                     _ => {
@@ -3232,7 +3302,20 @@ fn parse_error_peaks_options(args: &[String]) -> Result<ErrorPeaksOptions, Strin
                             "选项 {argument} 仅支持 1m 或 5m；运行 `logloom peaks --help` 查看用法"
                         ));
                     }
-                });
+                };
+            }
+            "--from" | "--起始时间" | "--to" | "--结束时间" => {
+                let value = next_value(args, &mut index, argument)?;
+                if logloom::time_navigation::parse_timestamp(&value).is_none() {
+                    return Err(format!(
+                        "{argument} 时间格式无效；请使用 YYYY-MM-DD、ISO 时间或 Unix 时间戳"
+                    ));
+                }
+                if matches!(argument, "--from" | "--起始时间") {
+                    options.from = Some(value);
+                } else {
+                    options.to = Some(value);
+                }
             }
             "-" => {
                 return Err(
@@ -3245,23 +3328,21 @@ fn parse_error_peaks_options(args: &[String]) -> Result<ErrorPeaksOptions, Strin
                     "未知错误高峰选项：{value}\n运行 `logloom peaks --help` 查看用法"
                 ));
             }
-            value => files.push(value.to_string()),
+            value => options.files.push(value.to_string()),
         }
         index += 1;
     }
-    if !help && granularity.is_none() {
-        return Err("必须指定 --granularity 1m 或 5m".to_string());
+    if let (Some(from), Some(to)) = (options.from.as_deref(), options.to.as_deref()) {
+        if !logloom::time_navigation::at_or_before(from, to) {
+            return Err("--from 不能晚于 --to".to_string());
+        }
     }
-    Ok(ErrorPeaksOptions {
-        files,
-        granularity: granularity.unwrap_or_default(),
-        help,
-    })
+    Ok(options)
 }
 
 fn print_error_peaks_help() {
     println!(
-        "logloom peaks / 错误高峰 — 按分钟或五分钟统计错误高峰\n\n用法：\n  logloom peaks --granularity <1m|5m> <日志文件...>\n\n选项：\n  --granularity <粒度>  必填；1m 或 5m，窗口按 UTC 整点对齐\n  -h、--help           显示此帮助\n\n仅读取显式提供的本地文件，并统计 ERROR、FATAL 和 CRITICAL。缺少或无效时间戳的错误仍计入错误总数，但不进入时间桶。\n\n示例：\n  logloom peaks --granularity 1m ./api.jsonl ./worker.jsonl\n  logloom peaks --granularity 5m ./api.jsonl ./worker.jsonl"
+        "logloom peaks / 错误高峰 — 按分钟或五分钟统计错误高峰\n\n用法：\n  logloom peaks <日志文件...> [选项]\n  logloom 错误高峰 <日志文件...> [选项]\n\n选项：\n  --granularity、--window <粒度>  统计窗口：1m 或 5m，默认 1m（兼容 --粒度、--窗口）\n  --from、--起始时间 <时间>       包含此时间及之后的错误\n  --to、--结束时间 <时间>         包含此时间及之前的错误\n  -h、--help                     显示此帮助\n\n窗口按 UTC 固定边界对齐。仅读取显式提供的本地文件，仅统计解析出的 ERROR、FATAL 和 CRITICAL；有效时间错误按包含边界筛选，缺少或无效时间戳的错误始终单独计数，不受时间范围影响。每个时间桶显示代表原始日志及可复制的 logloom context 命令。时间支持 YYYY-MM-DD、ISO 时间或 Unix 时间戳。\n\n示例：\n  logloom peaks ./api.jsonl ./worker.jsonl\n  logloom peaks --window 5m ./api.jsonl --from 2026-12-23T10:00:00Z --to 2026-12-23T11:00:00Z"
     );
 }
 
@@ -6108,10 +6189,10 @@ fn print_help() {
 mod tests {
     use super::{
         error_context_matches, error_events_from_store, error_log_comparison_notice,
-        error_log_comparison_side_notice, error_log_source_locations, filter_comparison_level,
-        filtered_error_message_ranking_report, format_error_timeline_timestamp,
-        is_markdown_request_timeline_invocation, parse_diagnostic_export_options,
-        parse_error_context_options, parse_error_events_options,
+        error_log_comparison_side_notice, error_log_source_locations, error_peaks_for_options,
+        filter_comparison_level, filtered_error_message_ranking_report,
+        format_error_timeline_timestamp, is_markdown_request_timeline_invocation,
+        parse_diagnostic_export_options, parse_error_context_options, parse_error_events_options,
         parse_error_message_ranking_options, parse_error_peaks_options,
         parse_error_summary_options, parse_error_timeline_options, parse_error_trend_options,
         parse_event_timeline_options, parse_field_stats_options, parse_filtered_log_export_options,
@@ -6166,7 +6247,7 @@ mod tests {
             before.append_line(
                 "before.log",
                 line,
-                &format!(r#"{{"level":"{level}","message":"{message}"}}"#),
+                format!(r#"{{"level":"{level}","message":"{message}"}}"#),
             );
         }
         before.append_line(
@@ -6187,7 +6268,7 @@ mod tests {
             after.append_line(
                 "after.log",
                 line,
-                &format!(r#"{{"level":"{level}","message":"{message}"}}"#),
+                format!(r#"{{"level":"{level}","message":"{message}"}}"#),
             );
         }
 
@@ -7550,16 +7631,23 @@ mod tests {
 
     #[test]
     fn error_peaks_parser_accepts_supported_granularities() {
+        let defaults = parse_error_peaks_options(&["worker.log".to_string()]).unwrap();
+        assert_eq!(defaults.files, ["worker.log"]);
+        assert_eq!(defaults.granularity, ErrorPeakGranularity::OneMinute);
+
         let options =
             parse_error_peaks_options(&["worker.log", "--粒度", "5m"].map(str::to_string)).unwrap();
         assert_eq!(options.files, ["worker.log"]);
         assert_eq!(options.granularity, ErrorPeakGranularity::FiveMinutes);
 
         let options =
-            parse_error_peaks_options(&["api.log", "--granularity", "1m"].map(str::to_string))
-                .unwrap();
+            parse_error_peaks_options(&["api.log", "--window", "1m"].map(str::to_string)).unwrap();
         assert_eq!(options.files, ["api.log"]);
         assert_eq!(options.granularity, ErrorPeakGranularity::OneMinute);
+
+        let options =
+            parse_error_peaks_options(&["api.log", "--窗口", "5m"].map(str::to_string)).unwrap();
+        assert_eq!(options.granularity, ErrorPeakGranularity::FiveMinutes);
     }
 
     #[test]
@@ -7570,9 +7658,8 @@ mod tests {
     }
 
     #[test]
-    fn error_peaks_parser_rejects_missing_or_invalid_granularity() {
+    fn error_peaks_parser_rejects_missing_or_invalid_granularity_and_ranges() {
         for args in [
-            vec!["api.log".to_string()],
             vec!["api.log".to_string(), "--granularity".to_string()],
             vec![
                 "api.log".to_string(),
@@ -7585,9 +7672,36 @@ mod tests {
                 "--granularity".to_string(),
                 "5m".to_string(),
             ],
+            vec!["api.log".to_string(), "--from".to_string()],
+            vec![
+                "api.log".to_string(),
+                "--from".to_string(),
+                "not-a-time".to_string(),
+            ],
+            vec![
+                "api.log".to_string(),
+                "--from".to_string(),
+                "2024-01-02".to_string(),
+                "--to".to_string(),
+                "2024-01-01".to_string(),
+            ],
         ] {
             assert!(parse_error_peaks_options(&args).is_err(), "{args:?}");
         }
+
+        let valid_range = parse_error_peaks_options(
+            &[
+                "api.log",
+                "--from",
+                "2024-01-01T10:00:00Z",
+                "--to",
+                "2024-01-01T11:00:00Z",
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(valid_range.from.as_deref(), Some("2024-01-01T10:00:00Z"));
+        assert_eq!(valid_range.to.as_deref(), Some("2024-01-01T11:00:00Z"));
     }
 
     #[test]
@@ -7703,14 +7817,79 @@ mod tests {
         );
 
         let peaks = build_error_peaks(&store.entries, ErrorPeakGranularity::FiveMinutes);
-        let rendered = render_error_peaks(&peaks);
+        let rendered = render_error_peaks(&peaks, None, None);
 
         assert!(rendered.starts_with(
-            "错误记录总数：3\n有效时间错误记录：3\n无有效时间错误记录：0\n错误高峰（5m）：\n"
+            "统计时间范围：全部时间（未指定时间边界）\n统计口径：仅统计解析出的 ERROR、FATAL、CRITICAL；有效时间按包含边界筛选，无有效时间错误始终单独计数。\n错误记录总数：3\n有效时间错误记录：3\n无有效时间错误记录：0\n错误高峰（5m，UTC 固定窗口）：\n"
         ));
         assert!(rendered.contains(
-            "2024-01-01T00:00:00Z | 2 条 | 首条来源：api.log:3\n2024-01-01T00:05:00Z | 1 条 | 首条来源：later.log:7\n"
+            "2024-01-01T00:00:00Z | 2 条 | 代表来源：api.log:3\n代表日志：{\"timestamp\":\"2024-01-01T00:00:10Z\",\"level\":\"FATAL\",\"message\":\"first\"}\n上下文命令：logloom context --file 'api.log' --line 3\n2024-01-01T00:05:00Z | 1 条 | 代表来源：later.log:7\n"
         ));
+        assert!(rendered.contains("logloom context --file 'later.log' --line 7"));
+    }
+
+    #[test]
+    fn error_peaks_filter_includes_the_full_date_and_counts_untimestamped_errors() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2024-01-01T00:00:00Z","level":"ERROR","message":"first"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2024-01-01T23:59:59.999Z","level":"ERROR","message":"last"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"timestamp":"2024-01-02T00:00:00Z","level":"ERROR","message":"outside"}"#,
+        );
+        store.append_line(
+            "api.log",
+            4,
+            r#"{"level":"ERROR","message":"unknown time"}"#,
+        );
+
+        let options = parse_error_peaks_options(
+            &["api.log", "--from", "2024-01-01", "--to", "2024-01-01"].map(str::to_string),
+        )
+        .unwrap();
+        let peaks = error_peaks_for_options(&store.entries, &options);
+
+        assert_eq!(peaks.total_error_count, 3);
+        assert_eq!(peaks.timestamped_error_count, 2);
+        assert_eq!(peaks.untimestamped_error_count, 1);
+    }
+
+    #[test]
+    fn error_peaks_to_minute_includes_the_entire_minute() {
+        let mut store = LogStore::new();
+        store.append_line(
+            "api.log",
+            1,
+            r#"{"timestamp":"2024-01-01T10:30:00Z","level":"ERROR","message":"first"}"#,
+        );
+        store.append_line(
+            "api.log",
+            2,
+            r#"{"timestamp":"2024-01-01T10:30:59.999Z","level":"ERROR","message":"last"}"#,
+        );
+        store.append_line(
+            "api.log",
+            3,
+            r#"{"timestamp":"2024-01-01T10:31:00Z","level":"ERROR","message":"outside"}"#,
+        );
+
+        let options =
+            parse_error_peaks_options(&["api.log", "--to", "2024-01-01T10:30"].map(str::to_string))
+                .unwrap();
+        let peaks = error_peaks_for_options(&store.entries, &options);
+
+        assert_eq!(peaks.total_error_count, 2);
+        assert_eq!(peaks.timestamped_error_count, 2);
+        assert_eq!(peaks.untimestamped_error_count, 0);
     }
 
     #[test]

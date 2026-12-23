@@ -18,7 +18,7 @@ from typing import Sequence
 ROOT = Path(__file__).resolve().parents[1]
 DAY = "2026-12-19"
 BUCKET_PATTERN = re.compile(
-    r"(?P<timestamp>\S+)\s+\|\s+(?P<count>\d+) 条\s+\|\s+首条来源：(?P<source>.+):(?P<line>\d+)"
+    r"(?P<timestamp>\S+)\s+\|\s+(?P<count>\d+) 条\s+\|\s+代表来源：(?P<source>.+):(?P<line>\d+)"
 )
 
 
@@ -136,7 +136,7 @@ def assert_peak_rows(
     granularity: str,
     expected: Sequence[tuple[str, int, Path, int]],
 ) -> None:
-    heading = f"错误高峰（{granularity}）："
+    heading = f"错误高峰（{granularity}，UTC 固定窗口）："
     if heading not in output.splitlines():
         raise AssertionError(f"输出缺少标题 {heading!r}：\n{output}")
     actual = extract_bucket_rows(output)
@@ -220,7 +220,7 @@ def main() -> int:
 
         no_errors = run_peaks(binary, "1m", (non_errors_path.resolve(),))
         assert_summary(no_errors, total=0, valid=0, invalid=0)
-        if "未发现错误记录。" not in no_errors:
+        if "未发现 ERROR、FATAL 或 CRITICAL 记录。" not in no_errors:
             raise AssertionError(f"无错误日志未显示空结果提示：\n{no_errors}")
         if extract_bucket_rows(no_errors):
             raise AssertionError(f"无错误日志不应包含峰值桶行：\n{no_errors}")

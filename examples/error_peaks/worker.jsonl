@@ -1,0 +1,6 @@
+{"timestamp":"2026-12-23T10:00:01Z","level":"INFO","service":"worker","message":"工作进程已就绪"}
+{"timestamp":"2026-12-23T10:00:30Z","level":"CRITICAL","service":"worker","request_id":"req-demo-01","message":"队列租约续期失败"}
+{"timestamp":"2026-12-23T10:01:10Z","level":"INFO","service":"worker","message":"队列状态正常"}
+{"timestamp":"2026-12-23T10:02:20Z","level":"FATAL","service":"worker","request_id":"req-demo-02","message":"工作进程熔断退出"}
+{"timestamp":"2026-12-23T10:02:25Z","level":"WARN","service":"worker","message":"等待服务恢复"}
+{"timestamp":"2026-99-99T25:61:61Z","level":"ERROR","service":"worker","message":"无法确认事件时间"}
