@@ -1,0 +1,7 @@
+{"timestamp":"2026-12-23T10:00:00Z","level":"INFO","service":"api","request_id":"req-demo-01","message":"请求已接收"}
+{"timestamp":"2026-12-23T10:00:12Z","level":"ERROR","service":"api","request_id":"req-demo-01","message":"上游服务请求超时"}
+{"timestamp":"2026-12-23T10:00:20Z","level":"WARN","service":"api","request_id":"req-demo-01","message":"已安排重试"}
+{"timestamp":"2026-12-23T10:01:20Z","level":"INFO","service":"api","message":"健康检查通过"}
+{"timestamp":"2026-12-23T10:02:10Z","level":"ERROR","service":"api","request_id":"req-demo-02","message":"支付网关请求超时"}
+{"timestamp":"2026-12-23T10:02:30Z","level":"INFO","service":"api","request_id":"req-demo-02","message":"重试请求已发送"}
+{"timestamp":"not-a-time","level":"ERROR","service":"api","request_id":"req-demo-03","message":"请求期限已到"}

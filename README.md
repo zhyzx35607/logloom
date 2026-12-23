@@ -24,7 +24,7 @@ Logloom 是一个在本机运行的日志排查工具，支持普通文本和 JS
 - 按包含边界的起止时间汇总多份日志，按时间排序并为窗口内记录补充来源内前后文，可导出 Markdown。
 - 按固定时间桶汇总各日志级别数量，并定位错误记录数最高的时间桶。
 - 按完整错误消息精确排行，保留消息中的数字等动态内容，并可跳转查看原始上下文。
-- 按 1 分钟或 5 分钟窗口统计错误高峰，并保留每个高峰的首条来源行号。
+- 按 1 分钟或 5 分钟窗口统计错误高峰，支持时间范围筛选，并显示代表日志、来源行号和上下文入口。
 - 展开命中行的前后文，并保留来源文件和原始行号。
 - 通过 `request_id` 或 `trace_id` 串联跨文件请求轨迹。
 - 比较两次运行的日志，收藏命中线索、添加备注并导出 JSON，也可保存常用搜索。
@@ -381,7 +381,7 @@ logloom --level ERROR --before-context 2 --after-context 3 ./app.jsonl
 | `error-log-compare` | 对比发布前后两份错误日志，显示时间范围、记录数、分组变化、原始样例及未识别级别记录数 |
 | `time-window-context` | 按包含边界的起止时间汇总多份日志，按时间排序并导出含前后文的 Markdown |
 | `time-bucket-summary` | 按 UTC 固定时间桶汇总各级别记录数，并显示错误峰值 |
-| `peaks` | 按 1 分钟或 5 分钟窗口统计错误高峰，并显示错误总数、时间识别情况和首条来源位置 |
+| `peaks` | 按 1 分钟或 5 分钟窗口统计错误高峰，支持时间范围筛选，并显示错误计数、代表日志和来源位置 |
 | `request` | 按字段和值精确查找跨文件请求记录，也支持递归读取目录 |
 | `json-filter`、`JSON筛选` | 按 JSON 字段路径和值筛选，显示原始行号和日志内容 |
 | `request-trail` | 汇总多个来源中的请求轨迹，可指定 `--kind`、`--field`、`--pattern` 和 `--json` |
@@ -837,40 +837,46 @@ logloom time-bucket-summary examples/time_bucket_summary/events.jsonl --window 1
 
 ## 错误高峰
 
-`peaks` 按固定的 1 分钟或 5 分钟窗口统计 `ERROR`、`FATAL` 和 `CRITICAL` 记录，显示错误记录总数、可解析时间戳的错误数、无有效时间戳的错误数，以及错误高峰桶中的记录数和首条来源行号。错误记录没有可解析时间时仍计入总数，但不会进入时间桶。时间桶按 UTC 边界对齐；结果可用于快速定位高峰，再用来源和行号查看原始日志。没有错误时会输出“未发现错误记录。”
+`peaks` 按固定的 1 分钟或 5 分钟窗口统计 `ERROR`、`FATAL` 和 `CRITICAL` 记录，默认使用 1 分钟窗口；`--granularity` 与 `--window` 可指定 `1m` 或 `5m`。窗口按 UTC 固定边界对齐。可用 `--from`、`--to` 或两者限定时间范围，范围端点均包含；时间支持 `YYYY-MM-DD`、ISO 8601 时间和 Unix 时间戳，省略时区时按 UTC 解释。只指定起点时统计该时间及之后，只指定终点时统计截至该时间。
+
+输出说明统计范围、错误记录总数、有效和无效时间戳数量，并按 UTC 时间先后显示最高桶。时间范围只筛选带有效时间戳的错误：范围外的记录不计入结果；缺少或无效时间戳的错误始终计入总数并单独计数，但不进入时间桶。每个最高桶会展示代表来源、原始日志和可复制的上下文命令。没有错误时会输出“未发现错误记录。”
 
 ```text
 cargo run --locked -- peaks --granularity 1m <日志文件>...
 cargo run --locked -- peaks --granularity 5m <日志文件>...
 ```
 
-下面创建一份临时 JSONL 日志并统计 1 分钟错误高峰：
+下面使用仓库中的脱敏 JSONL 样例，跨文件统计 1 分钟错误高峰。样例包含 `INFO` / `WARN` 普通日志、多个错误级别、两个并列高峰，以及一条格式错误和一条日期无效的错误时间戳：
 
 ```sh
-demo_file="$(mktemp "${TMPDIR:-/tmp}/logloom-peaks.XXXXXX")"
-trap 'unlink "$demo_file"' EXIT
-cat > "$demo_file" <<'EOF'
-{"timestamp":"2026-12-19T10:00:05Z","level":"ERROR","message":"database timeout one"}
-{"timestamp":"2026-12-19T10:00:20Z","level":"FATAL","message":"database timeout two"}
-{"timestamp":"2026-12-19T10:00:59Z","level":"ERROR","message":"database timeout three"}
-{"level":"ERROR","message":"database timeout without timestamp"}
-{"timestamp":"2026-12-19T10:00:30Z","level":"INFO","message":"request accepted"}
-EOF
-cargo run --locked -- peaks --granularity 1m "$demo_file"
-cargo run --locked -- peaks --granularity 5m "$demo_file"
+cargo run --locked -- peaks --granularity 1m \
+  examples/error_peaks/api.jsonl examples/error_peaks/worker.jsonl
 ```
 
-1 分钟命令的输出应包含以下内容；`<临时文件路径>` 会显示为本次运行创建的实际路径，首次运行时 Cargo 也可能先输出构建信息：
+命令会统计 6 条错误，其中 4 条有有效时间戳，2 条因时间戳无效而不进入时间桶。两个并列的最高桶按 UTC 时间先后输出；每个桶同时列出代表原始日志和可复制的上下文命令：
 
 ```text
-错误记录总数：4
-有效时间错误记录：3
-无有效时间错误记录：1
-错误高峰（1m）：
-2026-12-19T10:00:00Z | 3 条 | 首条来源：<临时文件路径>:1
+统计时间范围：全部时间（未指定时间边界）
+错误记录总数：6
+有效时间错误记录：4
+无有效时间错误记录：2
+错误高峰（1m，UTC 固定窗口）：
+2026-12-23T10:00:00Z | 2 条 | 代表来源：examples/error_peaks/api.jsonl:2
+代表日志：{"timestamp":"2026-12-23T10:00:12Z","level":"ERROR","service":"api","request_id":"req-demo-01","message":"上游服务请求超时"}
+上下文命令：logloom context --file 'examples/error_peaks/api.jsonl' --line 2
+2026-12-23T10:02:00Z | 2 条 | 代表来源：examples/error_peaks/api.jsonl:5
+代表日志：{"timestamp":"2026-12-23T10:02:10Z","level":"ERROR","service":"api","request_id":"req-demo-02","message":"支付网关请求超时"}
+上下文命令：logloom context --file 'examples/error_peaks/api.jsonl' --line 5
 ```
 
-5 分钟命令也会得到 3 条高峰，时间桶为 `2026-12-19T10:00:00Z`。
+使用 `context` 命令可按峰值结果中的来源和行号查看同一文件内的前后文；下例查看第二个峰值桶的首条错误及其前后一行：
+
+```sh
+cargo run --locked -- context \
+  --file examples/error_peaks/api.jsonl --line 5 --before 1 --after 1
+```
+
+上下文命令会用 `>` 标记命中行。若要回查 `worker.jsonl` 中同一时间桶的记录，可指定 `--file examples/error_peaks/worker.jsonl --line 4`。完整样例说明见 [`examples/error_peaks/README.md`](examples/error_peaks/README.md)。
 
 ## 精确错误消息排行
 

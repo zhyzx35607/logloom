@@ -18,7 +18,7 @@ from typing import Sequence
 ROOT = Path(__file__).resolve().parents[1]
 DAY = "2026-12-19"
 BUCKET_PATTERN = re.compile(
-    r"(?P<timestamp>\S+)\s+\|\s+(?P<count>\d+) 条\s+\|\s+首条来源：(?P<source>.+):(?P<line>\d+)"
+    r"(?P<timestamp>\S+)\s+\|\s+(?P<count>\d+) 条\s+\|\s+代表来源：(?P<source>.+):(?P<line>\d+)"
 )
 
 
@@ -136,7 +136,7 @@ def assert_peak_rows(
     granularity: str,
     expected: Sequence[tuple[str, int, Path, int]],
 ) -> None:
-    heading = f"错误高峰（{granularity}）："
+    heading = f"错误高峰（{granularity}，UTC 固定窗口）："
     if heading not in output.splitlines():
         raise AssertionError(f"输出缺少标题 {heading!r}：\n{output}")
     actual = extract_bucket_rows(output)
