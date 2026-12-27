@@ -658,32 +658,35 @@ curl -o ./error-groups.html \
 
 ## 错误日志时间段比较
 
-`error-window-compare` 将两个时间段内带有可识别时间戳的 `ERROR`、`FATAL` 和 `CRITICAL` 日志分别按级别、错误类型和规范化消息分组，再统计错误组新增、消失、次数增加、次数减少或未变化。其他级别、缺少可识别时间戳的日志以及时间段之外的记录不会计入。请求编号等动态值会归一化，展开结果可查看两侧的原始日志行、来源和行号。两个时间段都包含开始和结束时刻。
+`error-window-compare` 比较一个或多个日志文件中两个时间窗口内的 `ERROR`、`FATAL` 和 `CRITICAL` 日志，列出错误组新增、消失及次数、频率的变化。默认按级别和完整消息精确分组，不归一化数字或请求编号；错误码、事件名等字段只有通过 `--group-by <字段>` 显式指定后才用于分组。结果保留两侧原始日志、来源和行号。
 
-以下示例使用 UTC 时间比较同一错误在前后时间段的次数变化：
+在仓库根目录运行合成样例，按 `error_code` 分组并导出 Markdown。示例使用 UTC，之前窗口为 3 小时，之后窗口为 1 小时，两个窗口均包含起止边界：
 
 ```sh
-cat > /tmp/error-windows.jsonl <<'EOF'
-{"timestamp":"2026-12-01T10:00:00Z","level":"ERROR","msg":"ValueError: database unavailable request_id=before-1"}
-{"timestamp":"2026-12-01T10:30:00Z","level":"ERROR","msg":"ValueError: database unavailable request_id=before-2"}
-{"timestamp":"2026-12-01T12:00:00Z","level":"ERROR","msg":"ValueError: database unavailable request_id=after-1"}
-{"timestamp":"2026-12-01T12:15:00Z","level":"ERROR","msg":"TypeError: request expired"}
-EOF
-
-logloom error-window-compare /tmp/error-windows.jsonl \
-  --before-from '2026-12-01T10:00:00Z' --before-to '2026-12-01T11:00:00Z' \
-  --after-from '2026-12-01T12:00:00Z' --after-to '2026-12-01T13:00:00Z'
+cargo run --locked -- error-window-compare \
+  examples/error_window_comparison/events.jsonl \
+  --before-from '2026-12-20T09:00:00Z' --before-to '2026-12-20T12:00:00Z' \
+  --after-from '2026-12-20T14:00:00Z' --after-to '2026-12-20T15:00:00Z' \
+  --group-by error_code --markdown ./error-window-comparison.md
 ```
 
-四个时间参数均为必需项，支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳；`--json` 可输出包含两侧分组和原始日志行的 JSON。命令行时间示例使用 UTC。网页工作台在“错误日志”区域的“比较两个时间段”表单中分别填写左侧和右侧的开始、结束时间，再点击“比较错误日志”；输入框按浏览器本地时区显示，结束时间包含所选分钟内的记录。展开变化行可查看两侧的来源、行号和原文。
+频率按各自窗口时长换算为每分钟次数，不能只比较原始计数：样例中 `RATE-LIMIT` 从 4 次降为 2 次，但频率从每分钟约 0.0222 次升至 0.0333 次，增加 50%。`PAY-17` 和 `PAY-18` 的消息完全相同，按错误码分组时保持独立；改用 `--group-by message` 则合为一组。完整预期见[样例说明](examples/error_window_comparison/README.md)。
+
+之前窗口的计数或频率为零时，相应百分比不可用，不会显示为无穷大。缺少或无法解析时间戳的错误会单独计数，但不纳入任一窗口；其他级别和窗口外记录也不计入两侧错误数。
 
 | 参数 | 作用 |
 | --- | --- |
 | `<日志文件...>` | 要比较的一个或多个普通文本或 JSONL 日志文件 |
 | `--before-from <时间>`、`--before-to <时间>` | 左侧（之前）时间段的起止时间，包含边界 |
 | `--after-from <时间>`、`--after-to <时间>` | 右侧（之后）时间段的起止时间，包含边界 |
+| `--group-by message\|<字段>` | 默认 `message`，按级别和完整消息精确分组；也可指定 `error_code`、`event_name` 等字段 |
 | `--json` | 以 JSON 输出统计、两侧分组和原始记录 |
+| `--markdown <路径>` | 将对比报告写入 Markdown 文件 |
 | `-h`、`--help` | 显示命令帮助 |
+
+四个时间参数均为必需项，支持 `YYYY-MM-DD`、ISO 8601 和 Unix 时间戳。省略输出选项时显示终端报告；JSON 和 Markdown 均可能包含敏感原文，分享前请检查。
+
+网页工作台在“错误日志”区域的“比较两个时间段”表单中分别填写两侧起止时间，再点击“比较错误日志”。时间输入使用浏览器本地时区，结束时间包含所选分钟内的记录；展开变化行可查看两侧来源、行号和原文。
 
 ## 发布前后错误日志对比
 

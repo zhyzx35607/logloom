@@ -1079,7 +1079,9 @@ fn run_error_window_compare(args: &[String]) -> Result<(), String> {
     let mut before_to = None;
     let mut after_from = None;
     let mut after_to = None;
+    let mut key_field = None;
     let mut json_output = false;
+    let mut markdown_output = None;
     let mut help = false;
     let mut index = 0;
 
@@ -1087,6 +1089,21 @@ fn run_error_window_compare(args: &[String]) -> Result<(), String> {
         match args[index].as_str() {
             "-h" | "--help" => help = true,
             "--json" => json_output = true,
+            "--markdown" => {
+                markdown_output = Some(PathBuf::from(next_error_window_compare_value(
+                    args,
+                    &mut index,
+                    "--markdown",
+                )?));
+            }
+            "--group-by" => {
+                let value = next_error_window_compare_value(args, &mut index, "--group-by")?;
+                key_field = if value.trim().eq_ignore_ascii_case("message") {
+                    None
+                } else {
+                    Some(value.trim().to_string())
+                };
+            }
             "--before-from" => {
                 before_from = Some(next_option_value(args, &mut index, "--before-from")?)
             }
@@ -1109,6 +1126,9 @@ fn run_error_window_compare(args: &[String]) -> Result<(), String> {
         print_error_window_compare_help();
         return Ok(());
     }
+    if json_output && markdown_output.is_some() {
+        return Err("--json 与 --markdown 不能同时使用".to_string());
+    }
     if files.is_empty() {
         return Err(
             "错误窗口对比至少需要一个日志文件；运行 `logloom error-window-compare --help` 查看用法"
@@ -1124,43 +1144,99 @@ fn run_error_window_compare(args: &[String]) -> Result<(), String> {
         from: after_from.ok_or_else(|| "缺少必需选项 --after-from".to_string())?,
         to: after_to.ok_or_else(|| "缺少必需选项 --after-to".to_string())?,
     };
-
+    let options = logloom::log_comparison::ErrorWindowComparisonOptions { key_field };
+    logloom::log_comparison::compare_error_windows_with_options(
+        &[],
+        None,
+        &before_window,
+        &after_window,
+        &options,
+    )
+    .map_err(|error| format!("错误窗口无效：{error}"))?;
     let mut store = LogStore::new();
-    for path in files {
+    for path in &files {
         store
-            .load_path(Path::new(&path))
+            .load_path(Path::new(path))
             .map_err(|error| format!("读取日志文件 {path} 失败：{error}"))?;
     }
-    let comparison = logloom::log_comparison::compare_error_windows(
+    let comparison = logloom::log_comparison::compare_error_windows_with_options(
         &store.entries,
         None,
         &before_window,
         &after_window,
+        &options,
     )
     .map_err(|error| format!("错误窗口无效：{error}"))?;
 
-    if json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&comparison)
-                .map_err(|error| format!("序列化错误窗口对比结果失败：{error}"))?
-        );
+    let report = if json_output {
+        serde_json::to_string_pretty(&comparison)
+            .map_err(|error| format!("序列化错误窗口对比结果失败：{error}"))?
+            + "\n"
+    } else if markdown_output.is_some() {
+        render_error_window_comparison_markdown(&comparison)
     } else {
-        print_error_window_comparison(&comparison);
+        render_error_window_comparison(&comparison)
+    };
+    if let Some(path) = markdown_output {
+        if files.iter().any(|input| same_path(&path, Path::new(input)))
+            || store
+                .entries
+                .iter()
+                .any(|entry| same_path(&path, Path::new(&entry.source)))
+        {
+            return Err(format!(
+                "Markdown 报告不能覆盖输入日志文件：{}",
+                path.display()
+            ));
+        }
+        fs::write(&path, report)
+            .map_err(|error| format!("写入 Markdown 报告 {} 失败：{error}", path.display()))?;
+        println!("Markdown 报告已写入：{}", path.display());
+    } else {
+        print!("{report}");
     }
     Ok(())
 }
 
-fn print_error_window_comparison(comparison: &logloom::log_comparison::ErrorWindowComparison) {
-    println!(
+fn next_error_window_compare_value(
+    args: &[String],
+    index: &mut usize,
+    option: &str,
+) -> Result<String, String> {
+    let value = next_value(args, index, option)?;
+    if value.trim().is_empty() || value.starts_with('-') {
+        return Err(format!(
+            "选项 {option} 需要一个非空值，不能使用其他选项代替"
+        ));
+    }
+    Ok(value)
+}
+
+fn render_error_window_comparison(
+    comparison: &logloom::log_comparison::ErrorWindowComparison,
+) -> String {
+    let mut report = String::new();
+    let _ = writeln!(
+        report,
         "错误窗口对比：{} 至 {} ↔ {} 至 {}",
         comparison.left_window.from,
         comparison.left_window.to,
         comparison.right_window.from,
         comparison.right_window.to
     );
-    println!(
-        "错误日志总数：之前 {}，之后 {}；错误组新增 {}，消失 {}，次数增加 {}，次数减少 {}，未变化 {}",
+    let _ = writeln!(
+        report,
+        "分组字段：{}（均同时按级别区分）；窗口时长：之前 {:.6} 秒，之后 {:.6} 秒",
+        comparison
+            .key_field
+            .as_deref()
+            .unwrap_or("message（完整消息）"),
+        comparison.left_duration_seconds,
+        comparison.right_duration_seconds
+    );
+    let _ = writeln!(
+        report,
+        "错误日志总数：之前 {}，之后 {}；错误组新增 {}，消失 {}，增加 {}，减少 {}，未变化 {}",
         comparison.left_total_errors,
         comparison.right_total_errors,
         comparison.counts.added,
@@ -1169,20 +1245,42 @@ fn print_error_window_comparison(comparison: &logloom::log_comparison::ErrorWind
         comparison.counts.decreased,
         comparison.counts.unchanged
     );
+    let _ = writeln!(
+        report,
+        "每分钟错误频率：之前 {}，之后 {}；缺少或无法解析时间戳的错误 {} 条（不纳入任一窗口）",
+        format_error_window_rate(comparison.left_rate_per_minute),
+        format_error_window_rate(comparison.right_rate_per_minute),
+        comparison.untimed_error_count
+    );
+    report.push_str("变化类型按每分钟频率判定，不是流量归一化的错误率，也不证明因果；窗口经过时间必须大于零。\n");
+    if comparison.rows.is_empty() {
+        report.push_str("两个窗口均无符合条件的错误记录。\n");
+    }
 
     for row in &comparison.rows {
-        println!(
-            "\n[{}] [{}] {}（之前 {} 次 → 之后 {} 次）",
+        let _ = writeln!(
+            report,
+            "\n[{}] [{}] {}（之前 {} 次 → 之后 {} 次，次数差 {:+}）",
             error_window_change_label(row.kind),
             row.level,
             row.normalized_key,
             row.left_count,
-            row.right_count
+            row.right_count,
+            row.delta
+        );
+        let _ = writeln!(
+            report,
+            "  每分钟：{} → {}；频率差 {}；频率变化 {}",
+            format_error_window_rate(row.left_rate_per_minute),
+            format_error_window_rate(row.right_rate_per_minute),
+            format_error_window_rate(row.rate_delta_per_minute),
+            format_error_window_percent(row.rate_change_percent)
         );
         for (label, group) in [("之前", row.left.as_ref()), ("之后", row.right.as_ref())] {
             if let Some(group) = group {
                 for entry in &group.entries {
-                    println!(
+                    let _ = writeln!(
+                        report,
                         "  {label} {}:{} | {}",
                         entry.source, entry.line_number, entry.raw
                     );
@@ -1190,6 +1288,142 @@ fn print_error_window_comparison(comparison: &logloom::log_comparison::ErrorWind
             }
         }
     }
+    if !comparison.untimed_errors.is_empty() {
+        report.push_str("\n未分配到窗口的错误：\n");
+        for entry in &comparison.untimed_errors {
+            let _ = writeln!(
+                report,
+                "  {}:{} | {}",
+                entry.source, entry.line_number, entry.raw
+            );
+        }
+    }
+    report
+}
+
+fn format_error_window_rate(rate: Option<f64>) -> String {
+    rate.map_or_else(|| "N/A".to_string(), |rate| format!("{rate:.6}"))
+}
+
+fn format_error_window_percent(percent: Option<f64>) -> String {
+    percent.map_or_else(|| "N/A".to_string(), |percent| format!("{percent:+.2}%"))
+}
+
+fn error_window_markdown_escape(value: &str) -> String {
+    markdown_escape(
+        &value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;"),
+    )
+    .replace('`', "\\`")
+    .replace('[', "\\[")
+    .replace(']', "\\]")
+    .replace('*', "\\*")
+    .replace('_', "\\_")
+}
+
+fn render_error_window_comparison_markdown(
+    comparison: &logloom::log_comparison::ErrorWindowComparison,
+) -> String {
+    let mut report = String::from("# 错误窗口对比\n\n");
+    let _ = writeln!(
+        report,
+        "分组字段：{}（均同时按级别区分）。默认保留完整消息，字段缺失时回退到完整消息。\n",
+        error_window_markdown_escape(comparison.key_field.as_deref().unwrap_or("message"))
+    );
+    report.push_str("| 窗口 | 起始（包含） | 结束（包含） | 时长（秒） | 错误次数 | 每分钟频率 |\n| --- | --- | --- | ---: | ---: | ---: |\n");
+    for (label, window, duration, count, rate) in [
+        (
+            "之前",
+            &comparison.left_window,
+            comparison.left_duration_seconds,
+            comparison.left_total_errors,
+            comparison.left_rate_per_minute,
+        ),
+        (
+            "之后",
+            &comparison.right_window,
+            comparison.right_duration_seconds,
+            comparison.right_total_errors,
+            comparison.right_rate_per_minute,
+        ),
+    ] {
+        let _ = writeln!(
+            report,
+            "| {label} | {} | {} | {duration:.6} | {count} | {} |",
+            error_window_markdown_escape(&window.from),
+            error_window_markdown_escape(&window.to),
+            format_error_window_rate(rate)
+        );
+    }
+    let _ = writeln!(
+        report,
+        "\n错误组：新增 {}，消失 {}，增加 {}，减少 {}，未变化 {}。\n\n缺少或无法解析时间戳的错误：{} 条，不纳入任一窗口。\n",
+        comparison.counts.added,
+        comparison.counts.removed,
+        comparison.counts.increased,
+        comparison.counts.decreased,
+        comparison.counts.unchanged,
+        comparison.untimed_error_count
+    );
+    report.push_str("频率按各自窗口时长换算为每分钟次数，不是按请求流量归一化的错误率，也不证明因果。变化类型按频率判定，窗口经过时间必须大于零。之前频率为零时，频率变化百分比为 N/A。报告包含完整原文，分享前请检查并脱敏。\n\n## 错误组变化\n\n");
+    if comparison.rows.is_empty() {
+        report.push_str("两个窗口均无符合条件的错误记录。\n");
+    } else {
+        report.push_str("| 变化 | 级别 | 分组键 | 之前次数 | 之后次数 | 次数差 | 之前每分钟 | 之后每分钟 | 每分钟差 | 频率变化 |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
+    }
+    for row in &comparison.rows {
+        let _ = writeln!(
+            report,
+            "| {} | {} | {} | {} | {} | {:+} | {} | {} | {} | {} |",
+            error_window_change_label(row.kind),
+            error_window_markdown_escape(&row.level),
+            error_window_markdown_escape(&row.normalized_key),
+            row.left_count,
+            row.right_count,
+            row.delta,
+            format_error_window_rate(row.left_rate_per_minute),
+            format_error_window_rate(row.right_rate_per_minute),
+            format_error_window_rate(row.rate_delta_per_minute),
+            format_error_window_percent(row.rate_change_percent)
+        );
+    }
+    report.push_str("\n## 原始记录与来源\n");
+    for row in &comparison.rows {
+        let _ = writeln!(
+            report,
+            "\n### [{}] {}\n\n| 窗口 | 来源:行号 | 原始日志 |\n| --- | --- | --- |",
+            error_window_markdown_escape(&row.level),
+            error_window_markdown_escape(&row.normalized_key)
+        );
+        for (label, group) in [("之前", row.left.as_ref()), ("之后", row.right.as_ref())] {
+            if let Some(group) = group {
+                for entry in &group.entries {
+                    let _ = writeln!(
+                        report,
+                        "| {label} | {}:{} | {} |",
+                        error_window_markdown_escape(&entry.source),
+                        entry.line_number,
+                        error_window_markdown_escape(&entry.raw)
+                    );
+                }
+            }
+        }
+    }
+    if !comparison.untimed_errors.is_empty() {
+        report.push_str("\n## 未分配到窗口的错误\n\n| 来源:行号 | 原始日志 |\n| --- | --- |\n");
+        for entry in &comparison.untimed_errors {
+            let _ = writeln!(
+                report,
+                "| {}:{} | {} |",
+                error_window_markdown_escape(&entry.source),
+                entry.line_number,
+                error_window_markdown_escape(&entry.raw)
+            );
+        }
+    }
+    report
 }
 
 fn error_window_change_label(kind: logloom::log_comparison::ErrorWindowChangeKind) -> &'static str {
@@ -1197,15 +1431,15 @@ fn error_window_change_label(kind: logloom::log_comparison::ErrorWindowChangeKin
     match kind {
         ErrorWindowChangeKind::Added => "新增",
         ErrorWindowChangeKind::Removed => "消失",
-        ErrorWindowChangeKind::Increased => "次数增加",
-        ErrorWindowChangeKind::Decreased => "次数减少",
+        ErrorWindowChangeKind::Increased => "增加",
+        ErrorWindowChangeKind::Decreased => "减少",
         ErrorWindowChangeKind::Unchanged => "未变化",
     }
 }
 
 fn print_error_window_compare_help() {
     println!(
-        "logloom error-window-compare — 比较两个时间窗口内的错误组\n\n用法：\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--json]\n\n参数：\n  --before-from <时间>  之前窗口的起始时间（包含）\n  --before-to <时间>    之前窗口的结束时间（包含）\n  --after-from <时间>   之后窗口的起始时间（包含）\n  --after-to <时间>     之后窗口的结束时间（包含）\n  --json                以 JSON 输出，保留两侧错误组及原始日志行\n  -h, --help            显示此帮助\n\n示例：\n  logloom error-window-compare ./app.log --before-from 2026-12-10 --before-to 2026-12-10 --after-from 2026-12-11 --after-to 2026-12-11 --json"
+        "logloom error-window-compare — 比较两个时间窗口内的错误次数和每分钟频率\n\n用法：\n  logloom error-window-compare <日志文件...> --before-from <时间> --before-to <时间> --after-from <时间> --after-to <时间> [--group-by message|字段] [--json | --markdown <路径>]\n\n参数：\n  --before-from <时间>  之前窗口的起始时间（包含）\n  --before-to <时间>    之前窗口的结束时间（包含）\n  --after-from <时间>   之后窗口的起始时间（包含）\n  --after-to <时间>     之后窗口的结束时间（包含）\n  --group-by <字段>     默认 message，按级别和完整消息精确分组，不归一化数字或 ID；也可指定 error_code、event_name 或任意字段（支持 error.code 等 JSON 路径），字段缺失或为空时回退到完整消息\n  --json                将保留两侧错误组及原始日志行的 JSON 报告输出到终端\n  --markdown <路径>     将 Markdown 报告写入指定文件，与 --json 互斥；不能覆盖输入日志\n  -h, --help            显示此帮助\n\n说明：\n  仅比较 ERROR、FATAL、CRITICAL。频率按各自窗口的经过时间换算为每分钟次数，不是流量归一化的错误率；次数下降时频率仍可能增加。变化类型按频率判定，窗口经过时间必须大于零。之前频率为零时，频率变化百分比为 N/A。\n  缺少或无法解析时间戳的错误单独计数，不纳入任一窗口；窗口外记录也不计入两侧。JSON 和 Markdown 保留来源、行号和原始记录，分享前请检查并脱敏。\n\n示例：\n  logloom error-window-compare ./app.log --before-from 2026-12-10T00:00:00Z --before-to 2026-12-10T23:59:59Z --after-from 2026-12-11T00:00:00Z --after-to 2026-12-11T23:59:59Z --json\n  logloom error-window-compare ./api.jsonl ./worker.jsonl --before-from 2026-12-20T09:00:00Z --before-to 2026-12-20T09:10:00Z --after-from 2026-12-20T10:00:00Z --after-to 2026-12-20T10:05:00Z --group-by error_code --markdown ./comparison.md"
     );
 }
 
@@ -6491,6 +6725,97 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn error_window_compare_writes_grouped_markdown_with_rates_and_source_samples() {
+        let directory = request_timeline_test_directory("error-window-markdown");
+        let before = directory.join("before.jsonl");
+        let after = directory.join("after.jsonl");
+        let output = directory.join("comparison.md");
+        std::fs::write(
+            &before,
+            concat!(
+                "{\"timestamp\":\"2025-01-01T00:00:00Z\",\"level\":\"ERROR\",\"error_code\":\"E7\",\"message\":\"capacity | <full>\"}\n",
+                "{\"timestamp\":\"2025-01-01T00:01:59Z\",\"level\":\"ERROR\",\"error_code\":\"E7\",\"message\":\"capacity retry | <full>\"}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &after,
+            concat!(
+                "{\"timestamp\":\"2025-01-01T00:03:30Z\",\"level\":\"ERROR\",\"error_code\":\"E7\",\"message\":\"capacity | <full>\"}\n",
+                "{\"level\":\"ERROR\",\"error_code\":\"E7\",\"message\":\"timestamp missing\"}\n"
+            ),
+        )
+        .unwrap();
+
+        let args = [
+            "error-window-compare",
+            before.to_str().unwrap(),
+            after.to_str().unwrap(),
+            "--before-from",
+            "2025-01-01T00:00:00Z",
+            "--before-to",
+            "2025-01-01T00:02:00Z",
+            "--after-from",
+            "2025-01-01T00:03:00Z",
+            "--after-to",
+            "2025-01-01T00:03:30Z",
+            "--group-by",
+            "error_code",
+            "--markdown",
+            output.to_str().unwrap(),
+        ]
+        .map(str::to_string);
+        assert!(try_run(&args).unwrap());
+
+        let markdown = std::fs::read_to_string(&output).unwrap();
+        assert!(markdown.contains("error_code"));
+        assert!(markdown.contains("error_code=E7"));
+        assert!(
+            markdown.contains("增加 | ERROR | error_code=E7 | 2 | 1 | -1 | 1.000000 | 2.000000")
+        );
+        assert!(markdown.contains("之前 | "));
+        assert!(markdown.contains("before.jsonl:1"));
+        assert!(markdown.contains("capacity \\| &lt;full&gt;"));
+        assert!(markdown.contains("缺少或无法解析时间戳的错误：1 条"));
+        assert!(markdown.contains("未分配到窗口的错误"));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn error_window_compare_rejects_zero_duration_and_incompatible_output_flags() {
+        let base = [
+            "error-window-compare",
+            "missing.jsonl",
+            "--before-from",
+            "2025-01-01T00:00:00Z",
+            "--before-to",
+            "2025-01-01T00:00:00Z",
+            "--after-from",
+            "2025-01-01T00:01:00Z",
+            "--after-to",
+            "2025-01-01T00:02:00Z",
+        ]
+        .map(str::to_string);
+        assert!(try_run(&base)
+            .unwrap_err()
+            .contains("时间窗口经过时间必须大于零"));
+
+        let args = [
+            "error-window-compare",
+            "missing.jsonl",
+            "--json",
+            "--markdown",
+            "comparison.md",
+        ]
+        .map(str::to_string);
+        assert!(try_run(&args).unwrap_err().contains("不能同时使用"));
+
+        let args = ["error-window-compare", "missing.jsonl", "--markdown"].map(str::to_string);
+        assert!(try_run(&args).unwrap_err().contains("需要一个值"));
     }
 
     #[test]
