@@ -2255,7 +2255,15 @@ mod tests {
         );
         let result = compare_error_windows(&store.entries, None, &date_left, &date_right).unwrap();
         assert_eq!(result.left_total_errors, 1);
-        assert_eq!(result.right_total_errors, 1);
+        assert_eq!(result.right_total_errors, 2);
+        for message in ["next date excluded", "minute end"] {
+            let row = result
+                .rows
+                .iter()
+                .find(|row| row.normalized_key == message)
+                .unwrap();
+            assert_eq!(row.right_count, 1, "{message}");
+        }
         assert!(result.left_duration_seconds > 86_399.0);
         assert_eq!(result.right_duration_seconds, 60.0);
     }

@@ -6771,10 +6771,10 @@ mod tests {
         assert!(try_run(&args).unwrap());
 
         let markdown = std::fs::read_to_string(&output).unwrap();
-        assert!(markdown.contains("error_code"));
-        assert!(markdown.contains("error_code=E7"));
+        assert!(markdown.contains("分组字段：error\\_code"));
+        assert!(markdown.contains("error\\_code=E7"));
         assert!(
-            markdown.contains("增加 | ERROR | error_code=E7 | 2 | 1 | -1 | 1.000000 | 2.000000")
+            markdown.contains("增加 | ERROR | error\\_code=E7 | 2 | 1 | -1 | 1.000000 | 2.000000")
         );
         assert!(markdown.contains("之前 | "));
         assert!(markdown.contains("before.jsonl:1"));
