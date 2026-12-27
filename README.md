@@ -658,7 +658,7 @@ curl -o ./error-groups.html \
 
 ## 错误日志时间段比较
 
-`error-window-compare` 比较一个或多个日志文件中两个时间窗口内的 `ERROR`、`FATAL` 和 `CRITICAL` 日志，列出错误组新增、消失及次数、频率的变化。默认按级别和完整消息精确分组，不归一化数字或请求编号；错误码、事件名等字段只有通过 `--group-by <字段>` 显式指定后才用于分组。结果保留两侧原始日志、来源和行号。
+`error-window-compare` 比较一个或多个日志文件中两个时间窗口内的 `ERROR`、`FATAL` 和 `CRITICAL` 日志，列出错误组新增、消失及次数、频率的变化。默认按级别和完整消息精确分组，不归一化数字或请求编号；错误码、事件名等字段只有通过 `--group-by <字段>` 显式指定后才用于分组，指定字段缺失或为空时回退到完整消息，并以 `完整消息：` 标记，避免与字段值分组标签混淆。结果保留两侧原始日志、来源和行号。
 
 在仓库根目录运行合成样例，按 `error_code` 分组并导出 Markdown。示例使用 UTC，之前窗口为 3 小时，之后窗口为 1 小时，两个窗口均包含起止边界：
 
@@ -670,7 +670,7 @@ cargo run --locked -- error-window-compare \
   --group-by error_code --markdown ./error-window-comparison.md
 ```
 
-频率按各自窗口时长换算为每分钟次数，不能只比较原始计数：样例中 `RATE-LIMIT` 从 4 次降为 2 次，但频率从每分钟约 0.0222 次升至 0.0333 次，增加 50%。`PAY-17` 和 `PAY-18` 的消息完全相同，按错误码分组时保持独立；改用 `--group-by message` 则合为一组。完整预期见[样例说明](examples/error_window_comparison/README.md)。
+频率按各自窗口时长换算为每分钟次数；报告中的“增加”或“减少”按频率变化判定，而不是按原始次数差判定。这不是按请求量归一化的错误率，不能只比较原始计数：样例中 `RATE-LIMIT` 从 4 次降为 2 次，但频率从每分钟约 0.0222 次升至 0.0333 次，增加 50%。`PAY-17` 和 `PAY-18` 的消息完全相同，按错误码分组时保持独立；改用 `--group-by message` 则合为一组。完整预期见[样例说明](examples/error_window_comparison/README.md)。
 
 之前窗口的计数或频率为零时，相应百分比不可用，不会显示为无穷大。缺少或无法解析时间戳的错误会单独计数，但不纳入任一窗口；其他级别和窗口外记录也不计入两侧错误数。
 
@@ -1530,6 +1530,7 @@ cargo clippy -- -D warnings
 cargo build --release
 python3 scripts/smoke_error_clusters.py --bin target/release/logloom
 python3 scripts/smoke_error_diff.py --bin target/release/logloom
+python3 scripts/smoke_logloom_error_window_comparison.py --bin target/release/logloom
 python3 scripts/smoke_logloom_error_pattern_diff.py --bin target/release/logloom
 python3 scripts/smoke_request_trace.py target/release/logloom
 python3 scripts/smoke_log_incident_brief.py target/release/logloom
