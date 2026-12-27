@@ -1,0 +1,20 @@
+{"timestamp":"2026-12-20T09:00:00Z","level":"INFO","service":"api","event_name":"service_started","message":"API 服务启动"}
+{"timestamp":"2026-12-20T09:00:00Z","level":"ERROR","service":"api","error_code":"DB-POOL","event_name":"database_pool_exhausted","message":"数据库连接池耗尽"}
+{"timestamp":"2026-12-20T09:15:00Z","level":"ERROR","service":"api","error_code":"LEGACY-RETIRE","event_name":"legacy_inventory_failed","message":"旧版库存接口不可用"}
+{"timestamp":"2026-12-20T09:20:00Z","level":"WARN","service":"worker","event_name":"queue_busy","message":"任务队列繁忙"}
+{"timestamp":"2026-12-20T09:30:00Z","level":"ERROR","service":"api","error_code":"RATE-LIMIT","event_name":"quota_exceeded","message":"请求配额已用尽"}
+{"timestamp":"2026-12-20T10:00:00Z","level":"ERROR","service":"worker","error_code":"RATE-LIMIT","event_name":"quota_exceeded","message":"请求配额已用尽"}
+{"timestamp":"2026-12-20T10:30:00Z","level":"ERROR","service":"api","error_code":"RATE-LIMIT","event_name":"quota_exceeded","message":"请求配额已用尽"}
+{"timestamp":"2026-12-20T11:00:00Z","level":"ERROR","service":"worker","error_code":"RATE-LIMIT","event_name":"quota_exceeded","message":"请求配额已用尽"}
+{"timestamp":"2026-12-20T11:20:00Z","level":"ERROR","service":"api","error_code":"PAY-17","event_name":"payment_declined","message":"支付被拒绝"}
+{"timestamp":"2026-12-20T12:00:00Z","level":"ERROR","service":"worker","error_code":"PAY-18","event_name":"payment_declined","message":"支付被拒绝"}
+{"timestamp":"2026-12-20T14:00:00Z","level":"ERROR","service":"api","error_code":"DB-POOL","event_name":"database_pool_exhausted","message":"数据库连接池耗尽"}
+{"timestamp":"2026-12-20T14:10:00Z","level":"ERROR","service":"worker","error_code":"DB-POOL","event_name":"database_pool_exhausted","message":"数据库连接池耗尽"}
+{"timestamp":"2026-12-20T14:20:00Z","level":"ERROR","service":"api","error_code":"DB-POOL","event_name":"database_pool_exhausted","message":"数据库连接池耗尽"}
+{"timestamp":"2026-12-20T14:25:00Z","level":"ERROR","service":"worker","error_code":"CACHE-SHARD","event_name":"cache_shard_unavailable","message":"缓存分片不可用"}
+{"timestamp":"2026-12-20T14:30:00Z","level":"ERROR","service":"api","error_code":"RATE-LIMIT","event_name":"quota_exceeded","message":"请求配额已用尽"}
+{"timestamp":"2026-12-20T14:40:00Z","level":"ERROR","service":"worker","error_code":"RATE-LIMIT","event_name":"quota_exceeded","message":"请求配额已用尽"}
+{"timestamp":"2026-12-20T14:45:00Z","level":"ERROR","service":"api","error_code":"PAY-17","event_name":"payment_declined","message":"支付被拒绝"}
+{"timestamp":"2026-12-20T15:00:00Z","level":"ERROR","service":"worker","error_code":"PAY-18","event_name":"payment_declined","message":"支付被拒绝"}
+{"level":"ERROR","service":"api","error_code":"NO-TIME","event_name":"request_decode_failed","message":"请求体无法解码（缺少时间戳）"}
+{"timestamp":"not-a-time","level":"ERROR","service":"worker","error_code":"BAD-TIME","event_name":"upstream_connection_failed","message":"上游连接失败（时间戳无效）"}

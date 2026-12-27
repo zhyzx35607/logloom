@@ -5,7 +5,7 @@
 //! 回到对应上下文。
 
 use crate::error_groups::{error_group_report, ErrorGroup, ErrorGroupFilter};
-use crate::time_navigation::{at_or_before, parse_timestamp};
+use crate::time_navigation::{inclusive_timestamp_upper_bound, parse_timestamp};
 use crate::{LogEntry, LogStore};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -152,7 +152,7 @@ pub struct ErrorLogComparison {
     pub rows: Vec<ErrorLogComparisonRow>,
 }
 
-/// 错误指纹在两个时间窗口之间的出现次数变化。
+/// 错误指纹在两个时间窗口之间的出现频率变化。
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ErrorWindowChangeKind {
@@ -160,11 +160,11 @@ pub enum ErrorWindowChangeKind {
     Added,
     /// 仅在左侧窗口出现。
     Removed,
-    /// 右侧窗口的出现次数更多。
+    /// 右侧窗口的每分钟出现频率更高。
     Increased,
-    /// 右侧窗口的出现次数更少。
+    /// 右侧窗口的每分钟出现频率更低。
     Decreased,
-    /// 两侧窗口的出现次数相同。
+    /// 两侧窗口的每分钟出现频率相同。
     Unchanged,
 }
 
@@ -175,12 +175,23 @@ pub struct ErrorWindowChangeCounts {
     pub added: usize,
     /// 仅在左侧出现的指纹数量。
     pub removed: usize,
-    /// 出现次数增加的指纹数量。
+    /// 出现频率增加的指纹数量。
     pub increased: usize,
-    /// 出现次数减少的指纹数量。
+    /// 出现频率减少的指纹数量。
     pub decreased: usize,
-    /// 出现次数不变的指纹数量。
+    /// 出现频率不变的指纹数量。
     pub unchanged: usize,
+}
+
+/// 错误窗口比较的分组设置。
+///
+/// 默认按级别和完整消息精确分组，不替换数字、ID、大小写或空白。指定字段后，
+/// 按级别和该字段的完整值分组；字段名不区分大小写，并支持 `error.code` 这类
+/// 已展开的 JSON 路径。字段缺失、为空或仅含空白时回退到完整消息，不会把所有
+/// 缺失字段的错误合并为一个组。
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct ErrorWindowComparisonOptions {
+    pub key_field: Option<String>,
 }
 
 /// 一个错误指纹，以及它在两个时段中的计数和原始日志位置。
@@ -190,12 +201,24 @@ pub struct ErrorWindowComparisonRow {
     pub kind: ErrorWindowChangeKind,
     /// 错误级别。
     pub level: String,
-    /// 与 [`crate::error_groups::error_group_report`] 相同规则生成的规范化键。
+    /// 完整消息，或 `字段名=完整字段值`；保留旧字段名但不进行消息规范化。
     pub normalized_key: String,
+    /// 使用自定义字段分组时的完整字段值；缺失字段的消息回退组为 `None`。
+    pub key_value: Option<String>,
     /// 左侧窗口中的出现次数。
     pub left_count: usize,
     /// 右侧窗口中的出现次数。
     pub right_count: usize,
+    /// 右侧次数减去左侧次数。
+    pub delta: isize,
+    /// 按左侧窗口经过时间计算的每分钟出现频率；结果非有限数时为 `None`。
+    pub left_rate_per_minute: Option<f64>,
+    /// 按右侧窗口经过时间计算的每分钟出现频率；结果非有限数时为 `None`。
+    pub right_rate_per_minute: Option<f64>,
+    /// 右侧每分钟频率减去左侧每分钟频率。
+    pub rate_delta_per_minute: Option<f64>,
+    /// 相对左侧频率的百分比变化；左侧为零或频率不可计算时为 `None`。
+    pub rate_change_percent: Option<f64>,
     /// 左侧窗口中的错误组，保留组内原始日志行。
     pub left: Option<ErrorGroup>,
     /// 右侧窗口中的错误组，保留组内原始日志行。
@@ -211,13 +234,27 @@ pub struct ErrorWindowComparison {
     pub left_window: ComparisonWindow,
     /// 右侧时间窗口。
     pub right_window: ComparisonWindow,
+    /// 应用的自定义分组字段；`None` 表示按完整消息分组。
+    pub key_field: Option<String>,
+    /// 左侧窗口的经过时间，单位为秒；有效比较中必须大于零。
+    pub left_duration_seconds: f64,
+    /// 右侧窗口的经过时间，单位为秒。
+    pub right_duration_seconds: f64,
     /// 左侧窗口内参与比较的错误日志总数。
     pub left_total_errors: usize,
     /// 右侧窗口内参与比较的错误日志总数。
     pub right_total_errors: usize,
+    /// 左侧全部错误的每分钟频率；结果非有限数时为 `None`。
+    pub left_rate_per_minute: Option<f64>,
+    /// 右侧全部错误的每分钟频率；结果非有限数时为 `None`。
+    pub right_rate_per_minute: Option<f64>,
+    /// 通过来源筛选但缺少有效时间戳、因而未分配到任一窗口的错误数。
+    pub untimed_error_count: usize,
+    /// 未分配到窗口的错误原始记录，保留来源、行号和原始时间戳。
+    pub untimed_errors: Vec<LogEntry>,
     /// 按变化类型汇总的指纹数量。
     pub counts: ErrorWindowChangeCounts,
-    /// 按级别和规范化键排序的指纹比较行。
+    /// 新增指纹优先，随后按频率增量降序排列，已消失指纹置于末尾。
     pub rows: Vec<ErrorWindowComparisonRow>,
 }
 
@@ -396,68 +433,95 @@ fn signed_count_delta(before: usize, after: usize) -> isize {
 /// 比较已解析日志条目在两个闭区间时间窗口内的错误指纹。
 ///
 /// 仅处理时间戳有效且落在各自窗口内的 `ERROR`、`FATAL` 和 `CRITICAL` 条目。
-/// 错误指纹使用 [`crate::error_groups::error_group_report`] 的规范化规则，
-/// 每一侧的错误组会保留原始日志来源、行号和条目。窗口边界必须有效，且起点
-/// 不得晚于终点，否则返回 [`io::ErrorKind::InvalidInput`]。
+/// 默认按级别和完整消息精确分组，每一侧保留原始日志来源、行号和条目。
+/// 缺失或无法解析时间戳的错误单独返回，不计入任一窗口。窗口边界必须有效，
+/// 且经过时间必须大于零，否则返回 [`io::ErrorKind::InvalidInput`]。
 pub fn compare_error_windows(
     entries: &[LogEntry],
     source: Option<&str>,
     left_window: &ComparisonWindow,
     right_window: &ComparisonWindow,
 ) -> io::Result<ErrorWindowComparison> {
-    validate_window("左侧", left_window)?;
-    validate_window("右侧", right_window)?;
+    compare_error_windows_with_options(
+        entries,
+        source,
+        left_window,
+        right_window,
+        &ErrorWindowComparisonOptions::default(),
+    )
+}
+
+/// 使用可选字段键比较两个时间窗口内的错误。
+///
+/// 频率使用窗口的经过时间，而非首末错误之间的时间。日期精度的结束边界包含
+/// 整日，分钟精度的结束边界包含整分钟。窗口的经过时间必须大于零，否则返回
+/// [`io::ErrorKind::InvalidInput`]。左侧频率为零时，百分比变化为 `None`，不会
+/// 输出无穷大或 NaN。
+pub fn compare_error_windows_with_options(
+    entries: &[LogEntry],
+    source: Option<&str>,
+    left_window: &ComparisonWindow,
+    right_window: &ComparisonWindow,
+    options: &ErrorWindowComparisonOptions,
+) -> io::Result<ErrorWindowComparison> {
+    let left_bounds = validate_window("左侧", left_window)?;
+    let right_bounds = validate_window("右侧", right_window)?;
+    let key_field = options.key_field.as_deref().map(str::trim);
+    if key_field.is_some_and(str::is_empty) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "错误分组字段不能为空",
+        ));
+    }
 
     let source = source.filter(|source| !source.trim().is_empty());
-    let left_report = error_group_report(
-        entries,
-        &ErrorGroupFilter {
-            source: source.map(str::to_string),
-            from: Some(left_window.from.clone()),
-            to: Some(left_window.to.clone()),
-            ..ErrorGroupFilter::default()
-        },
-    );
-    let right_report = error_group_report(
-        entries,
-        &ErrorGroupFilter {
-            source: source.map(str::to_string),
-            from: Some(right_window.from.clone()),
-            to: Some(right_window.to.clone()),
-            ..ErrorGroupFilter::default()
-        },
-    );
+    let mut left_groups = BTreeMap::<ErrorWindowGroupKey, Vec<LogEntry>>::new();
+    let mut right_groups = BTreeMap::<ErrorWindowGroupKey, Vec<LogEntry>>::new();
+    let mut untimed_errors = Vec::new();
+    for entry in entries.iter().filter(|entry| {
+        source.is_none_or(|source| entry.source == source)
+            && entry.level.as_deref().is_some_and(|level| {
+                matches!(
+                    level.trim().to_ascii_uppercase().as_str(),
+                    "ERROR" | "FATAL" | "CRITICAL"
+                )
+            })
+    }) {
+        let Some(timestamp) = entry.timestamp.as_deref().and_then(parse_timestamp) else {
+            untimed_errors.push(entry.clone());
+            continue;
+        };
+        let level = entry
+            .level
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_uppercase();
+        let key_value = key_field
+            .and_then(|field| error_window_field(entry, field))
+            .map(str::to_string);
+        let message = if key_value.is_some() {
+            String::new()
+        } else {
+            entry.message.clone()
+        };
+        let group_key = (level, key_value, message);
+        if timestamp >= left_bounds.from && timestamp <= left_bounds.to {
+            left_groups
+                .entry(group_key.clone())
+                .or_default()
+                .push(entry.clone());
+        }
+        if timestamp >= right_bounds.from && timestamp <= right_bounds.to {
+            right_groups
+                .entry(group_key)
+                .or_default()
+                .push(entry.clone());
+        }
+    }
 
-    let left_total_errors = left_report.total_entries;
-    let right_total_errors = right_report.total_entries;
-    let mut left_groups = left_report
-        .groups
-        .into_iter()
-        .map(|group| {
-            (
-                (
-                    group.level.clone(),
-                    group.normalized_type.clone(),
-                    group.normalized_body.clone(),
-                ),
-                group,
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    let mut right_groups = right_report
-        .groups
-        .into_iter()
-        .map(|group| {
-            (
-                (
-                    group.level.clone(),
-                    group.normalized_type.clone(),
-                    group.normalized_body.clone(),
-                ),
-                group,
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
+    let left_total_errors = left_groups.values().map(Vec::len).sum();
+    let right_total_errors = right_groups.values().map(Vec::len).sum();
     let keys = left_groups
         .keys()
         .chain(right_groups.keys())
@@ -466,22 +530,41 @@ pub fn compare_error_windows(
 
     let mut counts = ErrorWindowChangeCounts::default();
     let mut rows = Vec::with_capacity(keys.len());
-    for (level, normalized_type, normalized_body) in keys {
-        let group_key = (level.clone(), normalized_type, normalized_body);
-        let left = left_groups.remove(&group_key);
-        let right = right_groups.remove(&group_key);
-        let normalized_message = left
-            .as_ref()
-            .or(right.as_ref())
-            .map(|group| group.normalized_message.clone())
-            .expect("comparison keys originate from a group");
+    for (level, key_value, message) in keys {
+        let group_key = (level.clone(), key_value.clone(), message.clone());
+        let normalized_key = match (key_field, key_value.as_deref()) {
+            (Some(field), Some(value)) => format!("{field}={value}"),
+            _ => message,
+        };
+        let left = left_groups
+            .remove(&group_key)
+            .map(|entries| error_window_group(&level, &normalized_key, entries));
+        let right = right_groups
+            .remove(&group_key)
+            .map(|entries| error_window_group(&level, &normalized_key, entries));
         let left_count = left.as_ref().map_or(0, |group| group.count);
         let right_count = right.as_ref().map_or(0, |group| group.count);
+        let left_rate_per_minute = error_window_rate(left_count, left_bounds.duration_seconds);
+        let right_rate_per_minute = error_window_rate(right_count, right_bounds.duration_seconds);
+        let rate_delta_per_minute = left_rate_per_minute
+            .zip(right_rate_per_minute)
+            .map(|(left, right)| error_window_rate_delta(left, right, &left_bounds, &right_bounds));
+        let rate_change_percent = left_rate_per_minute
+            .zip(right_rate_per_minute)
+            .filter(|(left, _)| *left > 0.0)
+            .map(|(left, right)| {
+                error_window_rate_delta(left, right, &left_bounds, &right_bounds) / left * 100.0
+            })
+            .filter(|change| change.is_finite());
         let kind = match (left_count, right_count) {
             (0, _) => ErrorWindowChangeKind::Added,
             (_, 0) => ErrorWindowChangeKind::Removed,
-            (left, right) if right > left => ErrorWindowChangeKind::Increased,
-            (left, right) if right < left => ErrorWindowChangeKind::Decreased,
+            _ if rate_delta_per_minute.is_some_and(|delta| delta > 0.0) => {
+                ErrorWindowChangeKind::Increased
+            }
+            _ if rate_delta_per_minute.is_some_and(|delta| delta < 0.0) => {
+                ErrorWindowChangeKind::Decreased
+            }
             _ => ErrorWindowChangeKind::Unchanged,
         };
         match kind {
@@ -494,36 +577,210 @@ pub fn compare_error_windows(
         rows.push(ErrorWindowComparisonRow {
             kind,
             level,
-            normalized_key: normalized_message,
+            normalized_key,
+            key_value,
             left_count,
             right_count,
+            delta: signed_count_delta(left_count, right_count),
+            left_rate_per_minute,
+            right_rate_per_minute,
+            rate_delta_per_minute,
+            rate_change_percent,
             left,
             right,
         });
     }
 
+    rows.sort_by(|left, right| {
+        let priority = |kind| match kind {
+            ErrorWindowChangeKind::Added => 0,
+            ErrorWindowChangeKind::Removed => 2,
+            _ => 1,
+        };
+        priority(left.kind)
+            .cmp(&priority(right.kind))
+            .then_with(|| {
+                if priority(left.kind) == 1 {
+                    right
+                        .rate_delta_per_minute
+                        .unwrap_or_default()
+                        .total_cmp(&left.rate_delta_per_minute.unwrap_or_default())
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| left.level.cmp(&right.level))
+            .then_with(|| left.normalized_key.cmp(&right.normalized_key))
+            .then_with(|| left.key_value.cmp(&right.key_value))
+    });
+
     Ok(ErrorWindowComparison {
         source: source.map(str::to_string),
         left_window: left_window.clone(),
         right_window: right_window.clone(),
+        key_field: key_field.map(str::to_string),
+        left_duration_seconds: left_bounds.duration_seconds,
+        right_duration_seconds: right_bounds.duration_seconds,
         left_total_errors,
         right_total_errors,
+        left_rate_per_minute: error_window_rate(left_total_errors, left_bounds.duration_seconds),
+        right_rate_per_minute: error_window_rate(right_total_errors, right_bounds.duration_seconds),
+        untimed_error_count: untimed_errors.len(),
+        untimed_errors,
         counts,
         rows,
     })
 }
 
-fn validate_window(side: &str, window: &ComparisonWindow) -> io::Result<()> {
-    if parse_timestamp(&window.from).is_none()
-        || parse_timestamp(&window.to).is_none()
-        || !at_or_before(&window.from, &window.to)
-    {
+type ErrorWindowGroupKey = (String, Option<String>, String);
+
+struct ErrorWindowBounds {
+    from: f64,
+    to: f64,
+    duration_seconds: f64,
+    duration_precision_seconds: f64,
+}
+
+fn validate_window(side: &str, window: &ComparisonWindow) -> io::Result<ErrorWindowBounds> {
+    let from = parse_timestamp(&window.from);
+    let to = inclusive_timestamp_upper_bound(&window.to);
+    let (Some(from), Some(to)) = (from, to) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{side}时间窗口需要有效且按先后排列的起止时间"),
+        ));
+    };
+    if from > to {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{side}时间窗口需要有效且按先后排列的起止时间"),
         ));
     }
-    Ok(())
+    let end = parse_timestamp(&window.to).expect("validated window upper bound");
+    let end = if window.to.len() == 10 && window.to.as_bytes().get(4) == Some(&b'-') {
+        end + 86_400.0
+    } else if window.to.len() == 16 && window.to.as_bytes().get(13) == Some(&b':') {
+        end + 60.0
+    } else {
+        end
+    };
+    let duration_seconds = end - from;
+    if !duration_seconds.is_finite() || duration_seconds <= 0.0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{side}时间窗口经过时间必须大于零"),
+        ));
+    }
+    Ok(ErrorWindowBounds {
+        from,
+        to,
+        duration_seconds,
+        duration_precision_seconds: f64::EPSILON * (from.abs() + end.abs()),
+    })
+}
+
+fn error_window_rate(count: usize, duration_seconds: f64) -> Option<f64> {
+    let rate = count as f64 * 60.0 / duration_seconds;
+    rate.is_finite().then_some(rate)
+}
+
+fn error_window_rate_delta(
+    left: f64,
+    right: f64,
+    left_bounds: &ErrorWindowBounds,
+    right_bounds: &ErrorWindowBounds,
+) -> f64 {
+    let delta = right - left;
+    let timestamp_precision = left.abs() * left_bounds.duration_precision_seconds
+        / left_bounds.duration_seconds
+        + right.abs() * right_bounds.duration_precision_seconds / right_bounds.duration_seconds;
+    let calculation_precision = left.abs().max(right.abs()).max(1.0) * 1e-12;
+    if delta.abs() <= timestamp_precision + calculation_precision {
+        0.0
+    } else {
+        delta
+    }
+}
+
+fn error_window_field<'a>(entry: &'a LogEntry, field: &str) -> Option<&'a str> {
+    entry
+        .fields
+        .get(field)
+        .or_else(|| {
+            entry
+                .fields
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(field))
+                .map(|(_, value)| value)
+        })
+        .map(String::as_str)
+        .filter(|value| !value.trim().is_empty())
+}
+
+fn error_window_group(level: &str, key: &str, mut entries: Vec<LogEntry>) -> ErrorGroup {
+    entries.sort_by_key(|entry| entry.id);
+    let first = entries.first().expect("groups are created from an entry");
+    let last = entries.last().expect("groups are created from an entry");
+    let timestamp_order = |left: &&LogEntry, right: &&LogEntry| {
+        let left_time = left
+            .timestamp
+            .as_deref()
+            .and_then(parse_timestamp)
+            .expect("window entries have valid timestamps");
+        let right_time = right
+            .timestamp
+            .as_deref()
+            .and_then(parse_timestamp)
+            .expect("window entries have valid timestamps");
+        left_time.total_cmp(&right_time)
+    };
+    let earliest = entries.iter().min_by(timestamp_order).unwrap_or(first);
+    let latest = entries.iter().max_by(timestamp_order).unwrap_or(last);
+    let error_type = [
+        "error_type",
+        "error.type",
+        "exception_type",
+        "exception.type",
+    ]
+    .into_iter()
+    .find_map(|field| error_window_field(first, field))
+    .unwrap_or_default()
+    .to_string();
+    let mut services = Vec::<String>::new();
+    for entry in &entries {
+        let service = ["service", "service.name"]
+            .into_iter()
+            .find_map(|field| error_window_field(entry, field))
+            .map(str::trim);
+        if let Some(service) = service {
+            if !services
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(service))
+            {
+                services.push(service.to_string());
+            }
+        }
+    }
+    ErrorGroup {
+        level: level.to_string(),
+        normalized_type: error_type.to_ascii_lowercase(),
+        error_type,
+        message: first.message.clone(),
+        normalized_body: first.message.clone(),
+        normalized_message: key.to_string(),
+        count: entries.len(),
+        first_id: first.id,
+        last_id: last.id,
+        first_timestamp: earliest.timestamp.clone(),
+        last_timestamp: latest.timestamp.clone(),
+        service: (services.len() == 1).then(|| services[0].clone()),
+        services,
+        first_source: earliest.source.clone(),
+        first_line_number: earliest.line_number,
+        last_source: latest.source.clone(),
+        last_line_number: latest.line_number,
+        entries,
+    }
 }
 
 /// 从两个文件读取日志并进行比较。
@@ -967,9 +1224,9 @@ fn digits(bytes: &[u8], start: usize, length: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        compare_error_logs, compare_error_windows, compare_files, compare_sources,
-        compare_sources_with_normalization, ComparisonKind, ComparisonWindow, ErrorLogChangeKind,
-        ErrorWindowChangeKind,
+        compare_error_logs, compare_error_windows, compare_error_windows_with_options,
+        compare_files, compare_sources, compare_sources_with_normalization, ComparisonKind,
+        ComparisonWindow, ErrorLogChangeKind, ErrorWindowChangeKind, ErrorWindowComparisonOptions,
     };
     use crate::LogStore;
 
@@ -986,6 +1243,27 @@ mod tests {
             .unwrap_or_default();
         let raw = format!(r#"{{"level":"{level}"{timestamp_field},"message":"{message}"}}"#);
         store.append_line(source, line_number, raw);
+    }
+
+    fn append_json_error(
+        store: &mut LogStore,
+        source: &str,
+        line_number: usize,
+        timestamp: Option<&str>,
+        level: &str,
+        message: &str,
+        fields: serde_json::Value,
+    ) {
+        let mut record = serde_json::json!({"level": level, "message": message});
+        if let Some(timestamp) = timestamp {
+            record["timestamp"] = serde_json::Value::String(timestamp.to_string());
+        }
+        if let Some(fields) = fields.as_object() {
+            for (key, value) in fields {
+                record[key] = value.clone();
+            }
+        }
+        store.append_line(source, line_number, record.to_string());
     }
 
     fn row_with_message<'a>(
@@ -1548,11 +1826,11 @@ mod tests {
         let mut store = LogStore::new();
         let left_window = ComparisonWindow {
             from: "2026-12-15T00:00:00Z".to_string(),
-            to: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T00:00:01Z".to_string(),
         };
         let right_window = ComparisonWindow {
             from: "2026-12-16T00:00:00Z".to_string(),
-            to: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-16T00:00:01Z".to_string(),
         };
         for (source, line, timestamp) in [
             ("app.log", 1, "2026-12-15T00:00:00Z"),
@@ -1581,8 +1859,16 @@ mod tests {
         assert_eq!(result.rows.len(), 2);
         assert!(result.rows.iter().all(|row| {
             row.kind == ErrorWindowChangeKind::Unchanged
-                && row.normalized_key == "thing: suberror: detail"
+                && ["detail", "Thing: SubError: detail"].contains(&row.normalized_key.as_str())
         }));
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .map(|row| row.normalized_key.as_str())
+                .collect::<std::collections::BTreeSet<_>>(),
+            ["Thing: SubError: detail", "detail"].into_iter().collect()
+        );
         let error_types = result
             .rows
             .iter()
@@ -1611,6 +1897,452 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         let error = compare_error_windows(&store.entries, None, &valid, &reversed).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        let zero_duration = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T00:00:00Z".to_string(),
+        };
+        let error =
+            compare_error_windows(&store.entries, None, &zero_duration, &valid).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn error_window_frequency_uses_elapsed_time_and_rows_prioritize_growth() {
+        let mut store = LogStore::new();
+        let left_window = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T03:00:00Z".to_string(),
+        };
+        let right_window = ComparisonWindow {
+            from: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-16T01:00:00Z".to_string(),
+        };
+        for (line, message) in [
+            (1, "count falls but rate rises"),
+            (2, "count falls but rate rises"),
+            (3, "count falls but rate rises"),
+            (4, "unchanged rate"),
+            (5, "unchanged rate"),
+            (6, "unchanged rate"),
+            (7, "decreased rate"),
+            (8, "decreased rate"),
+            (9, "decreased rate"),
+            (10, "decreased rate"),
+            (11, "removed fingerprint"),
+        ] {
+            append_error(
+                &mut store,
+                "app.log",
+                line,
+                Some("2026-12-15T00:00:00Z"),
+                "ERROR",
+                message,
+            );
+        }
+        for (line, message) in [
+            (20, "count falls but rate rises"),
+            (21, "count falls but rate rises"),
+            (22, "unchanged rate"),
+            (23, "decreased rate"),
+            (25, "new fingerprint"),
+        ] {
+            append_error(
+                &mut store,
+                "app.log",
+                line,
+                Some("2026-12-16T00:00:00Z"),
+                "ERROR",
+                message,
+            );
+        }
+
+        let result =
+            compare_error_windows(&store.entries, None, &left_window, &right_window).unwrap();
+        let count_falls = row_with_message(&result, "count falls but rate rises");
+        assert_eq!(count_falls.delta, -1);
+        assert!(count_falls.rate_delta_per_minute.unwrap() > 0.0);
+        assert_eq!(count_falls.kind, ErrorWindowChangeKind::Increased);
+        assert_eq!(count_falls.rate_change_percent, Some(100.0));
+        assert_eq!(result.left_duration_seconds, 3.0 * 60.0 * 60.0);
+        assert_eq!(result.right_duration_seconds, 60.0 * 60.0);
+        assert_eq!(result.rows[0].kind, ErrorWindowChangeKind::Added);
+        assert_eq!(result.rows[1].kind, ErrorWindowChangeKind::Increased);
+        assert_eq!(result.rows[1].normalized_key, "count falls but rate rises");
+        assert_eq!(result.rows[2].kind, ErrorWindowChangeKind::Unchanged);
+        assert_eq!(result.rows[3].kind, ErrorWindowChangeKind::Decreased);
+        assert_eq!(result.rows[4].kind, ErrorWindowChangeKind::Removed);
+        assert_eq!(result.counts.increased, 1);
+        assert_eq!(result.counts.decreased, 1);
+    }
+
+    #[test]
+    fn error_window_equal_fractional_rates_are_unchanged() {
+        let mut store = LogStore::new();
+        let left_window = ComparisonWindow {
+            from: "2026-12-15T00:00:00.000Z".to_string(),
+            to: "2026-12-15T00:00:00.100Z".to_string(),
+        };
+        let right_window = ComparisonWindow {
+            from: "2026-12-16T00:00:00.000Z".to_string(),
+            to: "2026-12-16T00:00:00.300Z".to_string(),
+        };
+        append_error(
+            &mut store,
+            "app.log",
+            1,
+            Some("2026-12-15T00:00:00.050Z"),
+            "ERROR",
+            "same rate",
+        );
+        for line in 2..=4 {
+            append_error(
+                &mut store,
+                "app.log",
+                line,
+                Some("2026-12-16T00:00:00.050Z"),
+                "ERROR",
+                "same rate",
+            );
+        }
+
+        let result =
+            compare_error_windows(&store.entries, None, &left_window, &right_window).unwrap();
+        let row = &result.rows[0];
+        assert_eq!(row.kind, ErrorWindowChangeKind::Unchanged);
+        assert_eq!(row.rate_delta_per_minute, Some(0.0));
+        assert_eq!(row.rate_change_percent, Some(0.0));
+    }
+
+    #[test]
+    fn error_window_custom_nested_field_preserves_full_values_and_fallbacks() {
+        let mut store = LogStore::new();
+        let left_window = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T00:01:00Z".to_string(),
+        };
+        let right_window = ComparisonWindow {
+            from: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-16T00:01:00Z".to_string(),
+        };
+        append_json_error(
+            &mut store,
+            "app.log",
+            1,
+            Some("2026-12-15T00:00:00Z"),
+            "ERROR",
+            "first message",
+            serde_json::json!({"error": {"code": "E-1"}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            2,
+            Some("2026-12-15T00:00:01Z"),
+            "ERROR",
+            "second message",
+            serde_json::json!({"error": {"code": "E-1"}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            3,
+            Some("2026-12-15T00:00:02Z"),
+            "ERROR",
+            "same text, code one",
+            serde_json::json!({"error": {"code": "E-2"}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            4,
+            Some("2026-12-15T00:00:03Z"),
+            "ERROR",
+            "same text, code two",
+            serde_json::json!({"error": {"code": "E-3"}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            5,
+            Some("2026-12-15T00:00:04Z"),
+            "ERROR",
+            "fallback message",
+            serde_json::json!({"error": {"code": null}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            6,
+            Some("2026-12-15T00:00:05Z"),
+            "ERROR",
+            "fallback message",
+            serde_json::json!({"error": {"code": " "}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            7,
+            Some("2026-12-15T00:00:06Z"),
+            "ERROR",
+            "error.code=fallback message",
+            serde_json::json!({"error": {"code": "fallback message"}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            8,
+            Some("2026-12-16T00:00:00Z"),
+            "ERROR",
+            "third message",
+            serde_json::json!({"error": {"code": "E-1"}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            9,
+            Some("2026-12-16T00:00:01Z"),
+            "ERROR",
+            "same text, code one now different",
+            serde_json::json!({"error": {"code": "E-2"}}),
+        );
+
+        let result = compare_error_windows_with_options(
+            &store.entries,
+            None,
+            &left_window,
+            &right_window,
+            &ErrorWindowComparisonOptions {
+                key_field: Some("ERROR.CODE".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(result.key_field.as_deref(), Some("ERROR.CODE"));
+        let e1 = result
+            .rows
+            .iter()
+            .find(|row| row.key_value.as_deref() == Some("E-1"))
+            .unwrap();
+        assert_eq!(e1.left_count, 2);
+        assert_eq!(e1.right_count, 1);
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .filter(|row| row
+                    .key_value
+                    .as_deref()
+                    .is_some_and(|value| value.starts_with("E-")))
+                .count(),
+            3
+        );
+        let fallback = result
+            .rows
+            .iter()
+            .find(|row| row.key_value.is_none() && row.normalized_key == "fallback message")
+            .unwrap();
+        assert_eq!(fallback.left_count, 2);
+        assert!(result.rows.iter().any(|row| {
+            row.key_value.as_deref() == Some("fallback message")
+                && row.normalized_key == "ERROR.CODE=fallback message"
+        }));
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .filter(|row| row.key_value.is_none())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn error_window_fractional_and_coarse_end_boundaries_are_inclusive() {
+        let mut store = LogStore::new();
+        let fractional_left = ComparisonWindow {
+            from: "2026-12-15T00:00:00.250Z".to_string(),
+            to: "2026-12-15T00:00:00.750Z".to_string(),
+        };
+        let fractional_right = ComparisonWindow {
+            from: "2026-12-16T00:00:00.000Z".to_string(),
+            to: "2026-12-16T00:00:00.500Z".to_string(),
+        };
+        for (line, timestamp) in [
+            (1, "2026-12-15T00:00:00.250Z"),
+            (2, "2026-12-15T00:00:00.750Z"),
+            (3, "2026-12-15T00:00:00.749999Z"),
+            (4, "2026-12-15T01:00:00.250+01:00"),
+        ] {
+            append_error(
+                &mut store,
+                "app.log",
+                line,
+                Some(timestamp),
+                "ERROR",
+                "fractional boundary",
+            );
+        }
+        append_error(
+            &mut store,
+            "app.log",
+            5,
+            Some("2026-12-15T00:00:00.751Z"),
+            "ERROR",
+            "outside fractional boundary",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            6,
+            Some("2026-12-16T00:00:00.100Z"),
+            "ERROR",
+            "right window",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            11,
+            Some("2026-12-16T00:00:00.500Z"),
+            "ERROR",
+            "right boundary",
+        );
+        let result =
+            compare_error_windows(&store.entries, None, &fractional_left, &fractional_right)
+                .unwrap();
+        assert_eq!(result.left_total_errors, 4);
+        assert_eq!(result.right_total_errors, 2);
+        assert_eq!(result.left_duration_seconds, 0.5);
+        assert_eq!(result.right_duration_seconds, 0.5);
+
+        let date_left = ComparisonWindow {
+            from: "2026-12-17T00:00:00Z".to_string(),
+            to: "2026-12-17".to_string(),
+        };
+        let date_right = ComparisonWindow {
+            from: "2026-12-18T00:00:00Z".to_string(),
+            to: "2026-12-18T00:00".to_string(),
+        };
+        append_error(
+            &mut store,
+            "app.log",
+            7,
+            Some("2026-12-17T23:59:59.999999Z"),
+            "ERROR",
+            "date end",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            8,
+            Some("2026-12-18T00:00:00Z"),
+            "ERROR",
+            "next date excluded",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            9,
+            Some("2026-12-18T00:00:59.999999Z"),
+            "ERROR",
+            "minute end",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            10,
+            Some("2026-12-18T00:01:00Z"),
+            "ERROR",
+            "next minute excluded",
+        );
+        let result = compare_error_windows(&store.entries, None, &date_left, &date_right).unwrap();
+        assert_eq!(result.left_total_errors, 1);
+        assert_eq!(result.right_total_errors, 2);
+        for message in ["next date excluded", "minute end"] {
+            let row = result
+                .rows
+                .iter()
+                .find(|row| row.normalized_key == message)
+                .unwrap();
+            assert_eq!(row.right_count, 1, "{message}");
+        }
+        assert!(result.left_duration_seconds > 86_399.0);
+        assert_eq!(result.right_duration_seconds, 60.0);
+    }
+
+    #[test]
+    fn error_window_keeps_untimed_source_filtered_errors() {
+        let mut store = LogStore::new();
+        append_error(&mut store, "app.log", 11, None, "ERROR", "missing time");
+        append_error(
+            &mut store,
+            "app.log",
+            12,
+            Some("not a timestamp"),
+            "FATAL",
+            "invalid time",
+        );
+        append_error(&mut store, "other.log", 13, None, "ERROR", "other source");
+        append_error(&mut store, "app.log", 14, None, "INFO", "not error");
+        let left_window = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T00:01:00Z".to_string(),
+        };
+        let right_window = ComparisonWindow {
+            from: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-16T00:01:00Z".to_string(),
+        };
+        let result =
+            compare_error_windows(&store.entries, Some("app.log"), &left_window, &right_window)
+                .unwrap();
+        assert_eq!(result.untimed_error_count, 2);
+        assert_eq!(result.untimed_errors.len(), 2);
+        assert_eq!(result.untimed_errors[0].source, "app.log");
+        assert_eq!(result.untimed_errors[0].line_number, 11);
+        assert_eq!(result.untimed_errors[1].line_number, 12);
+        assert_eq!(
+            result.untimed_errors[1].timestamp.as_deref(),
+            Some("not a timestamp")
+        );
+        assert!(result.untimed_errors[0].raw.contains("missing time"));
+    }
+
+    #[test]
+    fn error_window_zero_baseline_and_removed_rows_have_finite_rates() {
+        let mut store = LogStore::new();
+        let left_window = ComparisonWindow {
+            from: "2026-12-15T00:00:00Z".to_string(),
+            to: "2026-12-15T00:01:00Z".to_string(),
+        };
+        let right_window = ComparisonWindow {
+            from: "2026-12-16T00:00:00Z".to_string(),
+            to: "2026-12-16T00:01:00Z".to_string(),
+        };
+        append_error(
+            &mut store,
+            "app.log",
+            1,
+            Some("2026-12-15T00:00:00Z"),
+            "ERROR",
+            "removed",
+        );
+        append_error(
+            &mut store,
+            "app.log",
+            2,
+            Some("2026-12-16T00:00:00Z"),
+            "ERROR",
+            "added",
+        );
+        let result =
+            compare_error_windows(&store.entries, None, &left_window, &right_window).unwrap();
+        let removed = row_with_message(&result, "removed");
+        assert_eq!(removed.kind, ErrorWindowChangeKind::Removed);
+        assert_eq!(removed.rate_change_percent, Some(-100.0));
+        let added = row_with_message(&result, "added");
+        assert_eq!(added.kind, ErrorWindowChangeKind::Added);
+        assert_eq!(added.rate_change_percent, None);
+        let serialized = serde_json::to_string(&result).unwrap();
+        assert!(!serialized.contains("NaN"));
+        assert!(!serialized.contains("Infinity"));
     }
 
     #[test]
