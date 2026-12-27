@@ -201,7 +201,7 @@ pub struct ErrorWindowComparisonRow {
     pub kind: ErrorWindowChangeKind,
     /// 错误级别。
     pub level: String,
-    /// 完整消息，或 `字段名=完整字段值`；保留旧字段名但不进行消息规范化。
+    /// 完整消息，或 `字段名=完整字段值`；自定义字段缺失时以 `完整消息：` 标记回退组。
     pub normalized_key: String,
     /// 使用自定义字段分组时的完整字段值；缺失字段的消息回退组为 `None`。
     pub key_value: Option<String>,
@@ -534,6 +534,7 @@ pub fn compare_error_windows_with_options(
         let group_key = (level.clone(), key_value.clone(), message.clone());
         let normalized_key = match (key_field, key_value.as_deref()) {
             (Some(field), Some(value)) => format!("{field}={value}"),
+            (Some(_), None) => format!("完整消息：{message}"),
             _ => message,
         };
         let left = left_groups
@@ -2091,6 +2092,15 @@ mod tests {
             &mut store,
             "app.log",
             8,
+            Some("2026-12-15T00:00:07Z"),
+            "ERROR",
+            "ERROR.CODE=fallback message",
+            serde_json::json!({"error": {"code": null}}),
+        );
+        append_json_error(
+            &mut store,
+            "app.log",
+            9,
             Some("2026-12-16T00:00:00Z"),
             "ERROR",
             "third message",
@@ -2099,7 +2109,7 @@ mod tests {
         append_json_error(
             &mut store,
             "app.log",
-            9,
+            10,
             Some("2026-12-16T00:00:01Z"),
             "ERROR",
             "same text, code one now different",
@@ -2138,12 +2148,17 @@ mod tests {
         let fallback = result
             .rows
             .iter()
-            .find(|row| row.key_value.is_none() && row.normalized_key == "fallback message")
+            .find(|row| {
+                row.key_value.is_none() && row.normalized_key == "完整消息：fallback message"
+            })
             .unwrap();
         assert_eq!(fallback.left_count, 2);
         assert!(result.rows.iter().any(|row| {
             row.key_value.as_deref() == Some("fallback message")
                 && row.normalized_key == "ERROR.CODE=fallback message"
+        }));
+        assert!(result.rows.iter().any(|row| {
+            row.key_value.is_none() && row.normalized_key == "完整消息：ERROR.CODE=fallback message"
         }));
         assert_eq!(
             result
@@ -2151,7 +2166,7 @@ mod tests {
                 .iter()
                 .filter(|row| row.key_value.is_none())
                 .count(),
-            1
+            2
         );
     }
 
